@@ -44,14 +44,15 @@ these APIs move.
     `onAnnotationHovered`.
   - On older Word, the task pane lists the spans and selects each one in the document.
   - The document itself is not changed during review.
-- **Edited copy:**
-  1. Turn tracking off (1.4).
-  2. Replace in a copy made with `createDocument` from `getFileAsync` bytes.
-  3. Clean the copy before it is offered: settings, custom XML parts, comments, tracked-change text and content
-     control tags all go.
-  4. The original document is never edited in place.
-- **The key:** kept in `OfficeRuntime.storage`, encrypted with a non-extractable WebCrypto key. It is never kept in
-  document settings, custom XML parts or content control tags or titles, all of which travel with the file.
+- **Edited copy** (built):
+  1. Read the file as bytes with `getFileAsync(Compressed)`.
+  2. Replace the values in those bytes (`scrubDocx`): body, headers, footers, field codes, properties and custom XML.
+     Tracked changes are accepted and authors cleared.
+  3. Read the copy back and refuse it if any value survived.
+  4. Open it with `createDocument(base64).open()`. The original document is never edited.
+- **The key:** kept in the task pane's memory only, so closing the pane forgets it. It is never kept in document
+  settings, custom XML parts or content control tags or titles, all of which travel with the file. (Built this way;
+  an encrypted copy in `OfficeRuntime.storage` is possible later if staff need the key across sessions.)
 - **Host:** the firm's own HTTPS server or our static host; the add-in's content security policy allows no other
   origin.
 
@@ -86,11 +87,10 @@ these APIs move.
 - **Paste:** cancel the real paste, scrub, then insert the scrubbed text through the page's editor. Each supported
   site (ChatGPT, Claude, Gemini, Copilot) gets an adapter tested against that site's editor. A site without an
   adapter gets the side panel: scrub there, then copy.
-- **Restore:** done in the page's view only. The site's stored conversation keeps the placeholders.
-- **Models:**
-  - The extension bundles the rules and GLiNER-PII edge (46 MB, quint8).
-  - The privacy filter (about 0.9 GB) is offered as an optional download, verified by SHA-256.
-  - Nothing loads from a CDN.
+- **Restore:** in the extension's side panel only. Writing real values back into the chat page would hand them to
+  the site's own scripts (analytics, session recording), so the page only ever holds placeholders.
+- **Models:** the extension runs the rules only today. Planned: bundle GLiNER-PII edge (46 MB, quint8) and offer
+  the privacy filter (about 0.9 GB) as an optional download verified by SHA-256. Nothing loads from a CDN.
 
 ## Gateway (Kubernetes, k3s)
 
@@ -100,10 +100,12 @@ these APIs move.
 
 - An OpenAI- and Anthropic-compatible proxy. It:
   - scrubs each request;
-  - keeps the key per conversation, encrypted;
+  - keeps no key at all: each request is scrubbed whole (the conversation history comes with it), and the key lives
+    only until the answer is restored;
   - forwards only to configured upstreams;
   - restores the answer, including streamed answers, holding back a partial placeholder until it is complete.
-- Requests the policy flags are held for a reviewer instead of being sent.
+- Under the `block` policy, a request with a value found on thin evidence is refused (422). A queue that holds such
+  requests for a reviewer is planned.
 - **Packaging:**
   - a container image;
   - a Helm chart, installed on k3s through a `HelmChart` resource;
@@ -124,14 +126,17 @@ these APIs move.
 - **The hook** acts on `PreToolUse` for `Read`. It scrubs the file into a session folder and returns `updatedInput`
   with `file_path` pointing at the scrubbed copy, so the original never reaches the tool or telemetry. It never uses
   `PostToolUse`.
-- **The MCP server** offers `scrub_file`, `restore_text` and `check_file` tools. The daemon holds one key per agent
-  session.
+- **The MCP server** offers `scrub_file`, `scrub_text`, `restore_to_file` (writes a new file and never returns the
+  values to the agent) and `session_key_path`. The key is kept per agent session on disk at 0600. A daemon that keeps
+  the models loaded between calls is planned.
 
 ## Workspace window (embedded page)
 
 The review page runs as a sandboxed iframe in a host app.
 
-- **Inbound** (`postMessage`): `{type: 'load', text | file, policy}`.
-- **Outbound:** `{type: 'scrubbed', text}` and `{type: 'restored', text}`.
-- Origins are checked on every message.
-- The key stays in the iframe's own storage and is never posted out.
+- The host names itself with `?parent=<origin>`; every message is checked against that origin.
+- **Inbound** (`postMessage`): `agent-obf:load` (text) and `agent-obf:answer`. `?policy=block&lock=1` fixes
+  the policy.
+- **Outbound:** `agent-obf:ready` and `agent-obf:scrubbed` (the scrubbed text). Restored text is shown in the frame
+  and never posted out.
+- The key stays in the frame's memory and is never posted out.
