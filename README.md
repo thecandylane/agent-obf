@@ -59,32 +59,33 @@ restore(answer, r.key);
 
 ## What it catches, measured
 
-`eval/run.js` scores it on 900 labelled documents: 600 US documents from NVIDIA's Nemotron-PII (CC-BY-4.0) and 300
-English financial documents from Gretel's synthetic PII finance set (Apache-2.0). They are forms, letters, tables,
-emails, JSON, XML and SWIFT messages. `uv run --with pyarrow --with pandas python eval/fetch.py` downloads them.
-The ai4privacy sets are not used: their license is non-commercial.
+`eval/fetch.py` builds two frozen splits from openly licensed benchmarks at pinned revisions, and `eval/splits.json`
+records the hash of every file so a later run is known to test the same documents.
 
-| Rules only, 900 documents | |
-|---|---|
-| Direct identifiers fully removed (names, companies, contact details, account/card/ID numbers, addresses, credentials) | 93.3% of 4,519 |
-| Documents with no direct identifier left | 84.0% |
-| Context details removed (city, occupation, age, dates…), most of which are off by default | 11.0% of 1,957 |
-| Ordinary text replaced by mistake | 5.1% |
-| Time | about 3 ms a document |
+- **dev** (tune freely): 600 Nemotron-PII US documents (CC-BY-4.0), 300 Gretel synthetic finance documents
+  (Apache-2.0), TAB's 127 dev court cases (MIT) and 645 Tonic PrivacyBench workplace messages and documents with
+  generated labels (CC-BY-4.0).
+- **holdout** (never tuned against): 600 other Nemotron-PII documents, 300 other Gretel documents, TAB's 127 test cases,
+  and PrivacyBench's human-labelled sets: 600 email and Slack messages and 656 document pages. `eval/run.js --split
+  holdout` needs a `--reason`, refuses `--misses`, and logs every run to `eval/holdout-log.jsonl`.
 
-The full table, label by label, is in `eval/rules-900.txt`. The rules miss names with no clue around them: a surname
-alone, a company name without Inc or LLC, a name outside the US lists. Your word list fixes that for the names you
-know, and a local model finds more. On the first 120 of the documents, adding qwen3:8b on a MacBook:
+The headline is the **leak rate**: the share of documents that still hold at least one direct identifier (a name,
+company, contact detail, account or ID number, address or credential) after scrubbing. Brackets are 95% Wilson
+intervals. The rules alone, on the holdout:
 
-| 120 documents | Rules only | Rules + qwen3:8b |
-|---|---|---|
-| Direct identifiers fully removed | 91.4% | 94.3% |
-| Documents with no direct identifier left | 79.2% | 85.0% |
-| Context details removed | 12.6% | 39.3% |
-| Ordinary text replaced by mistake | 5.2% | 8.9% |
-| Time a document | 3.5 ms | 4.5 s |
+| Holdout, rules only | Documents | Leak rate | Direct identifiers removed | Ordinary text replaced by mistake |
+|---|---|---|---|---|
+| Nemotron-PII forms, letters, records | 600 | 13.2% [10.7–16.1] | 96.2% | 3.3% |
+| Gretel synthetic finance | 300 | 23.0% [18.6–28.1] | 88.6% | 6.6% |
+| PrivacyBench email and Slack (human labels) | 600 | 51.7% [47.7–55.6] | 51.2% | 0.7% |
+| PrivacyBench document pages (human labels) | 656 | 73.2% [69.7–76.4] | 83.5% | 4.4% |
+| TAB court cases | 127 | 100% [97.1–100] | 61.9% | 2.7% |
 
-(`eval/rules-120.txt`, `eval/model-qwen3-8b-120.txt`; the rules have improved since those two runs.)
+The rules do well on forms and records, where values sit next to labels, and badly on conversation: lowercase first
+names and nicknames ("kev", "meg"), companies without Inc or LLC, and case numbers ("application no. 40593/04"), which
+TAB counts as direct identifiers. That is the work of the next version. The eval also scores entity resolution:
+`split` counts people given two placeholders, and `merged` counts placeholders given to two people, which would put
+the wrong name back in an answer.
 
 **Nothing finds everything.** Read the result before you send it. Facts can identify someone without a name ("the
 only cardiologist in Opelousas"), and no tool removes that.
@@ -93,12 +94,14 @@ only cardiologist in Opelousas"), and no tool removes that.
 
 ```sh
 npm test          # the engine, documents and model client, including look-alike and invisible-character tricks
-node eval/run.js  # the benchmark; --model qwen3:8b to add a local model, --misses <label> to see what it missed
+node eval/run.js          # the dev split; --model qwen3:8b adds a local model, --misses <label> shows what it missed
+node eval/run.js --check  # fails if the rules got worse than eval/baseline-dev.json
 ```
 
 ## License
 
 MIT. The name lists in `data/names.json` come from the Social Security Administration's baby-name counts and the
 Census Bureau's 2000 surname list, both public domain. The benchmark documents are not in this repo; `eval/fetch.py`
-downloads them under their own licenses (CC-BY-4.0 and Apache-2.0). The firms and people in the tests and examples are
+downloads them under their own licenses: Nemotron-PII (NVIDIA, CC-BY-4.0), Gretel synthetic PII finance (Apache-2.0),
+TAB (Norwegian Computing Center and University of Oslo, MIT) and PrivacyBench (Tonic AI, CC-BY-4.0). The firms and people in the tests and examples are
 made up.

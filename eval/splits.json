@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "sources": {
+    "nemotron": "https://huggingface.co/datasets/nvidia/Nemotron-PII/resolve/b70ffaf5ff39e079776134c5bf4381f00a9fd1ed",
+    "gretel": "https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual/resolve/7b844d16738527a04264f50214cb426a4cea0897",
+    "tab": "https://raw.githubusercontent.com/NorskRegnesentral/text-anonymization-benchmark/558e09e26d6b36f5f78440074e6a233946d98bd9",
+    "privacybench": "https://huggingface.co/datasets/TonicAI/Privacy-Bench/resolve/a558605ebae33fa8251661cbdec01f27984f3bfc"
+  },
+  "files": {
+    "dev/gretel_fin_en_300.jsonl": {
+      "rows": 300,
+      "sha256": "aa7ba4ec7cf86b25399a630bb635f35fa27bae4c2808b3e34156c65fe7ff224d"
+    },
+    "dev/nemotron_us_600.jsonl": {
+      "rows": 600,
+      "sha256": "065811a7c64a28aef448badadf86700a90ce06d565596f9fa3ac0e6dfa6c0294"
+    },
+    "dev/privacybench_gen.jsonl": {
+      "rows": 645,
+      "sha256": "937d6d62d0b7519cdd93b31129a0bc51712c11a1065053d52299cc0156be7b8a"
+    },
+    "dev/tab_dev.jsonl": {
+      "rows": 127,
+      "sha256": "97ac4ae965c4afbc400ac60b8a4f13a498947ee7f840b77d213265db695e87fe"
+    },
+    "holdout/gretel_fin_en_300.jsonl": {
+      "rows": 300,
+      "sha256": "e45ebb14e6b10a455b294d86b41c68a970b8591f9863135a3f20c8698a79d268"
+    },
+    "holdout/nemotron_us_600.jsonl": {
+      "rows": 600,
+      "sha256": "27d2d3e9aaf0b8c1a737b20e91302a212d174aaf217ea17314b36e93496ff431"
+    },
+    "holdout/privacybench_messages.jsonl": {
+      "rows": 600,
+      "sha256": "310d7ea00cfeb385b8fb27367be358f24de3721bab4262efc2286958ae449f66"
+    },
+    "holdout/privacybench_pages.jsonl": {
+      "rows": 656,
+      "sha256": "6fafc53a7a6a05ed7009e660d664f93b68ecce61f08648b038df5c020dccf4cc"
+    },
+    "holdout/tab_test.jsonl": {
+      "rows": 127,
+      "sha256": "6a0a9a8ccf4d9ea8b1e0152993a9632b7250c5097e78b7c5bd84d3099a8d1493"
+    }
+  }
+}

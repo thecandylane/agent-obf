@@ -1,0 +1,48 @@
+{
+  "date": "2026-11-25T16:08:28.053Z",
+  "commit": "cdaf564-dirty",
+  "split": "dev",
+  "detectors": [
+    "rules"
+  ],
+  "allCategories": false,
+  "limit": null,
+  "headline": {
+    "gretel_fin_en_300": {
+      "docs": 300,
+      "leakRate": 0.24333333333333335,
+      "directRemoved": 0.8697788697788698,
+      "quasiRemoved": 0.0072992700729927005,
+      "wrongCut": 0.07378084030486468,
+      "split": 0,
+      "merged": 0
+    },
+    "nemotron_us_600": {
+      "docs": 600,
+      "leakRate": 0.11833333333333333,
+      "directRemoved": 0.9569436021831413,
+      "quasiRemoved": 0.11758241758241758,
+      "wrongCut": 0.032120976675083866,
+      "split": 0,
+      "merged": 0
+    },
+    "privacybench_gen": {
+      "docs": 645,
+      "leakRate": 0.5534883720930233,
+      "directRemoved": 0.8942573903724211,
+      "quasiRemoved": null,
+      "wrongCut": 0.04740700833561212,
+      "split": 256,
+      "merged": 71
+    },
+    "tab_dev": {
+      "docs": 127,
+      "leakRate": 0.9921259842519685,
+      "directRemoved": 0.6210045662100456,
+      "quasiRemoved": 0.24386941477358207,
+      "wrongCut": 0.023808429571562068,
+      "split": 4,
+      "merged": 8
+    }
+  }
+}
