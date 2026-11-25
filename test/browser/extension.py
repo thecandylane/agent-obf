@@ -12,13 +12,13 @@ with sync_playwright() as p:
     pg = ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.goto('http://127.0.0.1:4192/chat.html'); pg.wait_for_timeout(500)
     pg.evaluate(PASTE, ['#box', 'Memo for Dr. Maria Thibodeaux at Egret Energy LLC. Wire to acct 4471920385.'])
-    pg.wait_for_timeout(2000)
+    pg.wait_for_function("document.querySelector('#box').innerText.length > 0", timeout=30000)
     print('contenteditable now:', pg.locator('#box').inner_text())
     assert pg.locator('#box').inner_text() == 'Memo for Dr. [PERSON_1] at [ORG_1]. Wire to acct [ACCOUNT_1].'
     assert not any('Thibodeaux' in x for x in pg.evaluate('window.pageSaw')), 'the page saw the original paste'
     print('page saw the original paste?', any('Thibodeaux' in x for x in pg.evaluate('window.pageSaw')))
     pg.evaluate(PASTE, ['#ta', 'Maria wants Egret numbers; call 985-555-0110.'])
-    pg.wait_for_timeout(2000)
+    pg.wait_for_function("document.querySelector('#ta').value.length > 0", timeout=30000)
     print('textarea now:', pg.locator('#ta').input_value())
     assert pg.locator('#ta').input_value() == '[PERSON_1] wants [ORG_1] numbers; call [PHONE_1].'
     assert not any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']), 'a real value is in the page'
@@ -36,7 +36,9 @@ with sync_playwright() as p:
     # block policy: a guess holds the paste
     sw.evaluate("() => chrome.storage.local.set({ policy: 'block' })")
     other.evaluate(PASTE, ['#box', 'Spoke with Maria about it.'])
-    other.wait_for_timeout(2000)
+    for _ in range(100):  # held: the box stays empty and a pending entry appears
+        if sw.evaluate("async () => Object.keys(await chrome.storage.session.get(null)).some(k => k.startsWith('pending'))"): break
+        other.wait_for_timeout(200)
     print('block policy: box', repr(other.locator('#box').inner_text()), '| pending', other.evaluate("() => 0"), sw.evaluate("async () => Object.keys(await chrome.storage.session.get(null)).filter(k => k.startsWith('pending'))"))
     assert other.locator('#box').inner_text() == '', 'block policy let a guess through'
     print('errors:', errs); assert not errs

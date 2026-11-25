@@ -1,10 +1,9 @@
 // The engine and every tab's key live here, never in the page. Keys are kept in chrome.storage.session (memory
 // only, cleared when the browser closes, not readable by content scripts) so a service-worker restart loses nothing.
-import { scrub, restore, setNameLists } from '../src/index.js';
+import { scrub, restore, weakIds, setNameLists } from '../src/index.js';
 import names from '../data/names.json';
 
 setNameLists(names);
-const WEAK = new Set(['first-name', 'camel', 'said', 'model']);
 settings();
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
@@ -42,7 +41,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!s.enabled) return reply({ text: msg.text, counts: {}, off: true });
       const prev = await sessionOf(tabId);
       const r = scrub(msg.text, { terms: s.terms, categories: s.categories, session: prev?.session });
-      const weak = [...new Set(r.spans.filter((x) => { const own = x.sources.filter((y) => y !== 'alias' && y !== 'session'); return own.length === 1 && WEAK.has(own[0]); }).map((x) => x.id))];
+      const weak = weakIds(r);
       if (s.policy === 'block' && weak.length) {
         await chrome.storage.session.set({ [`pending:${tabId}`]: { text: msg.text, weak } });
         return reply({ held: true, weak: weak.length });

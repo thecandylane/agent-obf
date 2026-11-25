@@ -66,6 +66,24 @@ restore(answer, r.key);
   - A firm can set the policy and its word list, and lock them, through managed browser policy (`schema.json`).
 - `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
 
+## Word add-in
+
+`npm run build:office -- --host https://addins.example.com` makes `dist/office/`. Serve the folder over HTTPS from
+your own host, and deploy `manifest.xml` through the Microsoft 365 admin center or a SharePoint app catalog. To
+sideload it for testing, follow Microsoft's guide, "Sideload Office Add-ins for testing".
+
+- **Check this document** marks every value with a green underline in the document itself (Word API 1.7 and later).
+  Older versions of Word show the same list in the pane.
+- Untick a value to leave it as written; every mention follows.
+- **Open a scrubbed copy** opens a new document with placeholders in place, tracked changes accepted and the author
+  cleared. The document you are working in is not changed.
+- Paste the AI's answer into the pane to read it with the real values back.
+- The key lives in the pane's memory only. It is never written to the document's settings, custom XML parts or
+  content controls, all of which travel with the file.
+
+Tested here against a stand-in for Office.js (`test/browser/office.py`). Test it in real Word before a firm rolls it
+out.
+
 ## Gateway: for a whole firm, on its own servers
 
 `agent-obf-gateway config.json` is an OpenAI- and Anthropic-compatible proxy. Point a client's base URL at it.

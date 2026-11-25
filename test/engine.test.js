@@ -173,3 +173,9 @@ test('a person and their company stay apart; a name inside a company name is the
   assert.equal(scrub('She joined Bank of America Corp. and Johnson & Johnson Inc. then Ernst & Young LLP.').text, 'She joined [ORG_1] and [ORG_2]. then [ORG_3].');
   assert.equal(scrub('John Smith Consulting LLC hired John Smith.').text, '[ORG_1] hired [PERSON_1].');
 });
+
+test('weakIds: an entity is thin only when every mention rests on one weak rule', async () => {
+  const { weakIds } = await import('../src/node.js');
+  assert.deepEqual(weakIds(scrub('To: Dr. Maria Thibodeaux. Maria, wire it.')), []);
+  assert.deepEqual(weakIds(scrub('Spoke with Maria about it.')), ['PERSON_1']);
+});

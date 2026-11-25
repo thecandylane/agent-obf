@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- agent-obf for Word. The add-in only (XML) manifest, which Word on Windows, Mac and the web take, and which a
+     SharePoint app catalog accepts for firms without Microsoft 365 admin center deployment. HOST is replaced by
+     scripts/build-office.mjs with the HTTPS address that serves dist/office/. -->
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="TaskPaneApp">
+  <Id>3f6b9a52-7c1e-4d8a-9b0f-2a4c6e8d1f37</Id>
+  <Version>0.2.0.0</Version>
+  <ProviderName>agent-obf</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="agent-obf" />
+  <Description DefaultValue="Marks the names, companies, account numbers and your firm's words in this document, and makes a copy with placeholders to give an AI model. Everything runs in this pane; nothing is uploaded." />
+  <IconUrl DefaultValue="HOST/icon-32.png" />
+  <HighResolutionIconUrl DefaultValue="HOST/icon-64.png" />
+  <SupportUrl DefaultValue="HOST/support.html" />
+  <Hosts>
+    <Host Name="Document" />
+  </Hosts>
+  <Requirements>
+    <Sets DefaultMinVersion="1.1">
+      <Set Name="WordApi" MinVersion="1.3" />
+    </Sets>
+  </Requirements>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="HOST/taskpane.html" />
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+</OfficeApp>

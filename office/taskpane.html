@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- office.js must come from Microsoft's CDN (Marketplace policy 1120.1); nothing else is loaded or sent. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://appsforoffice.microsoft.com; frame-src https://appsforoffice.microsoft.com; base-uri 'none'; form-action 'none'">
+<title>agent-obf</title>
+<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+<style>
+:root { --bg: #f4f6f8; --panel: #fff; --ink: #1d2530; --muted: #5b6673; --line: #d5dbe1; --accent: #11734b; --chip-bg: #dcf3e6; --chip-ink: #0d5c3c; --warn-bg: #fdf0d2; --warn-ink: #7a4b00; --del: #b42318; }
+@media (prefers-color-scheme: dark) { :root { --bg: #12171c; --panel: #192028; --ink: #e3e8ee; --muted: #9aa6b2; --line: #2e3842; --accent: #4fd08f; --chip-bg: #143a29; --chip-ink: #8ff0bb; --warn-bg: #3a2c0e; --warn-ink: #f5cd73; --del: #ff8a7a; color-scheme: dark; } }
+body { margin: 0; padding: 12px; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, 'Segoe UI', sans-serif; }
+h1 { font-size: 15px; margin: 0 0 4px; } h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+li { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: start; }
+li.focus { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.chip { font: 500 12px/1 ui-monospace, Menlo, monospace; padding: 3px 7px; border-radius: 999px; background: var(--chip-bg); color: var(--chip-ink); white-space: nowrap; }
+.chip.weak { background: var(--warn-bg); color: var(--warn-ink); }
+.meta { grid-column: 2; font-size: 12px; color: var(--muted); }
+textarea { width: 100%; box-sizing: border-box; min-height: 80px; font: 12px/1.5 ui-monospace, Menlo, monospace; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.out { white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.6 Georgia, serif; margin-top: 8px; }
+#status { font-size: 13px; }
+</style></head>
+<body>
+<div class="card"><h1>agent-obf</h1><p>Finds what identifies a person, company or account in this document. Nothing leaves this pane.</p>
+  <div class="row"><button class="primary" id="check">Check this document</button><button id="clear" hidden>Clear marks</button></div>
+  <p id="status" role="status"></p></div>
+<div class="card" id="found" hidden><h2>Found <span id="n"></span></h2><ul id="list"></ul>
+  <p>Untick one to leave it as written. Every mention follows.</p></div>
+<div class="card" id="send" hidden><h2>Give it to the AI</h2>
+  <div class="row"><button class="primary" id="copydoc">Open a scrubbed copy</button><button id="copytext">Copy the text</button></div>
+  <p>The copy is a new document with placeholders in place of the values, tracked changes accepted and the author cleared. This document is not changed.</p></div>
+<div class="card" id="back" hidden><h2>The answer, with the real values</h2>
+  <textarea id="answer" aria-label="The AI's answer" placeholder="Paste the AI's answer here" spellcheck="false"></textarea>
+  <div id="restored" class="out" aria-live="polite"></div></div>
+<script src="taskpane.js"></script>
+</body></html>

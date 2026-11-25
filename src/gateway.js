@@ -10,9 +10,8 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
-import { scrub, restore } from './node.js';
+import { scrub, restore, weakIds } from './node.js';
 
-const WEAK = new Set(['first-name', 'camel', 'said', 'model']);
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
 
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
@@ -25,7 +24,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     if (found.failed?.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
     const r = scrub(t, { ...opts, session, found });
     session = r.session; key = r.key; gate += r.gate.length;
-    for (const s of r.spans) { const own = s.sources.filter((x) => x !== 'alias' && x !== 'session'); if (own.length === 1 && WEAK.has(own[0])) weak.add(s.id); }
+    for (const id of weakIds(r)) weak.add(id);
     for (const [k, n] of Object.entries(r.counts)) counts[k] = (counts[k] ?? 0) + n;
     return r.text;
   };

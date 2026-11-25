@@ -20,7 +20,8 @@
     "test": "node --test test/",
     "build:web": "node scripts/build-web.mjs",
     "build:extension": "node scripts/build-extension.mjs",
-    "test:browser": "sh test/browser/run.sh"
+    "test:browser": "sh test/browser/run.sh",
+    "build:office": "node scripts/build-office.mjs"
   },
   "engines": {
     "node": ">=20"

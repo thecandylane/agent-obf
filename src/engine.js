@@ -292,3 +292,19 @@ export function restore(answer, keyObj) {
     return ids.has(id) ? map[id] : m;
   });
 }
+
+const THIN = new Set(['first-name', 'camel', 'said', 'model']);
+/**
+ * The placeholders found only on thin evidence: every mention of the entity rests on one weak rule (a known first
+ * name alone, a CamelCase word, a word before "said", a local model's guess) and nothing else, such as a title, a
+ * full name, a label or the user's own list, backs any of them. A firm's policy can hold these for review.
+ */
+export function weakIds(result) {
+  const strong = new Set(), seen = new Set();
+  for (const s of result.spans) {
+    seen.add(s.id);
+    const own = s.sources.filter((x) => x !== 'alias' && x !== 'session');
+    if (!(own.length === 1 && THIN.has(own[0]))) strong.add(s.id);
+  }
+  return [...seen].filter((id) => !strong.has(id));
+}

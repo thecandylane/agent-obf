@@ -1,0 +1,130 @@
+// The Word task pane. It reads the document, scrubs it here, marks each value with a green annotation (Word 1.7+)
+// or lists it (older Word), and makes a scrubbed copy as a new document. The key is held in this pane's memory
+// only: never in the document's settings, custom XML parts or content controls, which travel with the file.
+import { scrub, restore, weakIds, setNameLists } from '../src/index.js';
+import { scrubDocx } from '../src/docx-write.js';
+import names from '../data/names.json';
+
+setNameLists(names);
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+let TEXT = '', result = null;
+const keep = new Set();
+const annotationEntity = new Map(); // annotation id → entity id
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const status = (t) => { $('status').textContent = t; };
+
+function run() { result = scrub(TEXT, { keep: [...keep] }); }
+
+async function check() {
+  status('Reading the document…');
+  await Word.run(async (ctx) => {
+    const body = ctx.document.body;
+    body.load('text');
+    await ctx.sync();
+    TEXT = body.text;
+  });
+  run();
+  render();
+  await mark();
+  for (const id of ['found', 'send', 'back']) $(id).hidden = false;
+}
+
+function render() {
+  const list = $('list'); list.replaceChildren();
+  const weak = new Set(weakIds(result));
+  const full = scrub(TEXT); // everything found, so a value the user kept can be ticked again
+  for (const e of full.entities) {
+    const now = result.entities.find((x) => x.key === e.key);
+    const li = el('li'); li.dataset.id = now?.id ?? '';
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = !keep.has(e.key); cb.setAttribute('aria-label', `Hide ${e.values[0]}`);
+    cb.onchange = async () => { cb.checked ? keep.delete(e.key) : keep.add(e.key); run(); render(); await mark(); };
+    const lab = el('span', null); lab.append(el('span', 'chip' + (now && weak.has(now.id) ? ' weak' : ''), now?.id ?? 'kept'), ' ', e.values.join(' · '));
+    li.append(cb, lab, el('span', 'meta', now && weak.has(now.id) ? 'found on thin evidence: check it' : `${e.type.toLowerCase()}`));
+    list.append(li);
+  }
+  $('n').textContent = `(${result.entities.length})`;
+  status(`${result.entities.length} value(s) to hide${weak.size ? `, ${weak.size} on thin evidence` : ''}.`);
+}
+
+/** Green annotations on every mention, paragraph by paragraph (WordApi 1.7). Older Word: the list is the review. */
+async function mark() {
+  if (!Office.context.requirements.isSetSupported('WordApi', '1.7')) { status($('status').textContent + ' (This Word cannot mark text; use the list.)'); return; }
+  const needles = result.entities.flatMap((e) => [...new Set(e.values)].map((v) => [new RegExp(`(?<![\\p{L}\\p{N}])${reEsc(v)}(?![\\p{L}\\p{N}])`, 'gu'), e.id])).sort((a, b) => b[0].source.length - a[0].source.length);
+  await Word.run(async (ctx) => {
+    const paras = ctx.document.body.paragraphs;
+    paras.load('items/text');
+    await ctx.sync();
+    // clear our earlier marks first
+    const olds = paras.items.map((p) => { const a = p.getAnnotations(); a.load('id'); return a; });
+    await ctx.sync();
+    for (const a of olds) for (const x of a.items) if (annotationEntity.has(x.id)) x.delete();
+    annotationEntity.clear();
+    const pending = [];
+    for (const p of paras.items) {
+      const taken = new Uint8Array(p.text.length);
+      const critiques = [], ids = [];
+      for (const [re, id] of needles) for (const m of p.text.matchAll(re)) {
+        if (taken.subarray(m.index, m.index + m[0].length).some(Boolean)) continue;
+        taken.fill(1, m.index, m.index + m[0].length);
+        critiques.push({ start: m.index, length: m[0].length, colorScheme: 'Green' }); ids.push(id);
+      }
+      if (critiques.length) pending.push([p.insertAnnotations({ critiques }), ids]);
+    }
+    await ctx.sync();
+    for (const [res, ids] of pending) res.value.forEach((aid, i) => annotationEntity.set(aid, ids[i]));
+  });
+  $('clear').hidden = !annotationEntity.size;
+}
+
+async function clearMarks() {
+  await Word.run(async (ctx) => {
+    const paras = ctx.document.body.paragraphs; paras.load('items');
+    await ctx.sync();
+    const all = paras.items.map((p) => { const a = p.getAnnotations(); a.load('id'); return a; });
+    await ctx.sync();
+    for (const a of all) for (const x of a.items) if (annotationEntity.has(x.id)) x.delete();
+    await ctx.sync();
+  });
+  annotationEntity.clear(); $('clear').hidden = true;
+}
+
+// the document as bytes, slice by slice (getFileAsync), never leaving this pane
+function fileBytes() {
+  return new Promise((resolve, reject) => Office.context.document.getFileAsync(Office.FileType.Compressed, { sliceSize: 4194304 }, (r) => {
+    if (r.status !== Office.AsyncResultStatus.Succeeded) return reject(r.error);
+    const file = r.value, parts = [];
+    const next = (i) => file.getSliceAsync(i, (s) => {
+      if (s.status !== Office.AsyncResultStatus.Succeeded) { file.closeAsync(); return reject(s.error); }
+      parts.push(new Uint8Array(s.value.data));
+      if (i + 1 < file.sliceCount) next(i + 1); else { file.closeAsync(); resolve(new Uint8Array(parts.flatMap((p) => [...p]))); }
+    });
+    next(0);
+  }));
+}
+
+async function scrubbedCopy() {
+  status('Making the copy…');
+  try {
+    const bytes = await fileBytes();
+    const out = await scrubDocx(bytes, result);
+    let bin = ''; for (let i = 0; i < out.length; i += 0x8000) bin += String.fromCharCode(...out.subarray(i, i + 0x8000));
+    await Word.run(async (ctx) => { ctx.application.createDocument(btoa(bin)).open(); await ctx.sync(); });
+    status('The scrubbed copy is open in a new window. Give that one to the AI.');
+  } catch (e) { status(`No copy made: ${e.message ?? e}`); }
+}
+
+Office.onReady(() => {
+  $('check').onclick = () => check().catch((e) => status(`Could not read the document: ${e.message}`));
+  $('clear').onclick = () => clearMarks().catch(() => {});
+  $('copydoc').onclick = scrubbedCopy;
+  $('copytext').onclick = async () => { try { await navigator.clipboard.writeText(result.text); status('Copied the scrubbed text.'); } catch { status('This Word blocks the clipboard here; use Open a scrubbed copy.'); } };
+  $('answer').oninput = () => { $('restored').textContent = result ? restore($('answer').value, result.key) : ''; };
+  // hovering a green mark points at its line in the list
+  try {
+    Word.run(async (ctx) => { ctx.document.onAnnotationHovered.add(async (args) => {
+      const id = annotationEntity.get(args.id);
+      for (const li of document.querySelectorAll('#list li')) li.classList.toggle('focus', li.dataset.id === id);
+    }); await ctx.sync(); });
+  } catch {}
+});
