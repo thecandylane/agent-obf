@@ -7,7 +7,7 @@ import { fold, span, key } from './fold.js';
 import { CATEGORIES, detectPatterns } from './patterns.js';
 import { detectNames, detectHandles, nameParts, isNamePart, beforePlace } from './names.js';
 import { termMatcher, parseTermList } from './terms.js';
-import { detectStructured } from './structure.js';
+import { detectStructured, transcriptSpeakers } from './structure.js';
 
 export { CATEGORIES };
 
@@ -154,6 +154,7 @@ export function scrub(text, opts = {}) {
     ...detectHandles(f, on, span),
     ...detectStructured(f, on, span),
     ...termMatcher(terms.map((t) => ({ ...t, type: typeOf(t.type), source: 'term', category: 'terms' })), fold)(f, span),
+    ...(on.names ? termMatcher(transcriptSpeakers(text).map((word) => ({ word, type: 'PERSON', source: 'speaker', category: 'names' })), fold)(f, span) : []),
     // a session's earlier documents: the same person or company keeps the same placeholder in every file
     ...termMatcher((opts.session?.entities ?? []).filter((e) => WORDY.has(e.type)).flatMap((e) => e.values
       .filter((v) => v.trim().length >= 2).map((v) => ({ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }))), fold)(f, span),

@@ -87,3 +87,16 @@ export function detectStructured(f, on, spanOf) {
   }
   return out;
 }
+
+/**
+ * Speakers in a meeting transcript (WebVTT or SRT, as Teams, Zoom and Meet export them): the name in a WebVTT voice
+ * tag (<v Maria Thibodeaux>) and the "Name:" that starts a caption line. A speaker label is as strong as the word
+ * list: every mention of that name in the transcript is replaced.
+ */
+export function transcriptSpeakers(text) {
+  if (!/^WEBVTT|\d{2}:\d{2}[.,]\d{3} --> \d/m.test(text)) return [];
+  const names = new Set();
+  for (const m of text.matchAll(/<v(?:\.[\w.-]+)?\s+([^>\n]{2,60})>/g)) names.add(m[1].trim());
+  for (const m of text.matchAll(/^[\d:.,]+ --> [\d:.,]+[^\n]*\n(\p{L}[\p{L}.'’ -]{1,40}?):[ \t]/gmu)) names.add(m[1].trim());
+  return [...names].filter((n) => /\p{L}{2}/u.test(n) && !/^(?:speaker|unknown|guest|note|nota|host)(?:\s*\d+)?$/i.test(n));
+}

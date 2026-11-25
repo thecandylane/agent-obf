@@ -57,6 +57,9 @@ tail -f app.log | agent-obf scrub - --stream --key log.key.json   # line by line
 agent-obf scrub-dir ./client --out ./client-safe --jsonl corpus.jsonl   # a folder, one key; a corpus for fine-tuning
 agent-obf table survey.csv --k 5 --out survey-safe.csv --report report.json
 agent-obf scan . --sarif agent-obf.sarif       # personal data in a repository; exit 1 if any (pre-commit hook included)
+agent-obf scrub meeting.m4a --language en      # a recording, transcribed here with whisper-base, then scrubbed
+agent-obf scrub contract.pdf --redact --out redacted.pdf   # PDF redaction for good: images only, no text left
+agent-obf daemon                               # keep the model detectors loaded between runs
 ```
 
 - **Table mode** is for microdata. Direct identifier columns (name, email, account, address) are dropped, or turned
@@ -68,6 +71,15 @@ agent-obf scan . --sarif agent-obf.sarif       # personal data in a repository; 
   restores. A stand-in never repeats a word of any real value in the document. Stand-in first names are not matched
   to gender.
 - **The scanner** prints file, line, column and type, never the value.
+- **Meetings:** transcript files from Teams, Zoom and Meet (WebVTT, SRT) are scrubbed like any text, and each
+  speaker label (`<v Maria Thibodeaux>`, `Maria Thibodeaux:`) counts as a name for the whole file. A recording is
+  transcribed on this machine first: `agent-obf models pull whisper-base` (77 MB), then
+  `agent-obf scrub meeting.m4a --language en`. WAV is read directly; other formats need ffmpeg, or a Mac's built-in
+  afconvert. Speech-to-text misspells names it has not heard ("Tibato" for "Thibodeaux"), so a word list may miss
+  them; `--detectors gliner-pii` catches most of those. Whisper does not tell voices apart.
+- **PDF redaction:** `agent-obf scrub in.pdf --redact --out out.pdf` blacks out every word that holds a found value
+  and rebuilds the pages as images, so no text, metadata, form field, attachment or hidden text is left. It refuses
+  pages with no readable text (scans), and text that is itself an image is not read. Needs poppler.
 
 ## The review page and the browser extension
 

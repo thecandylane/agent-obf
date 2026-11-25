@@ -18,7 +18,8 @@ export const socketPath = () => join(socketDir(), 'daemon.sock');
 function ownSocket(path) {
   const uid = process.getuid?.();
   if (uid == null) return;
-  for (const [p, want] of [[socketDir(), 0o700], [path, 0o600]]) {
+  // the socket first: no socket (ENOENT) means no daemon, and the caller loads the models itself
+  for (const [p, want] of [[path, 0o600], [socketDir(), 0o700]]) {
     const st = lstatSync(p);
     if (st.uid !== uid || (st.mode & 0o077) !== 0 || (p === path && !st.isSocket()) || (st.mode & 0o777) > want)
       throw new Error(`refusing ${p}: not this user's own private ${p === path ? 'socket' : 'folder'}`);

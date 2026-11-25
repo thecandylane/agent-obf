@@ -26,7 +26,8 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
                              local model detectors: download pinned weights (checked by SHA-256), or check them
 
   Files: .txt .md .csv .json .eml .html, .docx .xlsx .pptx (with their author, company, comments and tracked changes),
-  and .pdf through pdftotext (poppler) if it is installed.
+  and .pdf through pdftotext (poppler) if it is installed. Recordings (.wav, .m4a, .mp3 and more) are transcribed
+  on this machine first (agent-obf models pull whisper-base; formats other than WAV need ffmpeg, or a Mac).
 
   --terms   your own words to replace, one a line, "Teche Consulting = ORG" to name the type
             (default: ~/.config/agent-obf/terms.txt when it exists)
@@ -63,6 +64,13 @@ if (!cmd || cmd === '-h' || cmd === '--help' || cmd === 'help') { console.log(HE
 async function input(path) {
   if (!path || path === '-') return { text: readFileSync(0, 'utf8'), notes: [] };
   if (!existsSync(path)) die(`no such file: ${path}`);
+  const { AUDIO } = await import('../src/transcribe.js');
+  if (AUDIO.test(path)) {
+    const { transcribe } = await import('../src/transcribe.js');
+    try {
+      return { text: await transcribe(path, { language: opts.language }), notes: ['transcribed on this machine by whisper-base; speech-to-text misspells names it has not heard, so your word list may not match them: read the result'] };
+    } catch (e) { die(e.message); }
+  }
   if (/\.pdf$/i.test(path) && opts.redact && /\.pdf$/i.test(opts.out ?? '')) {
     const { pdfWords } = await import('../src/pdf-redact.js');
     try { const pdf = pdfWords(path); return { text: pdf.text, pdf, notes: [] }; } catch (e) { die(e.message); }

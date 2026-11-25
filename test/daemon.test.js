@@ -32,3 +32,13 @@ test('a long home folder moves the socket somewhere short and private', async ()
   assert.match(socketPath(), /agent-obf-\w+\/daemon\.sock$/);
   process.env.AGENT_OBF_HOME = old;
 });
+
+test('no daemon: a folder left open (0755) does not stop the fallback', async () => {
+  const { chmodSync, mkdtempSync: mk } = await import('node:fs');
+  const { findWith } = await import('../src/detect/daemon.js');
+  const old = process.env.AGENT_OBF_HOME;
+  process.env.AGENT_OBF_HOME = mk(join(tmpdir(), 'agent-obf-open-'));
+  chmodSync(process.env.AGENT_OBF_HOME, 0o755);
+  await assert.rejects(findWith(['no-such-detector'], 'x'), /unknown model detector/, 'it fell through to loading the models here');
+  process.env.AGENT_OBF_HOME = old;
+});

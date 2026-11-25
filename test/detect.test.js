@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { hasModel, MODELS } from '../src/detect/models.js';
 import { createPool } from '../src/detect/pool.js';
 
-for (const name of Object.keys(MODELS)) {
+for (const name of Object.keys(MODELS).filter((n) => MODELS[n].kind !== 'asr')) {
   test(`${name} finds what the rules miss, in its own thread`, { skip: !hasModel(name) && `${name} not pulled` }, async () => {
     const pool = await createPool([name]);
     try {

@@ -41,6 +41,23 @@ export const MODELS = {
     // labels are asked for at run time; these are what the rules miss most
     types: { name: 'PERSON', organization: 'ORG', 'case number': 'ID', username: 'HANDLE', 'employee id': 'ID', 'account number': 'ACCOUNT', 'location address': 'ADDRESS' },
   },
+  // not a detector: speech to text for recordings (src/transcribe.js), so a meeting can be scrubbed like any text
+  'whisper-base': {
+    kind: 'asr',
+    repo: 'onnx-community/whisper-base',
+    revision: '27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c',
+    license: 'Apache-2.0',
+    dtype: 'q8',
+    files: {
+      'config.json': 'f4d0608f7d918166da7edb3e188de5ef1bfe70d9802e785d271fd88111e9cf4b',
+      'generation_config.json': '61070cf8de25b1e9256e8e102ded49d8d24a8369ed36ef84fdf21549e68125a0',
+      'preprocessor_config.json': 'a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d',
+      'tokenizer.json': '27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566',
+      'tokenizer_config.json': '2e036e4dbacfdeb7242c7d4ec4149f4a16e86026048f94d1637e3a8ee9c6a573',
+      'onnx/encoder_model_quantized.onnx': '5862993336bf33acd23736071aae2b32261d3b1b2f37780194460d4ef974dd46',
+      'onnx/decoder_model_merged_quantized.onnx': 'fa3ef9902734ce5ae6f9ef2bdb2ba9a6c4b5785b09f4f420ce036573dc9d090b',
+    },
+  },
 };
 
 export const modelsDir = () => process.env.AGENT_OBF_MODELS ?? `${process.env.HOME}/.cache/agent-obf/models`;
@@ -90,6 +107,7 @@ export async function verifyModel(name, dir = modelsDir()) {
 export async function loadDetector(name, { dir = modelsDir(), minScore = 0.5 } = {}) {
   const spec = MODELS[name];
   if (!spec) throw new Error(`unknown model detector ${name}; known: ${Object.keys(MODELS).join(', ')}`);
+  if (spec.kind === 'asr') throw new Error(`${name} turns speech into text; it is not a detector`);
   if (!hasModel(name, dir)) throw new Error(`${name} is not in ${dir}; run: agent-obf models pull ${name}`);
   if (spec.kind === 'gliner') {
     const { loadGliner } = await import('./gliner.js');
