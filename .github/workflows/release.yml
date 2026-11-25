@@ -1,0 +1,92 @@
+# A release, from a version tag (v0.2.0): nothing here runs until someone pushes one.
+#
+#   npm      published with trusted publishing (OIDC, no stored token); npm adds the provenance statement itself.
+#            Set it up once on npmjs.com: the package's settings, Trusted Publisher, GitHub Actions, this repository
+#            and release.yml.
+#   files    the review page, the Chrome and Firefox extensions, the Word add-in and the SBOM, each with a signed
+#            build-provenance attestation, attached to the GitHub release
+#   image    the gateway image on ghcr.io, with its attestation pushed beside it
+#
+# Anyone can check a file or the image: gh attestation verify <file> --repo thecandylane/agent-obf, and for the npm
+# package, npm audit signatures. Actions are pinned by commit; the comment names the release.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24, registry-url: 'https://registry.npmjs.org' }
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: The tag and package.json agree
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: npm publish --access public
+
+  files:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts
+      - run: npm run build:web && npm run build:extension && npm run build:firefox
+      # the add-in's manifest names the host that serves it; firms build their own with --host
+      - run: npm run build:office -- --host https://addins.example.com
+      - name: Package
+        run: |
+          mkdir out
+          cp dist/review.html out/agent-obf-review.html
+          (cd dist/extension && zip -qr ../../out/agent-obf-chrome.zip .)
+          (cd dist/extension-firefox && zip -qr ../../out/agent-obf-firefox.zip .)
+          (cd dist/office && zip -qr ../../out/agent-obf-word-addin.zip .)
+          npm sbom --sbom-format cyclonedx --omit dev > out/agent-obf.cdx.json
+          (cd out && sha256sum -- * > SHA256SUMS)
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-path: 'out/*' }
+      - name: GitHub release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with: { registry: ghcr.io, username: '${{ github.actor }}', password: '${{ github.token }}' }
+      - id: v
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"   # the chart's image.tag has no v
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/${{ github.repository }}-gateway:${{ steps.v.outputs.version }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}-gateway
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

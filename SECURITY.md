@@ -27,3 +27,14 @@ report it as an issue, without the real value. `eval/` measures misses, and noth
 - The Word copy is read back and refused if a value survived.
 - A detector that fails stops the scrub rather than letting text through less checked.
 - The design and the threat model are in `docs/design.md`, and what each platform allows is in `docs/surfaces.md`.
+
+## Checking a release
+
+Every release is built by `.github/workflows/release.yml` from a version tag, and nothing is built by hand.
+
+- **The npm package** is published with npm's trusted publishing, so it carries a provenance statement linking it
+  to the commit and workflow that built it. Check it with `npm audit signatures`.
+- **The release files** (the review page, both extensions, the Word add-in, the SBOM) carry signed build-provenance
+  attestations. Check one with `gh attestation verify <file> --repo thecandylane/agent-obf`.
+- **The gateway image** carries the same attestation. Check it with
+  `gh attestation verify oci://ghcr.io/thecandylane/agent-obf-gateway:<version> --repo thecandylane/agent-obf`.

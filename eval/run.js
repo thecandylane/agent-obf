@@ -4,6 +4,7 @@
 //   node eval/run.js --set tab --misses PERSON
 //   node eval/run.js --model qwen3:8b --limit 50
 //   node eval/run.js --detectors privacy-filter   local model detectors, each in its own worker thread
+//   node eval/run.js --detectors gliner-pii --min-score 0.3   a different score cut-off (dev only, to calibrate)
 //   node eval/run.js --save               write eval/baseline-dev.json from this run (rules only)
 //   node eval/run.js --check              fail if this run is worse than eval/baseline-dev.json
 //   node eval/run.js --split holdout --reason "v2 detectors, before release"
@@ -29,6 +30,7 @@ const only = opt('--set');
 const model = opt('--model');
 const detectors = opt('--detectors', '').split(',').filter(Boolean);
 const limit = +opt('--limit', 1e9);
+const minScore = opt('--min-score'); // a detector's score cut-off (default 0.5), for calibration on dev
 const showMisses = opt('--misses');
 const reason = opt('--reason');
 const jsonOut = opt('--json');
@@ -50,7 +52,7 @@ const dir = `${here}data/${split}/`;
 if (!existsSync(dir)) { console.error(`No ${dir}. Run: uv run --with pyarrow --with pandas python eval/fetch.py`); process.exit(2); }
 const files = readdirSync(dir).filter((f) => f.endsWith('.jsonl') && (!only || f.startsWith(only))).sort();
 
-const pool = detectors.length ? await createPool(detectors) : null;
+const pool = detectors.length ? await createPool(detectors, minScore ? { minScore: +minScore } : {}) : null;
 const categories = allOn ? Object.fromEntries(Object.keys(CATEGORIES).map((k) => [k, true])) : undefined;
 const results = {};
 const misses = [];

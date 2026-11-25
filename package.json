@@ -52,5 +52,13 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2"
-  }
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "data/names.json",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ]
 }
