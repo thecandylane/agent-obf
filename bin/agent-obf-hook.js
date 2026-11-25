@@ -33,10 +33,9 @@ try {
     const { text, notes = [] } = await extract(readFileSync(file), file);
     let found = [];
     if (guard.config.detectors?.length) {
-      const { createPool } = await import('../src/detect/pool.js');
-      const pool = await createPool(guard.config.detectors);
-      found = await pool.find(text);
-      await pool.close();
+      // the daemon keeps the models loaded between reads; the first read starts it
+      const { findWith } = await import('../src/detect/daemon.js');
+      found = await findWith(guard.config.detectors, text, { start: true });
       if (found.failed.length) deny(`agent-obf could not scrub ${file} (${found.failed.join('; ')}); not read.`);
     }
     const dir = sessionDir(ev.session_id ?? 'default');

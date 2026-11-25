@@ -22,6 +22,7 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
   agent-obf scan <path...> [--sarif file]  personal data in a repository or folder; exit 1 if any is found
   agent-obf check <file|->   what would be replaced, as a list; writes nothing
   agent-obf models list|pull <name>|verify <name>
+  agent-obf daemon [--idle 30]  keep the model detectors loaded between runs (the agent hook starts it itself)
                              local model detectors: download pinned weights (checked by SHA-256), or check them
 
   Files: .txt .md .csv .json .eml .html, .docx .xlsx .pptx (with their author, company, comments and tracked changes),
@@ -96,6 +97,14 @@ if (cmd === 'models') {
     console.log(`${name}: every file matches its pinned SHA-256`);
   } else die(`unknown: models ${sub}`);
   process.exit(0);
+}
+
+if (cmd === 'daemon') {
+  // keeps the model detectors loaded; the agent hook starts it on its own, so this is for CLI use and testing
+  const { serveDaemon, socketPath } = await import('../src/detect/daemon.js');
+  await serveDaemon({ idleMinutes: opts.idle ? +opts.idle : 30 }).catch((e) => die(e.message));
+  process.stderr.write(`agent-obf daemon on ${socketPath()} (exits after ${opts.idle ?? 30} idle minutes)\n`);
+  await new Promise(() => {}); // runs until idle; nothing below is for the daemon
 }
 
 if (cmd === 'restore') {
@@ -231,10 +240,9 @@ if (opts.model) {
   }
 }
 if (opts.detectors) {
-  const { createPool } = await import('../src/detect/pool.js');
-  const pool = await createPool(opts.detectors.split(',').filter(Boolean)).catch((e) => die(`a model detector failed to load, nothing was written: ${e.message}`));
-  const more = await pool.find(text);
-  await pool.close();
+  // a running daemon (agent-obf daemon) answers at once; otherwise the models load here for this run
+  const { findWith } = await import('../src/detect/daemon.js');
+  const more = await findWith(opts.detectors.split(',').filter(Boolean), text).catch((e) => die(`a model detector failed, nothing was written: ${e.message}`));
   if (more.failed.length) die(`a model detector failed, nothing was written: ${more.failed.join('; ')}`);
   found = [...found, ...more];
 }
