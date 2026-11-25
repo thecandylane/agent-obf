@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>host</title>
+<iframe id="f" src="http://127.0.0.1:4190/review.html?parent=http://127.0.0.1:4189&policy=block&lock=1" style="width:1200px;height:800px"></iframe>
+<script>
+window.got = [];
+addEventListener('message', (e) => { if (e.origin === 'http://127.0.0.1:4190') { window.got.push(e.data); if (e.data.type === 'agent-obf:ready') document.getElementById('f').contentWindow.postMessage({ type: 'agent-obf:load', name: 'Client memo.txt', text: 'Memo for Dr. Maria Thibodeaux at Egret Energy LLC. Wire to acct 4471920385. Call 985-555-0110.', policy: 'flag' }, 'http://127.0.0.1:4190'); } });
+</script>

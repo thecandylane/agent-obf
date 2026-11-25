@@ -17,7 +17,9 @@
   },
   "scripts": {
     "test": "node --test test/",
-    "build:web": "node scripts/build-web.mjs"
+    "build:web": "node scripts/build-web.mjs",
+    "build:extension": "node scripts/build-extension.mjs",
+    "test:browser": "sh test/browser/run.sh"
   },
   "engines": {
     "node": ">=20"

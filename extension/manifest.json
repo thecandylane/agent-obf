@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "agent-obf",
+  "version": "0.2.0",
+  "description": "Replaces names, companies, account numbers and your own confidential words when you paste into an AI chat, and shows the answer with the real values back, in its own panel. Nothing leaves your browser.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "sidePanel"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*", "https://copilot.microsoft.com/*", "https://chat.mistral.ai/*"],
+    "js": ["content.js"],
+    "run_at": "document_start",
+    "all_frames": false
+  }],
+  "side_panel": { "default_path": "panel.html" },
+  "action": { "default_title": "agent-obf: see what was replaced and restore the answer" },
+  "storage": { "managed_schema": "schema.json" },
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'" }
+}

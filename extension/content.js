@@ -1,0 +1,64 @@
+// Runs on the chat sites. It catches a paste into the message box before the page sees it, asks the extension to
+// scrub it, and types the scrubbed text in instead. It never holds the key and never writes a real value into the
+// page: restored answers appear only in the extension's own panel, where the site's scripts can't read them.
+const editable = (el) => el && (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && el.type === 'text'));
+
+function toast(text, kind) {
+  const host = document.createElement('div');
+  const root = host.attachShadow({ mode: 'closed' });
+  const box = document.createElement('div');
+  box.textContent = text;
+  box.setAttribute('role', 'status');
+  box.style.cssText = `position:fixed;z-index:2147483647;right:16px;bottom:16px;max-width:360px;padding:10px 14px;border-radius:10px;font:13px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.18);${kind === 'warn' ? 'background:#fdf0d2;color:#7a4b00;border:1px solid #e8bd5c' : 'background:#dcf3e6;color:#0d5c3c;border:1px solid #9fd9b9'}`;
+  root.append(box);
+  document.documentElement.append(host);
+  setTimeout(() => host.remove(), 4200);
+}
+
+function insert(target, text, range) {
+  target.focus();
+  if (target.isContentEditable) {
+    // put the caret back where the paste happened, then type through the editor's own input handling
+    // (ProseMirror, Quill, Lexical all listen for it); a plain text node is the last resort
+    const sel = getSelection();
+    if (range && !target.contains(sel.anchorNode)) { sel.removeAllRanges(); sel.addRange(range); }
+    const before = target.textContent;
+    if (!document.execCommand('insertText', false, text) || target.textContent === before) {
+      const r = sel.rangeCount ? sel.getRangeAt(0) : range;
+      r.deleteContents(); r.insertNode(document.createTextNode(text)); r.collapse(false);
+      target.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text, bubbles: true }));
+    }
+  } else {
+    const { selectionStart: a, selectionEnd: b } = target;
+    target.setRangeText(text, a, b, 'end');
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+addEventListener('paste', (e) => {
+  const target = e.composedPath().find(editable);
+  if (!target) return;
+  const text = e.clipboardData?.getData('text/plain');
+  if (!text || !text.trim()) return;
+  // the page never sees the original: stop the event here, then type in what the extension returns
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const sel = getSelection();
+  const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+  chrome.runtime.sendMessage({ type: 'scrub', text }).then((r) => {
+    if (r?.off) { insert(target, text, range); return; }
+    if (r?.held) { toast(`agent-obf held this paste: ${r.weak} value(s) need a look under your firm's policy. Open the agent-obf panel.`, 'warn'); return; }
+    if (!r || typeof r.text !== 'string') { toast('agent-obf could not scrub this paste, so nothing was pasted.', 'warn'); return; }
+    insert(target, r.text, range);
+    const n = Object.values(r.counts ?? {}).reduce((a, b) => a + b, 0);
+    if (n) toast(`agent-obf replaced ${n} value${n > 1 ? 's' : ''}${r.weak ? `, ${r.weak} flagged as a guess` : ''}. Open the panel to see the answer with the real names.`);
+  }, () => toast('agent-obf could not scrub this paste, so nothing was pasted.', 'warn'));
+}, true);
+
+// the panel asks for the latest answer's text (placeholders and all); nothing real is written back
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || msg.type !== 'latest-answer') return;
+  const sel = String(getSelection() ?? '').trim();
+  const answers = document.querySelectorAll('[data-message-author-role="assistant"], .font-claude-response, .font-claude-message, message-content, [data-testid="assistant-message"]');
+  reply({ text: sel || (answers.length ? answers[answers.length - 1].innerText : '') , from: sel ? 'selection' : answers.length ? 'answer' : 'none' });
+});

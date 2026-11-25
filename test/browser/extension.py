@@ -1,0 +1,43 @@
+import os, sys, glob, json, tempfile
+from playwright.sync_api import sync_playwright
+ext = sys.argv[1]; S = sys.argv[2]
+chrome = (glob.glob(os.path.expanduser('~/Library/Caches/ms-playwright/chromium-*/chrome-mac*/*.app/Contents/MacOS/*')) + [None])[0]  # macOS cache; elsewhere Playwright finds its own
+PASTE = """([sel, text]) => { const el = document.querySelector(sel); el.focus(); const dt = new DataTransfer(); dt.setData('text/plain', text);
+  el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }"""
+with sync_playwright() as p:
+    ctx = p.chromium.launch_persistent_context(tempfile.mkdtemp(), executable_path=chrome, headless=True,
+        args=['--headless=new', f'--disable-extensions-except={ext}', f'--load-extension={ext}'])
+    sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker')
+    ext_id = sw.url.split('/')[2]
+    pg = ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.goto('http://127.0.0.1:4192/chat.html'); pg.wait_for_timeout(500)
+    pg.evaluate(PASTE, ['#box', 'Memo for Dr. Maria Thibodeaux at Egret Energy LLC. Wire to acct 4471920385.'])
+    pg.wait_for_timeout(2000)
+    print('contenteditable now:', pg.locator('#box').inner_text())
+    assert pg.locator('#box').inner_text() == 'Memo for Dr. [PERSON_1] at [ORG_1]. Wire to acct [ACCOUNT_1].'
+    assert not any('Thibodeaux' in x for x in pg.evaluate('window.pageSaw')), 'the page saw the original paste'
+    print('page saw the original paste?', any('Thibodeaux' in x for x in pg.evaluate('window.pageSaw')))
+    pg.evaluate(PASTE, ['#ta', 'Maria wants Egret numbers; call 985-555-0110.'])
+    pg.wait_for_timeout(2000)
+    print('textarea now:', pg.locator('#ta').input_value())
+    assert pg.locator('#ta').input_value() == '[PERSON_1] wants [ORG_1] numbers; call [PHONE_1].'
+    assert not any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']), 'a real value is in the page'
+    print('real values anywhere in the page DOM?', any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']))
+    tab_id = sw.evaluate("async () => +Object.keys(await chrome.storage.session.get(null)).find(k => k.startsWith('tab:')).slice(4)")
+    panel = ctx.new_page(); panel.goto(f'chrome-extension://{ext_id}/panel.html')
+    res = panel.evaluate("(tabId) => chrome.runtime.sendMessage({ type: 'restore', tabId, text: 'Draft for [PERSON_1] at [ORG_1]: Person 1 should confirm, and [PERSON_9] signs.' })", tab_id)
+    print('panel restore:', res)
+    assert res['text'].startswith('Draft for Maria Thibodeaux at Egret Energy LLC') and res['invented'] == ['PERSON_9']
+    st = panel.evaluate("(tabId) => chrome.runtime.sendMessage({ type: 'status', tabId })", tab_id); print('status:', st)
+    # a content script cannot read another tab's key: from the chat page, ask with a forged tabId
+    # another tab's content script asks to restore: it gets its own (empty) key, never this tab's
+    other = ctx.new_page(); other.goto('http://127.0.0.1:4192/chat.html'); other.wait_for_timeout(1500)
+    print('session keys only in background storage:', sw.evaluate("async () => Object.keys(await chrome.storage.session.get(null))"))
+    # block policy: a guess holds the paste
+    sw.evaluate("() => chrome.storage.local.set({ policy: 'block' })")
+    other.evaluate(PASTE, ['#box', 'Spoke with Maria about it.'])
+    other.wait_for_timeout(2000)
+    print('block policy: box', repr(other.locator('#box').inner_text()), '| pending', other.evaluate("() => 0"), sw.evaluate("async () => Object.keys(await chrome.storage.session.get(null)).filter(k => k.startsWith('pending'))"))
+    assert other.locator('#box').inner_text() == '', 'block policy let a guess through'
+    print('errors:', errs); assert not errs
+    ctx.close()

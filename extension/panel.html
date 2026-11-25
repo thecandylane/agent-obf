@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>agent-obf</title>
+<style>
+:root { --bg: #f4f6f8; --panel: #fff; --ink: #1d2530; --muted: #5b6673; --line: #d5dbe1; --accent: #11734b; --chip-bg: #dcf3e6; --chip-ink: #0d5c3c; --warn-bg: #fdf0d2; --warn-ink: #7a4b00; --del: #b42318; }
+@media (prefers-color-scheme: dark) { :root { --bg: #12171c; --panel: #192028; --ink: #e3e8ee; --muted: #9aa6b2; --line: #2e3842; --accent: #4fd08f; --chip-bg: #143a29; --chip-ink: #8ff0bb; --warn-bg: #3a2c0e; --warn-ink: #f5cd73; --del: #ff8a7a; color-scheme: dark; } }
+body { margin: 0; padding: 14px; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+h1 { font-size: 15px; margin: 0 0 4px; } p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: 13px/1.5 ui-monospace, Menlo, monospace; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.out { white-space: pre-wrap; overflow-wrap: anywhere; font: 15px/1.6 Georgia, serif; }
+.out mark { background: var(--chip-bg); color: var(--chip-ink); border-radius: 4px; padding: 0 3px; }
+.out mark.bad { background: transparent; color: var(--del); outline: 1px solid var(--del); }
+.pill { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: 12px; background: var(--chip-bg); color: var(--chip-ink); }
+.pill.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+</style></head>
+<body>
+<div class="card"><h1>agent-obf</h1><p id="state">…</p>
+  <div class="row"><label><input type="checkbox" id="enabled"> Scrub what I paste on this site</label><button id="forget">Forget this tab's key</button></div></div>
+<div class="card"><h1>The answer, with the real values</h1>
+  <p>Shown only here. The chat site keeps the placeholders.</p>
+  <div class="row"><button class="primary" id="latest">Restore the latest answer</button><small id="from"></small></div>
+  <textarea id="answer" aria-label="Answer text" placeholder="…or paste an answer here" spellcheck="false"></textarea>
+  <div id="out" class="out" aria-live="polite"></div><p id="invented" hidden></p></div>
+<script src="panel.js"></script>
+</body></html>

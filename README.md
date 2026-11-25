@@ -42,6 +42,24 @@ r.key;       // { map: { PERSON_1: 'John Smith', ... } }: keep it private
 restore(answer, r.key);
 ```
 
+## The review page and the browser extension
+
+- **Review page:** `npm run build:web` makes `dist/review.html`, one file you can open from disk or host anywhere.
+  - Open a document or paste text. Every replacement is a green bubble you can hover, confirm or undo, and you can
+    highlight anything that was missed.
+  - Download the scrubbed text, or an audit record. The audit record lists each replacement's id, type and evidence,
+    the policy and the document's hash, and holds no values.
+  - Its content security policy allows no network requests at all.
+  - Embed it with `review.html?parent=<your origin>`: your app sends `agent-obf:load` and receives
+    `agent-obf:scrubbed`. The key never leaves the frame.
+- **Browser extension (Chrome, Edge):** `npm run build:extension`, then load `dist/extension` unpacked.
+  - Text you paste into ChatGPT, Claude, Gemini, Copilot or Le Chat is scrubbed before the site sees it.
+  - The answer, with the real values back, appears only in the extension's side panel, where the site's scripts
+    can't read it.
+  - Keys stay in the browser's memory for that tab, and are gone when the browser closes.
+  - A firm can set the policy and its word list, and lock them, through managed browser policy (`schema.json`).
+- `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
+
 ## Local model detectors
 
 The rules know shapes and labels; two local models know names, nicknames and companies with no clue around them.
