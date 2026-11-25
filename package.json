@@ -59,6 +59,7 @@
     "data/names.json",
     "README.md",
     "LICENSE",
-    "SECURITY.md"
+    "SECURITY.md",
+    "PRIVACY.md"
   ]
 }
