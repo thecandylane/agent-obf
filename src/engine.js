@@ -14,6 +14,7 @@ export { CATEGORIES };
 // When spans overlap, the union is replaced and named after the stronger type
 const PRIORITY = { SECRET: 10, SSN: 9, CARD: 9, IBAN: 9, PASSPORT: 9, LICENSE: 9, TAX_ID: 9, ROUTING: 8.5, ACCOUNT: 8.5, EMAIL: 8, PHONE: 8,
   ADDRESS: 7, COORD: 7, URL: 7, IP: 7, MAC: 7, DOB: 7, PERSON: 6, PRIVATE: 6, ORG: 5, PLACE: 5, LOCATION: 5, HANDLE: 5, ID: 4, DOMAIN: 4, DATE: 2, AGE: 2 };
+const KNOWN = { term: 2, session: 1 };
 const WORDY = new Set(['PERSON', 'ORG', 'PRIVATE', 'PLACE', 'LOCATION', 'PROJECT', 'PRODUCT', 'HANDLE']);
 const NUMERIC = new Set(['SSN', 'CARD', 'IBAN', 'ROUTING', 'ACCOUNT', 'PHONE', 'TAX_ID', 'ID', 'PASSPORT', 'LICENSE']);
 const MAIL_HOSTS = new Set(['gmail', 'googlemail', 'yahoo', 'ymail', 'outlook', 'hotmail', 'live', 'msn', 'icloud', 'me', 'mac', 'aol',
@@ -41,7 +42,9 @@ function merge(spans) {
     const cur = out[out.length - 1];
     if (cur && s.start < cur.end) {
       if (s.end > cur.end) cur.end = s.end;
-      if ((PRIORITY[s.type] ?? 5) > (PRIORITY[cur.type] ?? 5)) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
+      const ps = PRIORITY[s.type] ?? 5, pc = PRIORITY[cur.type] ?? 5;
+      // same strength: what the user listed, then what an earlier document of the session found, wins over a rule
+      if (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
       cur.sources.add(s.source);
     } else out.push({ ...s, sources: new Set([s.source]) });
   }
@@ -134,7 +137,8 @@ function findWords(f, list) {
  *   terms: the user's own words, as text (one a line, "= TYPE" optional) or [{ word, type }]
  *   found: more values to replace, [{ text, type }] (a local model's findings, llm.js)
  *   keep: canonical keys or exact values the user chose to leave in
- * Returns { text, spans, entities, key, gate, residual, counts }.
+ *   session: the `session` a previous scrub returned, so placeholders stay the same across a session's documents
+ * Returns { text, spans, entities, key, gate, residual, counts, session }.
  */
 export function scrub(text, opts = {}) {
   const on = Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, opts.categories?.[k] ?? v.on]));
@@ -148,10 +152,20 @@ export function scrub(text, opts = {}) {
     ...detectHandles(f, on, span),
     ...detectStructured(f, on, span),
     ...termMatcher(terms.map((t) => ({ ...t, type: typeOf(t.type), source: 'term', category: 'terms' })), fold)(f, span),
+    // a session's earlier documents: the same person or company keeps the same placeholder in every file
+    ...termMatcher((opts.session?.entities ?? []).filter((e) => WORDY.has(e.type)).flatMap((e) => e.values
+      .filter((v) => v.trim().length >= 2).map((v) => ({ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }))), fold)(f, span),
     ...termMatcher((opts.found ?? []).filter((x) => x?.text && x.text.trim().length >= 2)
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
   ];
   for (const s of spans) s.entity ??= canonical(s.type, text.slice(s.start, s.end));
+
+  // the parts of a session's earlier names ("Maria", "Thibodeaux"), each only if one earlier entity has it
+  const sessionParts = new Map();
+  for (const e of opts.session?.entities ?? []) if (WORDY.has(e.type)) {
+    for (const p of new Set(e.values.flatMap((v) => nameParts(v)))) sessionParts.set(p, sessionParts.has(p) ? null : e);
+  }
+  spans.push(...findWords(f, [...sessionParts].filter(([, e]) => e).map(([p, e]) => ({ word: p, type: e.type, entity: e.key, source: 'session', capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' }))));
 
   // aliases: the parts of every name, the name in every email address and domain, acronyms
   const aliases = aliasesOf(spans, text);
@@ -163,6 +177,10 @@ export function scrub(text, opts = {}) {
 
   const entities = new Map(); // canonical key → { id, type, values }
   const counter = {};
+  for (const e of opts.session?.entities ?? []) {
+    entities.set(e.key, { id: e.id, type: e.type, key: e.key, values: new Set(e.values) });
+    counter[e.type] = Math.max(counter[e.type] ?? 0, +/_(\d+)$/.exec(e.id)[1]);
+  }
   const idFor = (s) => {
     let e = entities.get(s.entity);
     if (!e) {
@@ -201,7 +219,8 @@ export function scrub(text, opts = {}) {
 
   const list = [...entities.values()].map((e) => ({ id: e.id, type: e.type, key: e.key, values: [...e.values] }));
   const counts = {};
-  for (const e of list) counts[e.type] = (counts[e.type] ?? 0) + 1;
+  const here = new Set(spans.map((s) => s.id));
+  for (const e of list) if (here.has(e.id)) counts[e.type] = (counts[e.type] ?? 0) + 1;
   return {
     text: out,
     spans: spans.map(({ start, end, type, id, text: t, sources, category }) => ({ start, end, type, id, text: t, category, sources: [...sources] })),
@@ -211,6 +230,8 @@ export function scrub(text, opts = {}) {
     gate,
     residual,
     counts,
+    // pass this back as opts.session for the next document of the same session
+    session: { entities: list },
   };
 }
 

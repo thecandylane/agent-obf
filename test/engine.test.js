@@ -159,3 +159,11 @@ test('case and file numbers after a label, and the rest of the list; ratios and 
   assert.equal(scrub('two applications (nos. 31706/10 and 33088/10) against').text, 'two applications (nos. [ID_1] and [ID_2]) against');
   assert.equal(scrub('Mix 250/500 of the stock; on 12/05 we met; ratio 3/4.').text, 'Mix 250/500 of the stock; on 12/05 we met; ratio 3/4.');
 });
+
+test('a session keeps each placeholder across documents, and its key restores answers about all of them', () => {
+  const a = scrub('Dr. Maria Thibodeaux at Egret Energy LLC sent the memo. Call 504-555-0142.');
+  const b = scrub('Maria asked Egret about Teche Consulting Group. Thibodeaux wants it by Friday; the point stands.', { session: a.session });
+  assert.equal(b.text, '[PERSON_1] asked [ORG_1] about [ORG_2]. [PERSON_1] wants it by Friday; the point stands.');
+  assert.deepEqual(b.counts, { PERSON: 1, ORG: 2 });
+  assert.equal(restore('[PERSON_1] called [PHONE_1] for [ORG_2]', b.key), 'Maria Thibodeaux called 504-555-0142 for Teche Consulting Group');
+});
