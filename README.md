@@ -232,17 +232,19 @@ intervals. On the holdout:
 
 | Holdout | Documents | v1 rules | v2 rules + both local models | Direct identifiers removed (v2) | Ordinary text replaced by mistake (v2) |
 |---|---|---|---|---|---|
-| Nemotron-PII forms, letters, records | 600 | 13.2% [10.7–16.1] | 3.8% [2.6–5.7] | 99.0% | 3.4% |
-| Gretel synthetic finance | 300 | 23.0% [18.6–28.1] | 14.0% [10.5–18.4] | 92.9% | 7.0% |
-| PrivacyBench email and Slack (human labels) | 600 | 51.7% [47.7–55.6] | 16.3% [13.6–19.5] | 86.9% | 1.2% |
-| PrivacyBench document pages (human labels) | 656 | 73.2% [69.7–76.4] | 56.1% [52.3–59.8] | 92.1% | 4.9% |
-| TAB court cases | 127 | 100% [97.1–100] | 5.5% [2.7–10.9] | 97.5% | 4.4% |
+| Nemotron-PII forms, letters, records | 600 | 13.2% [10.7–16.1] | 2.0% [1.1–3.5] | 99.4% | 3.8% |
+| Gretel synthetic finance | 300 | 23.0% [18.6–28.1] | 11.7% [8.5–15.8] | 94.7% | 8.6% |
+| PrivacyBench email and Slack (human labels) | 600 | 51.7% [47.7–55.6] | 4.3% [3.0–6.3] | 97.3% | 2.8% |
+| PrivacyBench document pages (human labels) | 656 | 73.2% [69.7–76.4] | 38.9% [35.2–42.7] | 95.9% | 6.3% |
+| TAB court cases | 127 | 100% [97.1–100] | 5.5% [2.7–10.9] | 97.8% | 7.5% |
 
 The v2 rules alone already bring TAB to 7.9%: case and file numbers after a label are now caught. Most of the rest
-comes from the two local models: lowercase names and nicknames in chat, and companies with no Inc or LLC. Long
-document pages are still the weak spot. One page holds dozens of identifiers, so a single miss counts as a leak.
-The two models take about a third of a second per document on a laptop CPU (median), where the rules alone take
-2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
+comes from the two local models: lowercase names and nicknames in chat, and companies with no Inc or LLC. GLiNER's
+score cut-off (0.3) was chosen on the dev split, where lowering it from 0.5 roughly halved leaks for a few more
+words replaced by mistake; the holdout was then run once at that setting. (At 0.5 the holdout leak rates were 3.8%,
+14.0%, 16.3%, 56.1% and 5.5%; both runs are in the log.) Long document pages are still the weak spot. One page holds
+dozens of identifiers, so a single miss counts as a leak. The two models take about 0.4 seconds per document on a
+laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
 **Do placeholders survive a model?** `eval/survival.js` sends scrubbed dev documents to a local model with two
 ordinary tasks (summarize it; write a reply), restores each answer, and counts anything left that still looks like
