@@ -1,0 +1,143 @@
+// What must never get through, and what must never be taken. Every value here is made up.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { scrub, restore, fold } from '../src/node.js';
+
+const MEMO = `MEMO — Teche Consulting Group (TCG)
+Prepared by: Dr. Maria Thibodeaux
+To: John Smith, CFO, Egret Energy Partners LLC
+Re: Teche's engagement for Egret
+
+John — per our call (225) 555-0142, please wire to routing 065000090, acct 1234567890.
+Maria's email: maria.thibodeaux@techeconsulting.example. SSN on file: 123-45-6789. Card 4111 1111 1111 1111.
+Office: 5800 Corporate Blvd, Suite 300, Baton Rouge, LA 70808. Smith asked whether TCG can model Egret's Q3 revenue ($4.2M).
+Sincerely,
+Maria Thibodeaux`;
+
+/** Whether a value survives in a text, through the same folding the engine uses (look-alikes, case, separators). */
+const survives = (out, value) => fold(out.replace(/\[[A-Z_]+_\d+\]/g, ' ')).folded.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
+  .includes(fold(value).folded.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim());
+
+test('a consulting memo: no name, number or address survives, and each entity keeps one placeholder', () => {
+  const r = scrub(MEMO, { terms: 'Egret = ORG' });
+  for (const v of ['Teche', 'TCG', 'Maria', 'Thibodeaux', 'John', 'Smith', 'Egret', '555-0142', '065000090', '1234567890',
+    'maria.thibodeaux', 'techeconsulting', '123-45-6789', '4111 1111 1111 1111', '5800 Corporate Blvd', '70808']) {
+    assert.equal(survives(r.text, v), false, `${v} survived:\n${r.text}`);
+  }
+  const persons = r.entities.filter((e) => e.type === 'PERSON');
+  assert.equal(persons.length, 2, `Maria and John, each once: ${JSON.stringify(persons)}`);
+  assert.match(r.text, /\$4\.2M/, 'the figure stays');
+  assert.match(r.text, /Q3 revenue/, 'the subject stays');
+});
+
+test('restore puts every value back exactly, however the model wrote the placeholder', () => {
+  const r = scrub(MEMO, { terms: 'Egret = ORG' });
+  const back = restore(r.text, r.key);
+  assert.equal(/\[[A-Z_]+_\d+\]/.test(back), false, 'no placeholder is left');
+  for (const e of r.entities) assert.ok(e.values.includes(r.key.map[e.id]) || e.values.some((v) => r.key.map[e.id].includes(v.replace(/['’]s$/, ''))), e.id);
+  assert.equal(r.key.map[r.entities.find((e) => e.values.includes('Maria Thibodeaux')).id], 'Maria Thibodeaux', 'the fullest form, not "Maria\'s"');
+  const [p] = r.entities.filter((e) => e.type === 'PERSON');
+  for (const form of [`[${p.id}]`, p.id, p.id.replace('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()), `[${p.id.toLowerCase()}]`, p.id.replace('_', '-')]) {
+    assert.equal(restore(`Ask ${form} today.`, r.key), `Ask ${r.key.map[p.id]} today.`, form);
+  }
+  assert.equal(restore('See Table 1 and PERSON_99.', r.key), 'See Table 1 and PERSON_99.', 'ids not in the key stay');
+});
+
+test('look-alike letters, other scripts\' digits, odd dashes and invisible characters hide nothing', () => {
+  const cases = [
+    ['SSN １２３－４５－６７８９ on file', '６７８９'], // fullwidth digits and dash
+    ['call 225–555–0142 today', '0142'], // en dashes
+    ['card 4111​1111 1111 1111', '1111 1111'], // a zero-width space inside
+    ['email mаria@acme-corp.com', 'acme'], // Cyrillic a
+    ['SSN ١٢٣-٤٥-٦٧٨٩', '٦٧٨٩'], // Arabic-Indic digits
+    ['To: Jоhn Smith', 'Smith'], // Cyrillic o in the name
+  ];
+  for (const [text, bit] of cases) {
+    const r = scrub(text);
+    assert.equal(r.text.includes(bit), false, `${JSON.stringify(text)} → ${JSON.stringify(r.text)}`);
+  }
+});
+
+test('the user\'s words are found in every spelling: case, possessive, plural, joined, hyphenated, glued', () => {
+  const text = `TECHE reviewed it. Teche's view: the Teches agree. See teche-consulting.example, TecheClient and mytechereport.pdf.`;
+  const r = scrub(text, { terms: 'Teche = ORG' });
+  assert.equal(/teche/i.test(r.text), false, r.text);
+});
+
+test('an email\'s name and domain are found again elsewhere in the text', () => {
+  const r = scrub('Write to maria.thibodeaux@egretenergy.example. Thibodeaux will reply. EgretEnergy pays.');
+  assert.equal(/thibodeaux|egretenergy/i.test(r.text), false, r.text);
+});
+
+test('an economist\'s figures, years, quarters and percentages stay', () => {
+  const text = 'GDP grew 3.1% in Q3 2024 (FY2024: $21,354,105 million). Employment rose to 1,234,567 jobs; CPI was 312.23. The 10-year yield hit 4.25% on 2024-10-01.';
+  const r = scrub(text);
+  assert.equal(r.text, text, r.text);
+});
+
+test('dates and ages stay unless their category is on; dates of birth never stay', () => {
+  const t = 'Signed 2024-03-01. Date of birth: 1971-04-12. Age 53.';
+  assert.equal(scrub(t).text, 'Signed 2024-03-01. Date of birth: [DOB_1]. Age 53.');
+  assert.match(scrub(t, { categories: { dates: true, quasi: true } }).text, /Signed \[DATE_1\]\. .*Age \[AGE_1\]/);
+});
+
+test('credentials: cloud keys, tokens, passwords in a line, a sentence or Markdown', () => {
+  const t = `AWS key AKIAIOSFODNN7EXAMPLE
+token: ghp_${'a1B2'.repeat(9)}
+**Password**: H9$kMp2LzXq!
+The password used for this test was F9$gKp2LmWx!5.`;
+  const r = scrub(t);
+  for (const v of ['AKIAIOSFODNN7EXAMPLE', 'ghp_', 'H9$kMp2LzXq!', 'F9$gKp2LmWx!5']) assert.equal(r.text.includes(v), false, r.text);
+});
+
+test('a CSV keeps its figures and loses its names: only the columns a header names are replaced', () => {
+  const csv = 'Name,Company,Region,Revenue\nMaria Thibodeaux,Egret Energy,South,4200000\nKedrin Olu,Bayou Freight,North,1350000\n';
+  const r = scrub(csv);
+  assert.equal(/Maria|Kedrin|Egret|Bayou/.test(r.text), false, r.text);
+  assert.match(r.text, /South,4200000/);
+  assert.match(r.text, /North,1350000/);
+});
+
+test('JSON keys and XML tags name their values', () => {
+  const r = scrub('{"customer_id": "BOS-5679213", "Password Hash": "Sunset42$", "note": "ok"}\n<fpml:name>ZAPKGBLK884</fpml:name>');
+  for (const v of ['BOS-5679213', 'Sunset42$', 'ZAPKGBLK884']) assert.equal(r.text.includes(v), false, r.text);
+  assert.match(r.text, /"note": "ok"/);
+});
+
+test('the leak gate: no value of any entity survives anywhere in the output', () => {
+  const r = scrub(MEMO + '\nP.S. thibodeaux and JOHN SMITH and 1234-5678-90 too.', { terms: 'Egret = ORG' });
+  for (const e of r.entities) for (const v of e.values) assert.equal(survives(r.text, v) && v.length > 3, false, `${e.id} ${v}\n${r.text}`);
+});
+
+test('keep: a value the user chose to leave in stays, and nothing else does', () => {
+  const r = scrub('John Smith met Maria Thibodeaux.', { keep: ['John Smith'] });
+  assert.match(r.text, /John Smith met \[PERSON_1\]/);
+});
+
+test('a model\'s findings are matched back into the text; made-up ones change nothing', () => {
+  const r = scrub('The Bluebird project for Zephyrine Okafor-Lin is due.', { found: [{ text: 'Bluebird', type: 'PRIVATE' }, { text: 'Zephyrine Okafor-Lin', type: 'PERSON' }, { text: 'Not In The Text', type: 'PERSON' }] });
+  assert.equal(r.text, 'The [PRIVATE_1] project for [PERSON_1] is due.');
+});
+
+test('placeholders in the output are never replaced again, and the text around them is untouched', () => {
+  const t = 'Contact Maria at maria@x-corp.com or 225-555-0142.';
+  const r = scrub(t);
+  assert.equal(r.text, 'Contact [PERSON_1] at [EMAIL_1] or [PHONE_1].');
+});
+
+test('a Louisiana impact-study email: Cajun names, a lone surname, an industry company go; the economics stays', () => {
+  const memo = `From: Remy Guidry <rguidry@techegroup.example>
+Subject: Boudreaux Marine impact study - draft 2
+Boudreaux Marine Services wants the impact of the expansion on Lafourche Parish. Employment rose 4.7% y/y in 2025Q3 (QCEW),
+and FRED has the parish unemployment rate at 3.9%. Output multiplier 1.84, R^2 = 0.62, n = 148.
+Mr. Boudreaux's cell is 985-555-0110. Comps: Cocodrie Shipyards. Thibodeaux said payroll is $41.2M. The Fed said rates hold.`;
+  const r = scrub(memo);
+  for (const gone of ['Remy', 'Guidry', 'rguidry', 'Boudreaux', 'Cocodrie', 'Thibodeaux', '0110']) assert.equal(r.text.includes(gone), false, `${gone} survived:\n${r.text}`);
+  for (const kept of ['impact study', '2025Q3', 'QCEW', 'FRED', '4.7%', '3.9%', '1.84', 'R^2 = 0.62', 'n = 148', '$41.2M', 'The Fed said']) assert.ok(r.text.includes(kept), `${kept} was replaced:\n${r.text}`);
+  assert.match(r.text, /\[PLACE_1\]/, 'the parish is a place, not a person');
+  // a sentence end splits the company from the next sentence's surname
+  assert.ok(Object.values(r.key.map).every((v) => !/\. \p{Lu}/u.test(v)), JSON.stringify(r.key.map));
+  assert.match(r.text, /\[ORG_\d+\]\. \[PERSON_\d+\] said/, r.text);
+  const s = scrub('To: Dr. Maria Thibodeaux, Egret Energy LLC. Maria, wire it to Pelham & Co. Ltd today.');
+  assert.equal(s.text, 'To: Dr. [PERSON_1], [ORG_1]. [PERSON_1], wire it to [ORG_2] today.');
+});

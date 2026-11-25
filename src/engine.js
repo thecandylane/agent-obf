@@ -1,0 +1,240 @@
+// scrub(): find what identifies people and organizations, replace each with a placeholder that stays the same for the
+// same thing everywhere ([PERSON_1], [ORG_2]), then check the result: every value found, every part of every name and
+// every number is looked for again in the output, through the same folding, and replaced if it survived (the leak gate).
+// restore(): put the real values back into an answer that uses the placeholders. The key never leaves the caller.
+
+import { fold, span, key } from './fold.js';
+import { CATEGORIES, detectPatterns } from './patterns.js';
+import { detectNames, detectHandles, nameParts, isNamePart } from './names.js';
+import { termMatcher, parseTermList } from './terms.js';
+import { detectStructured } from './structure.js';
+
+export { CATEGORIES };
+
+// When spans overlap, the union is replaced and named after the stronger type
+const PRIORITY = { SECRET: 10, SSN: 9, CARD: 9, IBAN: 9, PASSPORT: 9, LICENSE: 9, TAX_ID: 9, ROUTING: 8.5, ACCOUNT: 8.5, EMAIL: 8, PHONE: 8,
+  ADDRESS: 7, COORD: 7, URL: 7, IP: 7, MAC: 7, DOB: 7, PERSON: 6, PRIVATE: 6, ORG: 5, PLACE: 5, LOCATION: 5, HANDLE: 5, ID: 4, DOMAIN: 4, DATE: 2, AGE: 2 };
+const WORDY = new Set(['PERSON', 'ORG', 'PRIVATE', 'PLACE', 'LOCATION', 'PROJECT', 'PRODUCT', 'HANDLE']);
+const NUMERIC = new Set(['SSN', 'CARD', 'IBAN', 'ROUTING', 'ACCOUNT', 'PHONE', 'TAX_ID', 'ID', 'PASSPORT', 'LICENSE']);
+const MAIL_HOSTS = new Set(['gmail', 'googlemail', 'yahoo', 'ymail', 'outlook', 'hotmail', 'live', 'msn', 'icloud', 'me', 'mac', 'aol',
+  'proton', 'protonmail', 'pm', 'gmx', 'mail', 'zoho', 'comcast', 'att', 'verizon', 'cox', 'charter', 'example', 'company', 'domain']);
+const PLACEHOLDER = /\[([A-Z][A-Z_]*?)_(\d+)\]/g;
+
+const typeOf = (t) => String(t || 'PRIVATE').toUpperCase().replace(/[^A-Z_]/g, '') || 'PRIVATE';
+const digitsOf = (s) => s.replace(/[^0-9]/g, '');
+
+function canonical(type, value) {
+  if (type === 'EMAIL' || type === 'URL' || type === 'DOMAIN' || type === 'SECRET') return `${type}:${value.trim().toLowerCase()}`;
+  if (NUMERIC.has(type)) return `#${key(value)}`; // the same number is one entity whatever it was taken for
+  return `w:${key(value.replace(/['’]s\b/gi, ''))}`; // words: Teche Consulting, TECHE CONSULTING, teche-consulting and Teche Consulting's are one
+}
+
+/** Overlapping or touching spans become one, named after the stronger type. */
+function merge(spans) {
+  const sorted = spans.filter((s) => s.end > s.start).sort((a, b) => a.start - b.start || b.end - a.end);
+  const out = [];
+  for (const s of sorted) {
+    const cur = out[out.length - 1];
+    if (cur && s.start < cur.end) {
+      if (s.end > cur.end) cur.end = s.end;
+      if ((PRIORITY[s.type] ?? 5) > (PRIORITY[cur.type] ?? 5)) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
+      cur.sources.add(s.source);
+    } else out.push({ ...s, sources: new Set([s.source]) });
+  }
+  return out;
+}
+
+/**
+ * A shorter mention takes the entity of the longest name it is part of: "Maria", "Maria's" and "Thibodeaux" are the
+ * same [PERSON_1] as "Dr. Maria Thibodeaux", and "Teche" the same [ORG_1] as "Teche Consulting Group".
+ */
+function linkMentions(spans, text) {
+  const wordy = spans.filter((s) => WORDY.has(s.type)).map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) }));
+  const owner = new Map();
+  for (const { s, parts } of [...wordy].sort((a, b) => b.parts.length - a.parts.length)) for (const p of parts) if (!owner.has(p)) owner.set(p, s);
+  for (const { s, parts } of wordy) {
+    const owners = new Set(parts.map((p) => owner.get(p)));
+    if (parts.length && owners.size === 1) {
+      const o = [...owners][0];
+      if (o !== s) Object.assign(s, { entity: o.entity, type: o.type });
+    }
+  }
+}
+
+/** Words a found value brings with it: a person's or organization's name parts, an email's name, a domain's name. */
+function aliasesOf(spans, text) {
+  const list = [];
+  for (const s of spans) {
+    const v = text.slice(s.start, s.end);
+    if (WORDY.has(s.type) || s.source === 'model') {
+      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: s.type !== 'PRIVATE' });
+      // an acronym in parentheses right after: Teche Consulting Group (TCG)
+      const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
+      if (ac) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });
+    }
+    if (s.type === 'EMAIL' || s.type === 'URL' || s.type === 'DOMAIN') {
+      const host = (s.type === 'EMAIL' ? v.split(/@|\s+at\s+|\[at\]|\(at\)/i).pop() : v.replace(/^[a-z]+:\/\/|^www\./i, '').split(/[/?#:]/)[0]).toLowerCase();
+      const labels = host.split(/\s*(?:\.|\[dot\]|\(dot\)|\s+dot\s+)\s*/).filter(Boolean);
+      const name = labels.length >= 2 ? labels[labels.length - 2] : '';
+      if (name.length >= 4 && !MAIL_HOSTS.has(name)) list.push({ word: name, type: 'ORG', entity: `w:${key(name)}`, source: 'alias', category: 'orgs', capsOnly: false });
+      if (s.type === 'EMAIL') {
+        for (const w of v.split('@')[0].toLowerCase().split(/[^a-z]+/)) {
+          if (w.length >= 3 && isNamePart(w)) list.push({ word: w, type: 'PERSON', entity: `w:${w}`, source: 'alias', category: 'names', capsOnly: true });
+        }
+      }
+    }
+  }
+  return list;
+}
+
+/** Spans for a list of { word, type, entity, capsOnly }: capsOnly ones count only where the text writes them capitalized. */
+function findWords(f, list) {
+  const out = termMatcher(list, fold)(f, span);
+  return out.filter((h) => {
+    const item = list.find((x) => x.word === h.word && x.entity === h.entity);
+    const raw = f.text.slice(h.start, h.end);
+    if (item?.exact) return raw === item.word;
+    return !item?.capsOnly || /^\p{Lu}/u.test(raw);
+  });
+}
+
+/**
+ * Scrub a text. Options:
+ *   categories: { names: true, dates: false, ... } over CATEGORIES' defaults
+ *   terms: the user's own words, as text (one a line, "= TYPE" optional) or [{ word, type }]
+ *   found: more values to replace, [{ text, type }] (a local model's findings, llm.js)
+ *   keep: canonical keys or exact values the user chose to leave in
+ * Returns { text, spans, entities, key, gate, residual, counts }.
+ */
+export function scrub(text, opts = {}) {
+  const on = Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, opts.categories?.[k] ?? v.on]));
+  const keep = new Set(opts.keep ?? []);
+  const terms = Array.isArray(opts.terms) ? opts.terms : parseTermList(opts.terms);
+  const f = fold(text);
+
+  let spans = [
+    ...detectPatterns(f, on, span),
+    ...detectNames(f, on, span),
+    ...detectHandles(f, on, span),
+    ...detectStructured(f, on, span),
+    ...termMatcher(terms.map((t) => ({ ...t, type: typeOf(t.type), source: 'term', category: 'terms' })), fold)(f, span),
+    ...termMatcher((opts.found ?? []).filter((x) => x?.text && x.text.trim().length >= 2)
+      .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
+  ];
+  for (const s of spans) s.entity ??= canonical(s.type, text.slice(s.start, s.end));
+
+  // aliases: the parts of every name, the name in every email address and domain, acronyms
+  const aliases = aliasesOf(spans, text);
+  spans.push(...findWords(f, aliases));
+
+  spans = merge(spans);
+  linkMentions(spans, text);
+  spans = spans.filter((s) => !keep.has(s.entity) && !keep.has(text.slice(s.start, s.end)));
+
+  const entities = new Map(); // canonical key → { id, type, values }
+  const counter = {};
+  const idFor = (s) => {
+    let e = entities.get(s.entity);
+    if (!e) {
+      counter[s.type] = (counter[s.type] ?? 0) + 1;
+      e = { id: `${s.type}_${counter[s.type]}`, type: s.type, values: new Set(), key: s.entity };
+      entities.set(s.entity, e);
+    }
+    e.values.add(text.slice(s.start, s.end));
+    return e.id;
+  };
+  let out = '';
+  let at = 0;
+  for (const s of spans) {
+    s.id = idFor(s);
+    s.text = text.slice(s.start, s.end);
+    out += text.slice(at, s.start) + `[${s.id}]`;
+    at = s.end;
+  }
+  out += text.slice(at);
+
+  // the leak gate: look for every value again in the output, through the same folding, and replace what survived
+  const gate = [];
+  for (let round = 0; round < 3; round++) {
+    const fixed = leakPass(out, entities, aliases, keep);
+    if (!fixed.hits.length) break;
+    gate.push(...fixed.hits);
+    out = fixed.text;
+  }
+
+  // what still looks identifying in the result, for the person to look at (it may be something they chose to keep)
+  const blank = out.replace(PLACEHOLDER, (m) => ' '.repeat(m.length));
+  const fb = fold(blank);
+  const residual = merge([...detectPatterns(fb, on, span), ...detectNames(fb, on, span)])
+    .map((s) => ({ type: s.type, text: blank.slice(s.start, s.end) }))
+    .filter((r) => r.text.trim() && !keep.has(r.text));
+
+  const list = [...entities.values()].map((e) => ({ id: e.id, type: e.type, key: e.key, values: [...e.values] }));
+  const counts = {};
+  for (const e of list) counts[e.type] = (counts[e.type] ?? 0) + 1;
+  return {
+    text: out,
+    spans: spans.map(({ start, end, type, id, text: t, sources, category }) => ({ start, end, type, id, text: t, category, sources: [...sources] })),
+    entities: list,
+    // each placeholder restores to its fullest form: "Maria Thibodeaux", not "Maria's" or "Maria"
+    key: { version: 1, map: Object.fromEntries(list.map((e) => [e.id, e.values.map((v) => v.replace(/['’]s$/, '')).sort((a, b) => b.length - a.length)[0]])) },
+    gate,
+    residual,
+    counts,
+  };
+}
+
+/** One pass of the leak gate: every entity's values, name parts and numbers looked for in the text. */
+function leakPass(out, entities, aliases, keep) {
+  const f = fold(out);
+  const needles = [];
+  for (const e of entities.values()) {
+    for (const v of e.values) {
+      if (keep.has(v)) continue;
+      // a word only counts where it is written capitalized, unless the user listed it or it is a username
+      needles.push({ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' });
+      if (WORDY.has(e.type)) for (const p of nameParts(v)) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' });
+    }
+  }
+  for (const a of aliases) if (entities.has(a.entity)) needles.push(a);
+  let hits = findWords(f, needles);
+  // numbers: the same digits with any spacing or punctuation between them
+  for (const e of entities.values()) {
+    if (!NUMERIC.has(e.type) && e.type !== 'DOB' && e.type !== 'ADDRESS') continue;
+    for (const v of e.values) {
+      const d = digitsOf(v);
+      if (d.length < 6) continue;
+      const re = new RegExp(`(?<!\\d)${d.split('').join('[\\s.()/-]{0,2}')}(?!\\d)`, 'gd');
+      for (const m of f.folded.matchAll(re)) {
+        const [start, end] = span(f, m.indices[0][0], m.indices[0][1]);
+        hits.push({ start, end, type: e.type, entity: e.key });
+      }
+    }
+  }
+  // never inside a placeholder
+  const holes = [...out.matchAll(PLACEHOLDER)].map((m) => [m.index, m.index + m[0].length]);
+  hits = hits.filter((h) => !holes.some(([a, b]) => h.start < b && h.end > a));
+  if (!hits.length) return { text: out, hits: [] };
+  const merged = merge(hits.map((h) => ({ ...h, source: 'gate' })));
+  let text = '';
+  let at = 0;
+  for (const h of merged) {
+    const e = entities.get(h.entity);
+    text += out.slice(at, h.start) + `[${e ? e.id : 'PRIVATE_0'}]`;
+    at = h.end;
+  }
+  return { text: text + out.slice(at), hits: merged.map((h) => ({ type: h.type, text: out.slice(h.start, h.end) })) };
+}
+
+/**
+ * Put the real values back. Placeholders are found as written ([PERSON_1]) and as a model may rewrite them
+ * (PERSON_1, Person_1, [person 1], PERSON-1); only ids in the key are replaced.
+ */
+export function restore(answer, keyObj) {
+  const map = keyObj?.map ?? keyObj ?? {};
+  const ids = new Set(Object.keys(map));
+  return String(answer).replace(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g, (m, type, n) => {
+    const id = `${type.toUpperCase()}_${n}`;
+    return ids.has(id) ? map[id] : m;
+  });
+}

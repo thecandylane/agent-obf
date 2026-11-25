@@ -1,0 +1,38 @@
+{
+  "name": "agent-obf",
+  "version": "0.1.0",
+  "description": "Replace what identifies people and organizations in a document with placeholders before an AI model sees it, and put it back in the answer. Local only.",
+  "type": "module",
+  "bin": {
+    "agent-obf": "bin/agent-obf.js"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./node": "./src/node.js",
+    "./docs": "./src/docs.js",
+    "./llm": "./src/llm.js",
+    "./names.json": "./data/names.json"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thecandylane/agent-obf.git"
+  },
+  "homepage": "https://github.com/thecandylane/agent-obf#readme",
+  "keywords": [
+    "pii",
+    "redaction",
+    "pseudonymization",
+    "privacy",
+    "llm",
+    "anonymization",
+    "ollama",
+    "docx"
+  ]
+}

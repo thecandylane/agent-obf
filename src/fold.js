@@ -1,0 +1,81 @@
+// Text folded for matching, with a map back to the original. Ported from ref-radar's secrets.ts (round 83 and 4):
+// NFKC makes fullwidth and styled letters plain, look-alike Cyrillic, Greek, Armenian and Cherokee letters become the
+// Latin ones they imitate, invisible characters fold to nothing, and every folded unit remembers where its character
+// started in the original. Added here: digits from every script become ASCII digits, and the many dashes become "-",
+// so 1２3–45‐6789 and ٣٤٥ read as numbers do.
+
+const CONFUSABLE = new Map(
+  ('430:a 435:e 43e:o 440:p 441:c 443:y 445:x 455:s 456:i 458:j 501:d 4bb:h 51b:q 51d:w 4cf:l 43a:k ' +
+    '410:A 412:B 415:E 41a:K 41c:M 41d:H 41e:O 420:P 421:C 422:T 423:Y 425:X 405:S 406:I 408:J ' +
+    '3b1:a 3b5:e 3b9:i 3ba:k 3bd:v 3bf:o 3c1:p 3c4:t 3c5:u 3c7:x ' +
+    '391:A 392:B 395:E 396:Z 397:H 399:I 39a:K 39c:M 39d:N 39f:O 3a1:P 3a4:T 3a5:Y 3a7:X 131:i 251:a 261:g ' +
+    '585:o 57d:u 570:h 578:n 566:q 581:g 575:j 192:f ' +
+    '1d00:a 299:b 1d04:c 1d05:d 1d07:e a730:f 262:g 29c:h 26a:i 1d0a:j 1d0b:k 29f:l 1d0d:m 274:n 1d0f:o 1d18:p ' +
+    'a7af:q 280:r a731:s 1d1b:t 1d1c:u 1d20:v 1d21:w 28f:y 1d22:z ' +
+    '13aa:A 13f4:B 13df:C 13a0:D 13ac:E 13c0:G 13bb:H 13a5:i 13ab:J 13e6:K 13de:L 13b7:M 13c3:Z 13e2:P 13da:S 13a2:T ' +
+    '13d9:V 13b3:W 13cf:b 13a9:y')
+    .split(' ').flatMap((p) => {
+      const [cp, ch] = [parseInt(p, 16), p.slice(p.indexOf(':') + 1)];
+      return cp >= 0x13a0 && cp <= 0x13ef ? [[cp, ch], [cp - 0x13a0 + 0xab70, ch.toLowerCase()]] : [[cp, ch]];
+    }),
+);
+
+const IGNORABLE = /^\p{Default_Ignorable_Code_Point}$/u;
+const DASH = /^[‐-―−﹘﹣－⁃]$/u;
+const SPACE = /^[\p{Zs}\t]$/u;
+
+// Every decimal digit in Unicode sits in a run of ten that starts at its zero, so a digit's value is its distance
+// from the run's start. Built once, on first use: about 700 digits.
+let DIGITS = null;
+function digit(cp) {
+  if (!DIGITS) {
+    DIGITS = new Map();
+    for (let c = 0x80; c < 0x1fc00; c++) {
+      if (/^\p{Nd}$/u.test(String.fromCodePoint(c)) && !DIGITS.has(c)) {
+        for (let k = 0; k < 10; k++) DIGITS.set(c + k, String(k));
+        c += 9;
+      }
+    }
+  }
+  return DIGITS.get(cp);
+}
+
+/** One character folded: '' for an invisible one, else its plain Latin, ASCII-digit, '-' or ' ' form. Case is kept. */
+export function foldChar(ch) {
+  if (ch < '\x80') return ch === '\t' ? ' ' : ch;
+  if (IGNORABLE.test(ch)) return '';
+  if (DASH.test(ch)) return '-';
+  if (SPACE.test(ch)) return ' ';
+  const cp = ch.codePointAt(0);
+  const d = digit(cp);
+  if (d) return d;
+  return [...ch.normalize('NFKC')].map((c) => CONFUSABLE.get(c.codePointAt(0)) ?? digit(c.codePointAt(0)) ?? c).join('')
+    .normalize('NFKD').replace(/\p{M}/gu, ''); // accents off: José reads as Jose
+}
+
+/**
+ * The text folded, and for each UTF-16 unit of it, where in the original its character starts (`from`, one longer
+ * than `folded`, ending at text.length). A match [a, b) in `folded` is the original span [from[a], end(b)).
+ */
+export function fold(text) {
+  const parts = [];
+  const from = [];
+  let at = 0;
+  for (const ch of text) {
+    const f = foldChar(ch);
+    for (let k = 0; k < f.length; k++) from.push(at);
+    parts.push(f);
+    at += ch.length;
+  }
+  from.push(text.length);
+  return { folded: parts.join(''), from, text };
+}
+
+/** The original span for a match [a, b) in a fold: it starts where folded unit a came from and ends after unit b - 1's character. */
+export function span(f, a, b) {
+  const last = f.from[b - 1];
+  return [f.from[a], last + (f.text.codePointAt(last) > 0xffff ? 2 : 1)];
+}
+
+/** A value folded for comparing: lower case, letters and digits only. */
+export const key = (s) => fold(s).folded.toLowerCase().replace(/[^a-z0-9]+/g, '');

@@ -1,0 +1,218 @@
+// People and organizations by rule: honorifics, known first names and surnames (US public data, data/names.json),
+// label lines ("Prepared by:", "Client:"), greetings and sign-offs, LAST, FIRST, and organization suffixes. Rules
+// miss names they have no clue for (a surname alone, a name from outside the lists); the user's own word list and a
+// local model (llm.js) close that gap, and every rule leans toward replacing too much rather than too little.
+
+let LISTS = null;
+/** Give the name lists: { first: [...], last: [...] } (data/names.json). Node loads them itself; a browser passes them in. */
+export function setNameLists(data) {
+  LISTS = { first: new Set(data.first), last: new Set(data.last) };
+}
+
+const words = (s) => new Set(s.split(/\s+/).filter(Boolean));
+const HONORIFIC = words('mr mrs ms miss mx dr prof professor rev reverend fr father sr sister hon judge justice sen senator rep representative gov governor mayor capt captain lt sgt officer det detective atty attorney coach chief president ceo cfo coo cto director');
+// First names that are also everyday words, months, days or places: never a person on their own
+const AMBIGUOUS = words(`will may june april august march mark bill grant rose hope faith joy dawn art max gene ray frank sue pat sandy rich
+  guy earl lane chase page summer autumn winter sky royal king prince princess major general miles hunter price young ivory amber ruby
+  pearl crystal iris violet holly ivy daisy lily poppy penny bud buck carol christian constance patience prudence trinity destiny harmony
+  melody unique precious justice liberty freedom honor sterling rock stone wood woods ford bay bishop pope deacon hall baker carter cooper
+  mason taylor parker porter tanner walker archer fisher fletcher gardner marshall dean cash chance forest river brook brooks glenn dale
+  heath reed rush wade wiley paris london austin dallas houston jackson madison lincoln charlotte phoenix denver florence savannah
+  augusta columbia raleigh orlando tyler victoria sydney cleveland chester camden georgia virginia carolina dakota montana nevada indiana
+  jordan china india israel kenya chad sudan america asia britain else even long love lovely new north south east west sunday monday
+  tuesday wednesday thursday friday saturday january february september october november december christmas easter god lord jesus
+  allah buddha mercy grace golden silver green brown white black gray grey red blue gold rich early late best happy merry star
+  sunny stormy windy rain snow storm lucky bliss bless blessing eden zion heaven angel angels saint ace an the in on of to dear
+  sir madam lady gentleman sterling noble so said see do don ben al ed jo bo`);
+const PLACE_ABBREV = /^(?:st|mt|ft|ste|bros)$/; // St. Louis, Mt. Hood, Warner Bros. Discovery
+const ORG_ABBREV = /^(?:inc|co|corp|ltd|llc|llp|lp|plc|pc|pa|intl|assn|mfg)$/; // joins only another suffix: Co. Ltd
+const ORG_SUFFIX = words(`inc incorporated llc l.l.c lp llp lllp pllc pc p.c pa ltd limited corp corporation co company companies group
+  partners partnership associates holdings consulting consultants advisors advisory capital ventures bank bancorp credit union trust
+  fund funds foundation institute university college school academy hospital clinic health healthcare medical agency department dept
+  authority commission council board bureau office services solutions technologies technology systems labs laboratories studios
+  industries enterprises international global gmbh ag sa plc nv bv oy ab as srl spa kk realty properties insurance assurance mutual
+  financial securities investments management media communications networks energy logistics manufacturing pharmaceuticals
+  therapeutics biosciences analytics society association federation union church ministries shipyard shipyards offshore
+  marine construction contractors builders fabrication engineering transport transportation trucking freight farms`);
+const PRODUCTS = words(`javascript typescript powerpoint onedrive sharepoint linkedin youtube github gitlab paypal wordpress
+  quickbooks fedex docusign hubspot mailchimp whatsapp facetime phd macos playstation openai chatgpt deepseek`);
+const CONNECT = words('& and of the for de du la le von van der den da di y');
+// Capitalized words that start a place or a phrase, never a person's first word
+const NOT_FIRST = words(`new north south east west united saint st fort port lake mount mt great the a an in on of for to dear hi hello
+  from by with at as if or and but our your my his her their this that these those all any each every no not please thank thanks
+  january february march april may june july august september october november december monday tuesday wednesday thursday friday
+  saturday sunday section table figure exhibit appendix chapter article schedule part item note page total annual quarterly
+  federal state national county city district court street avenue road us usa contact call email phone fax ask ask about see meet
+  send reply forward attach attached regarding re fw fwd subject cc bcc`);
+const LABEL = String.raw`(?:name|full name|legal name|from|to|cc|bcc|attn|attention|contact|signed|signature|prepared by|prepared for|reviewed by|approved by|submitted by|written by|author|owner|employee|customer|client|client name|patient|recipient|sender|beneficiary|account holder|accountholder|cardholder|applicant|borrower|lender|guarantor|witness|tenant|landlord|insured|policyholder|payee|payer|buyer|seller|vendor|counterparty|plaintiff|defendant|respondent|petitioner|interviewee|respondent name|participant|member|spouse|parent|guardian|emergency contact|manager|supervisor|analyst|economist|consultant|partner|principal|director|officer|agent|broker|representative|rep)`;
+
+const TOKEN = /[\p{L}][\p{L}'’.-]*/gu;
+const isCap = (t) => /^\p{Lu}/u.test(t);
+const bare = (t) => t.replace(/['’]s$/i, '').replace(/[.'’-]+$/, '').toLowerCase();
+const initial = (t) => /^\p{Lu}\.?$/u.test(t);
+
+/** The fold's word tokens: { t (folded text), a, b (fold offsets), sentence (starts a sentence or line) }. */
+function tokens(f) {
+  const out = [];
+  for (const m of f.folded.matchAll(TOKEN)) {
+    const before = f.folded.slice(Math.max(0, m.index - 3), m.index);
+    out.push({ t: m[0], a: m.index, b: m.index + m[0].length, sentence: m.index === 0 || /(?:[.!?:]\s+|\n\s*)$/.test(before) || /^\s*$/.test(before) });
+  }
+  return out;
+}
+
+/** Whether a document is mostly capitals, where capitalization says nothing. */
+const shouting = (toks) => toks.filter((x) => x.t.length > 2 && x.t === x.t.toUpperCase()).length > toks.filter((x) => x.t.length > 2).length * 0.6;
+
+export function detectNames(f, on, spanOf) {
+  if (!LISTS) throw new Error('name lists not loaded: call setNameLists(data/names.json)');
+  const out = [];
+  const toks = tokens(f);
+  const loud = shouting(toks);
+  const isFirst = (t) => LISTS.first.has(bare(t));
+  const isLast = (t) => LISTS.last.has(bare(t)) || (/-/.test(t) && bare(t).split('-').some((p) => LISTS.last.has(p)));
+  const capish = (t) => isCap(t) && !NOT_FIRST.has(bare(t));
+  const push = (type, i, j, rule) => {
+    const [start, end] = spanOf(f, toks[i].a, toks[j].b - (/[.]$/.test(toks[j].t) && !initial(toks[j].t) ? 1 : 0));
+    out.push({ start, end, type, category: type === 'ORG' ? 'orgs' : 'names', source: rule });
+  };
+  // tokens i..j sit on one line, separated by spaces (or a comma for LAST, FIRST)
+  const joined = (i, j, sep = /^[ \t]+$/) => {
+    for (let k = i; k < j; k++) {
+      if (!sep.test(f.folded.slice(toks[k].b, toks[k + 1].a))) return false;
+      // ...except titles, initials (J.P.), St., Mt., Ft., Bros., and a company abbreviation before another suffix (Co. Ltd).
+      // Anything else ending a sentence ("Cocodrie Shipyards. Thibodeaux said", "Egret LLC. Maria") never joins the next one.
+      const w = toks[k].t;
+      if (/\.$/.test(w) && w.length > 2 && !/\..*\./.test(w) && !HONORIFIC.has(bare(w)) && !PLACE_ABBREV.test(bare(w)) &&
+        !(ORG_ABBREV.test(bare(w)) && ORG_SUFFIX.has(bare(toks[k + 1].t)))) return false;
+    }
+    return true;
+  };
+
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i].t;
+    const lc = bare(t);
+
+    // organizations: capitalized words (and connectors) ending in a suffix
+    if (on.orgs && ORG_SUFFIX.has(lc.replace(/\.$/, '')) && isCap(t) && i > 0) {
+      let s = i;
+      while (s > 0 && joined(s - 1, s, s === i ? /^[ \t]*,?[ \t]+$/ : /^[ \t]+$|^[ \t]*&[ \t]*$/) && (capish(toks[s - 1].t) || (CONNECT.has(bare(toks[s - 1].t)) && s - 2 >= 0 && isCap(toks[s - 2].t))) && i - s < 6) s--;
+      while (s < i && CONNECT.has(bare(toks[s].t))) s++;
+      if (s < i) push('ORG', s, i, 'org-suffix');
+    }
+    if (!on.names) continue;
+
+    // Dr. Jane Doe, Mr Smith
+    if (HONORIFIC.has(lc.replace(/\.$/, '')) && isCap(t)) {
+      let j = i + 1;
+      while (j < toks.length && j - i <= 3 && joined(j - 1, j, /^\.?[ \t]+$/) && isCap(toks[j].t) && !NOT_FIRST.has(bare(toks[j].t))) j++;
+      if (j > i + 1) push('PERSON', i + 1, j - 1, 'honorific');
+      continue;
+    }
+
+    if (!isCap(t) || NOT_FIRST.has(lc)) continue;
+
+    // First [M.] Last
+    if (isFirst(t) && (!loud || isLast(toks[i + 1]?.t ?? ''))) {
+      let j = i + 1;
+      if (j < toks.length && initial(toks[j].t) && joined(i, j)) j++;
+      let k = j;
+      while (k < toks.length && k - j < 2 && joined(k - 1, k) && isCap(toks[k].t) && !NOT_FIRST.has(bare(toks[k].t)) && !ORG_SUFFIX.has(bare(toks[k].t))) k++;
+      if (k > j) {
+        push('PERSON', i, k - 1, 'first-last');
+        i = k - 1;
+        continue;
+      }
+      // a word followed by a colon is a label ("Author:"), not a person
+      if (!AMBIGUOUS.has(lc) && lc.length > 2 && !/^\p{Lu}+$/u.test(t) && !/^\s*:/.test(f.folded.slice(toks[i].b, toks[i].b + 2))) push('PERSON', i, i, 'first-name');
+      continue;
+    }
+    // Xiomara Ruiz: any capitalized word before a known surname
+    const n = toks[i + 1];
+    // at a sentence's start capitalization says nothing, so the first word must then be a known first name
+    if (n && joined(i, i + 1) && isCap(n.t) && isLast(n.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(n.t)) && !AMBIGUOUS.has(bare(n.t)) && !ORG_SUFFIX.has(bare(n.t)) && lc.length > 1 && !loud && (!toks[i].sentence || isFirst(t))) {
+      push('PERSON', i, i + 1, 'surname');
+      i++;
+      continue;
+    }
+    // RUIZ, XIOMARA and Ruiz, Xiomara
+    if (n && joined(i, i + 1, /^[ \t]*,[ \t]*$/) && isLast(t) && isFirst(n.t) && isCap(n.t)) {
+      push('PERSON', i, i + 1, 'last-first');
+      i++;
+    }
+  }
+
+  // label lines, greetings and sign-offs: the capitalized words after them, whatever they are
+  const after = [
+    new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})`, 'dgiu'),
+    /(?:^|[\n.!?]\s*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
+    // "Thibodeaux said": a known surname alone, as the one who said or did something (Mr. and Ms. are caught above)
+    /(?<![\p{L}'’.-])(?<v>[\p{Lu}][\p{Ll}'’][\p{L}'’-]*)(?=[ \t]+(?:said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted)\b)/dgu,
+    /(?:sincerely|regards|best|best regards|kind regards|warm regards|warmly|thanks|thank you|cheers|respectfully|yours truly|cordially)[ \t]*,?[ \t]*\n+[ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+[\p{Lu}][\p{L}'’.-]*){0,3})[ \t]*(?=\n|$)/dgiu,
+  ];
+  for (const re of after) {
+    for (const m of f.folded.matchAll(re)) {
+      let [a, b] = m.indices.groups.v;
+      let v = m.groups.v;
+      // a title stays in the text: "Prepared by: Dr. [PERSON_1]"
+      const title = v.match(/^([\p{L}]+)\.?\s+(?=\p{Lu})/u);
+      if (title && HONORIFIC.has(title[1].toLowerCase())) [a, v] = [a + title[0].length, v.slice(title[0].length)];
+      if (!v.trim() || HONORIFIC.has(v.trim().replace(/\.$/, '').toLowerCase())) continue; // a title alone names no one
+      if (NOT_FIRST.has(bare(v.split(/\s+/)[0]))) continue;
+      if (re === after[2] && !isLast(v)) continue; // the "said" rule needs a known surname
+      const last = bare(v.split(/\s+/).pop());
+      const type = ORG_SUFFIX.has(last) ? 'ORG' : 'PERSON';
+      if ((type === 'ORG' && !on.orgs) || (type === 'PERSON' && !on.names)) continue;
+      const [start, end] = spanOf(f, a, b);
+      out.push({ start, end, type, category: type === 'ORG' ? 'orgs' : 'names', source: 'label' });
+    }
+  }
+  // VistaWave, CreditChirp, LuminAd: a CamelCase word in prose is nearly always a company or product name. Surnames
+  // (LeBlanc, McDonald) are left to the name rules, and a few products everyone names stay.
+  if (on.orgs) {
+    for (const m of f.folded.matchAll(/(?<![\p{L}\p{N}@._\/-])\p{Lu}\p{Ll}+(?:\p{Lu}\p{Ll}*)+(?![\p{L}\p{N}@_\/-]|\.[a-z])/gu)) {
+      const w = m[0].toLowerCase();
+      if (PRODUCTS.has(w) || LISTS.last.has(w) || /^(?:your|my|our)\p{Lu}/u.test(m[0]) || /tech$/.test(w)) continue;
+      // a field name, not a value: <TradeDate>, </TradeDate>, "TradeDate": ..., TradeDate = ..., TradeDate: ...
+      if (f.folded[m.index - 1] === '<' || f.folded[m.index - 1] === '/' || /^"?\s*[:=>]/.test(f.folded.slice(m.index + m[0].length, m.index + m[0].length + 3))) continue;
+      const [start, end] = spanOf(f, m.index, m.index + m[0].length);
+      out.push({ start, end, type: 'ORG', category: 'orgs', source: 'camel' });
+    }
+  }
+  return out;
+}
+
+/** Usernames made of a person's name: maria.perez, p.barnhill, christopher_bogner, celinalauzardo, ChrisHollisterX. */
+export function detectHandles(f, on, spanOf) {
+  if (!on.contact) return [];
+  const out = [];
+  const known = (w) => LISTS.first.has(w) || LISTS.last.has(w);
+  const push = (a, b) => {
+    const [start, end] = spanOf(f, a, b);
+    out.push({ start, end, type: 'HANDLE', category: 'contact', source: 'handle' });
+  };
+  // separated: a name (or an initial) then a separator then 3 or more letters
+  for (const m of f.folded.matchAll(/(?<![\p{L}\p{N}@._-])([a-z]{1,20})[._-]([a-z]{3,20})\d{0,4}(?![\p{L}\p{N}@_-]|\.[a-z])/gu)) {
+    const [a, b] = [m[1], m[2]];
+    if (((a.length === 1 && known(b)) || (known(a) && !AMBIGUOUS.has(a) && a.length >= 3)) && (known(b) || b.length >= 4)) push(m.index, m.index + m[0].length);
+  }
+  // glued: a first name then a surname, both known
+  for (const m of f.folded.matchAll(/(?<![\p{L}\p{N}@._-])[a-z]{8,32}\d{0,4}(?![\p{L}\p{N}@_-]|\.[a-z])/gu)) {
+    const w = m[0].replace(/\d+$/, '');
+    for (let k = 3; k <= w.length - 3; k++) {
+      if (LISTS.first.has(w.slice(0, k)) && !AMBIGUOUS.has(w.slice(0, k)) && LISTS.last.has(w.slice(k))) { push(m.index, m.index + m[0].length); break; }
+    }
+  }
+  // camel case: ChrisHollister, ChrisHollisterX, MariaP_88
+  for (const m of f.folded.matchAll(/(?<![\p{L}\p{N}@._-])([A-Z][a-z]{2,15})([A-Z][a-z]{2,20})[A-Z0-9_]{0,5}(?![\p{L}\p{N}@_-])/gu)) {
+    if (LISTS.first.has(m[1].toLowerCase()) && LISTS.last.has(m[2].toLowerCase())) push(m.index, m.index + m[0].length);
+  }
+  return out;
+}
+
+/** The significant words of a person's or organization's name, for finding it again alone ("Smith", "Teche"). */
+export function nameParts(value) {
+  return value.split(/[^\p{L}\p{N}'’]+/u).map(bare).filter((w) => w.length >= 3 && !ORG_SUFFIX.has(w) && !CONNECT.has(w) && !HONORIFIC.has(w) && !NOT_FIRST.has(w));
+}
+
+export const isNamePart = (w) => LISTS && (LISTS.first.has(w) || LISTS.last.has(w));

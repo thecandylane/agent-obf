@@ -1,0 +1,262 @@
+// Detectors for identifiers with a shape: contact details, government and financial numbers, addresses, network
+// identifiers, record numbers, dates of birth and credentials. Each runs on the folded text (fold.js), so look-alike
+// letters, other scripts' digits, odd dashes and invisible characters don't hide a match; the span it reports is the
+// original's. A detector may name a `v` group: then only that part is replaced ("SSN: [SSN_1]").
+
+export const CATEGORIES = {
+  names: { label: 'People', on: true },
+  orgs: { label: 'Organizations', on: true },
+  contact: { label: 'Emails, phones, web addresses', on: true },
+  gov: { label: 'SSNs, tax IDs, passports', on: true },
+  finance: { label: 'Card, bank and account numbers', on: true },
+  address: { label: 'Street addresses and places', on: true },
+  network: { label: 'IP and MAC addresses', on: true },
+  ids: { label: 'Record numbers and codes', on: true },
+  dob: { label: 'Dates of birth', on: true },
+  secrets: { label: 'Passwords, keys and tokens', on: true },
+  dates: { label: 'All other dates', on: false },
+  quasi: { label: 'Ages', on: false },
+};
+
+const B = String.raw`(?<![\p{L}\p{N}_])`; // nothing word-like before
+const E = String.raw`(?![\p{L}\p{N}_])`; // nothing word-like after
+const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
+const DATE = String.raw`(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}|\d{1,2}(?:st|nd|rd|th)?\s+${MONTH},?\s+\d{4})`;
+const STATES = 'AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR|GU|VI';
+const STATE_NAMES = 'Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico';
+const STREET = 'street|st|avenue|ave|boulevard|blvd|road|rd|drive|dr|lane|ln|court|ct|way|highway|hwy|parkway|pkwy|place|pl|square|sq|squares|terrace|ter|circle|cir|trail|trl|loop|run|pike|row|alley|aly|plaza|plz|crossing|xing|expressway|expy|freeway|fwy|turnpike|tpke|causeway|cswy|commons|cove|cv|bend|point|pt|ridge|walk|path';
+const UNIT = String.raw`(?:\s*,?\s*(?:suite|ste|apt|apartment|unit|bldg|building|floor|fl|room|rm|#)\.?\s*#?\s*[\p{L}\p{N}-]{1,8})?`;
+// Words that label a record number. The number after one is replaced whatever its shape.
+const ID_LABEL = String.raw`(?:account|acct|a\/c|policy|member|customer|client|employee|emp|staff|patient|mrn|medical record|case|claim|invoice|order|loan|mortgage|license|licence|dl|driver'?s license|passport|permit|badge|student|reference|ref|tracking|ticket|confirmation|booking|reservation|vin|serial|certificate|registration|routing|aba|rtn|swift|bic|sort code|iban|tax id|tin|itin|ein|npi|dea|medicare|medicaid|insurance|subscriber|group|plan|contract|file|matter|docket|record|id|identifier|identification)`;
+
+/** Luhn's checksum, for card numbers. */
+export function luhn(digits) {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = +digits[digits.length - 1 - i];
+    if (i % 2) d = d * 2 > 9 ? d * 2 - 9 : d * 2;
+    sum += d;
+  }
+  return digits.length >= 13 && sum % 10 === 0;
+}
+
+/** ISO 13616's mod-97 check, for IBANs. */
+export function ibanOk(s) {
+  const v = s.replace(/\s+/g, '').toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(v)) return false;
+  const n = (v.slice(4) + v.slice(0, 4)).replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
+  let r = 0;
+  for (const c of n) r = (r * 10 + +c) % 97;
+  return r === 1;
+}
+
+/** The ABA routing number checksum. */
+export const abaOk = (d) => /^\d{9}$/.test(d) && (3 * (+d[0] + +d[3] + +d[6]) + 7 * (+d[1] + +d[4] + +d[7]) + (+d[2] + +d[5] + +d[8])) % 10 === 0;
+
+const digits = (s) => s.replace(/\D/g, '');
+
+// [type, category, regex, check?]. Every regex is global with indices (the d flag) and Unicode (u).
+const R = (src, flags = '') => new RegExp(src, `dgu${flags}`);
+
+// --- credentials: ref-radar's secrets.ts rules (round 83), ported as they are -----------------------------------------
+const START = String.raw`(?<![A-Za-z0-9])`;
+const NOT_A_VALUE = String.raw`(?!\$[{(]|\$(?!(?:[A-Za-z0-9]*_)*(?:[A-Za-z0-9]*\d[A-Za-z]+\d|(?=[A-Za-z0-9]*[A-Za-z])(?:[A-Za-z]*\d){4}))[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9!@#$%^&*_~.+/=-])|process\.env|os\.environ|env\.|<|\{\{|\[redacted)`;
+const NAME = String.raw`(?:[\w.-]{0,60}?(?:password|passwd|passphrase|pwd|secrets?|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|key[_-]base|credentials?)|(?:[\w.-]{0,60}?[_.-])?pass)`;
+const QUOTED = String.raw`(?<q>["'\x60])${NOT_A_VALUE}(?:(?!\k<q>)[^\n])*\k<q>`;
+const VALUE = String.raw`(?:${QUOTED}|${NOT_A_VALUE}(?![|>][-+0-9]*[ \t]*(?:\n|$))[^\s"'\x60,;]+)`;
+const SECRETS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/dg,
+  new RegExp(String.raw`${START}(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})`, 'dg'),
+  new RegExp(String.raw`${START}(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])`, 'dg'),
+  new RegExp(String.raw`${START}xox[abposr]-[A-Za-z0-9-]{10,250}`, 'dg'),
+  new RegExp(String.raw`${START}sk-ant-[A-Za-z0-9_-]{20,250}`, 'dg'),
+  new RegExp(String.raw`${START}sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,250}`, 'dg'),
+  new RegExp(String.raw`${START}[rs]k_(?:live|test)_[A-Za-z0-9]{16,250}`, 'dg'),
+  new RegExp(String.raw`${START}AIza[A-Za-z0-9_-]{35}`, 'dg'),
+  new RegExp(String.raw`${START}npm_[A-Za-z0-9]{36}(?![A-Za-z0-9])`, 'dg'),
+  new RegExp(String.raw`${START}eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`, 'dg'),
+  new RegExp(String.raw`${START}tskey-[a-z]+-[A-Za-z0-9-]{16,}`, 'dg'),
+  new RegExp(String.raw`${START}hf_[A-Za-z0-9]{30,}`, 'dg'),
+  new RegExp(String.raw`${START}glpat-[A-Za-z0-9_-]{20,}`, 'dg'),
+  /(?<=\baws[^\n]{0,60}?)(?<![A-Za-z0-9/+])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/dgi,
+  new RegExp(String.raw`${START}Bearer[ \t]+(?<v>${NOT_A_VALUE}[A-Za-z0-9._~+/-]{20,}=*)`, 'dg'),
+  new RegExp(String.raw`${START}Authorization["']?[ \t]*[:=][ \t]*["']?(?:Basic|Token)[ \t]+(?<v>${NOT_A_VALUE}[A-Za-z0-9._~+/-]+=*)`, 'dgi'),
+  /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/]{1,200}:(?<v>(?!\[redacted)[^\s@/]+)(?=@)/dgi,
+  new RegExp(String.raw`${START}${NAME}["']?[ \t]*[:=][ \t]*(?<v>${VALUE})`, 'dgi'),
+  new RegExp(String.raw`${START}${NAME}[ \t]+(?:is|was):?[ \t]+(?:now[ \t]+)?(?<v>${QUOTED}|${NOT_A_VALUE}(?=[^\s"'\x60]*[^A-Za-z\s"'\x60.,;:!?])[^\s"'\x60,;]*[^\s"'\x60,;.:!?])`, 'dgi'),
+];
+
+export const DETECTORS = [
+  ...SECRETS.map((re) => ['SECRET', 'secrets', re]),
+
+  // contact
+  ['EMAIL', 'contact', R(String.raw`(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]{1,64}@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,24}${E}`)],
+  ['EMAIL', 'contact', R(String.raw`${B}[\p{L}\p{N}._%+-]{1,64}\s*(?:\[at\]|\(at\)|\{at\}|<at>|\s+at\s+)\s*(?:[\p{L}\p{N}-]+\s*(?:\[dot\]|\(dot\)|\{dot\}|<dot>|\s+dot\s+|\.)\s*)+(?:com|org|net|edu|gov|io|ai|co|us|biz|info|me|uk|ca)${E}`, 'i')],
+  ['PHONE', 'contact', R(String.raw`(?<![\p{L}\p{N}_+-])(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}(?:\s*(?:x|ext\.?|extension)\s*\d{1,6})?(?![\p{L}\p{N}_-]|\.\d)`, 'i')],
+  ['PHONE', 'contact', R(String.raw`(?<![\p{L}\p{N}_+])\+\d{1,3}(?:[\s.-]?\(?\d{1,5}\)?){2,6}(?![\p{L}\p{N}_])`), (m) => { const n = digits(m[0]).length; return n >= 8 && n <= 15; }],
+  ['PHONE', 'contact', R(String.raw`(?:phone|tel|telephone|mobile|cell|fax|call|text|whatsapp|contact)\b[^\n\d+]{0,12}(?<v>\+?\(?\d[\d\s().-]{6,20}\d)`, 'i'), (m) => { const n = digits(m.groups.v).length; return n >= 7 && n <= 15; }],
+  ['URL', 'contact', R(String.raw`\b(?:https?|ftp):\/\/[^\s<>"'\x60]+[^\s<>"'\x60.,;:!?)\]}]`, 'i')],
+  ['URL', 'contact', R(String.raw`(?<![\p{L}\p{N}@./-])www\.[^\s<>"'\x60]+[^\s<>"'\x60.,;:!?)\]}]`, 'i')],
+  ['DOMAIN', 'contact', R(String.raw`(?<![\p{L}\p{N}@._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|mil|io|ai|co|us|biz|info|app|dev|tech|law|legal|llc|inc|consulting|finance|bank|me|uk|ca|de|fr|eu|au|in|cn|jp)(?![\p{L}\p{N}_-]|\.[a-z])`, 'i')],
+  ['HANDLE', 'contact', R(String.raw`(?<![\p{L}\p{N}_.@])@[A-Za-z0-9_]{3,30}${E}`)],
+
+  // government
+  ['SSN', 'gov', R(String.raw`(?<![\p{L}\p{N}_-])\d{3}([\s-])\d{2}\1\d{4}(?![\p{L}\p{N}_-])`)],
+  ['SSN', 'gov', R(String.raw`(?:ssn|social security(?:\s+(?:number|no\.?|#))?|itin|tin|taxpayer id(?:entification)?(?:\s+number)?)\b[^\n\d]{0,20}(?<v>\d{9})${E}`, 'i')],
+  ['TAX_ID', 'gov', R(String.raw`(?<![\p{L}\p{N}_-])\d{2}-\d{7}(?![\p{L}\p{N}_-])`)],
+  ['PASSPORT', 'gov', R(String.raw`passport\b[^\n]{0,25}?(?<v>[A-Z0-9]{6,9})${E}`, 'i'), (m) => /\d/.test(m.groups.v)],
+  ['LICENSE', 'gov', R(String.raw`(?:driver'?s?\s+licen[cs]e|\bdl\b|licen[cs]e\s+(?:no\.?|number|#))[^\n]{0,20}?(?<v>[A-Z0-9][A-Z0-9-]{4,19})${E}`, 'i'), (m) => /\d/.test(m.groups.v)],
+
+  // finance
+  ['CARD', 'finance', R(String.raw`(?<![\p{L}\p{N}_])(?:\d[ -]?){12,18}\d(?![\p{L}\p{N}_])`), (m) => luhn(digits(m[0]))],
+  ['IBAN', 'finance', R(String.raw`(?<![\p{L}\p{N}_])[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?(?![\p{L}\p{N}_])`, 'i'), (m) => ibanOk(m[0])],
+  ['ROUTING', 'finance', R(String.raw`(?:routing|aba|rtn|transit)\b[^\n\d]{0,25}(?<v>\d{9})${E}`, 'i')],
+  ['ROUTING', 'finance', R(String.raw`(?<![\p{L}\p{N}_-])\d{9}(?![\p{L}\p{N}_-])`), (m) => abaOk(m[0]) && /^[0-3]|^(6[1-9]|7[0-2]|80)/.test(m[0])],
+  ['ACCOUNT', 'finance', R(String.raw`(?:swift|bic)(?:\s*code)?\b[^\n]{0,12}?(?<v>[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)${E}`, 'i')],
+  ['CARD', 'finance', R(String.raw`(?:card|account|acct)[^\n]{0,30}?(?:ending|ends)\s+(?:in|with)\s+(?<v>\d{3,4})${E}`, 'i')],
+  ['ACCOUNT', 'finance', R(String.raw`(?<![\p{L}\p{N}_])[A-Z]{4}(?:US|GB|DE|FR|CH|IT|ES|NL|BE|CA|AU|JP|CN|IN|SG|HK|AE|BR|MX|IE|LU|SE|NO|DK|FI|AT|PL|ZA|KR|NZ|PT|GR|TR|IL|SA|QA|KY|BM)[A-Z0-9]{2,6}(?![\p{L}\p{N}_])`), (m) => /\d/.test(m[0]) || m[0].length === 11],
+
+  // records
+  ['ACCOUNT', 'ids', R(String.raw`${B}${ID_LABEL}\s*(?:no\.?|number|num|#|id)?\s*[:#.=-]?\s*(?<v>(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{2,29})${E}`, 'i'), (m) => (digits(m.groups.v).length >= 3)],
+  ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_./-])(?=[A-Za-z0-9]*[A-Za-z])(?=(?:[A-Za-z]*\d){4})[A-Za-z0-9]{6,30}(?![\p{L}\p{N}_/-]|\.\d)`),
+    (m) => !/^(?:FY|CY|Q[1-4]|H[12]|19|20)\d+$|^(?:19|20)\d\d(?:Q[1-4]|H[12]|M\d\d?)$|^Q[1-4](?:FY|CY)?\d{2,4}$|^\d+(?:st|nd|rd|th|s|k|m|bn|mm|kg|km|px|ms|gb|mb|tb)$/i.test(m[0]) && !/^[a-f0-9]{32,}$/i.test(m[0])],
+  ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_$€£¥.,/-])\d{9,}(?![\p{L}\p{N}_%/-]|[.,]\d)`)],
+
+  // addresses and places
+  ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?\s+(?:[NSEW]\.?\s+|(?:north|south|east|west)\s+)?(?:[\p{L}\p{N}][\p{L}\p{N}'.-]*\s+){0,4}(?:${STREET})\b\.?${UNIT}(?:\s*,?\s*(?:[\p{Lu}][\p{L}.'-]+\s?){1,3},?\s*(?:${STATES})\b\.?(?:\s+\d{5}(?:-\d{4})?)?)?`, 'i')],
+  ['ADDRESS', 'address', R(String.raw`${B}(?:p\.?\s?o\.?\s?box|post office box)\s+\d{1,7}${E}`, 'i')],
+  ['ADDRESS', 'address', R(String.raw`${B}(?:[\p{Lu}][\p{L}.'-]+\s){0,2}[\p{Lu}][\p{L}.'-]+,\s*(?:${STATES})\.?\s+\d{5}(?:-\d{4})?${E}`)],
+  ['ADDRESS', 'address', R(String.raw`(?<=\b(?:${STATES}|${STATE_NAMES}),?\s{1,3})\d{5}(?:-\d{4})?${E}`)],
+  ['PLACE', 'address', R(String.raw`${B}(?:[\p{Lu}][\p{L}'.-]+\s){1,3}(?:County|Parish|Borough|Township)\b`)],
+
+  // network
+  ['IP', 'network', R(String.raw`(?<![\p{L}\p{N}_.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\p{L}\p{N}_]|\.\d)`)],
+  ['IP', 'network', R(String.raw`(?<![\p{L}\p{N}_:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\p{L}\p{N}_:])`, 'i'),
+    (m) => /::|[a-f]/i.test(m[0]) && (m[0].match(/:/g) || []).length >= 2 && /[0-9a-f]{3}/i.test(m[0])],
+  ['MAC', 'network', R(String.raw`(?<![\p{L}\p{N}_:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![\p{L}\p{N}_:-])`)],
+
+  // dates
+  ['DOB', 'dob', R(String.raw`(?:born(?:\s+on)?|d\.?o\.?b\.?|date\s+of\s+birth|birth\s?date|birthday)\b(?:\W|\bis\b|\bwas\b|\bof\b){0,12}(?<v>${DATE})`, 'i')],
+  ['DATE', 'dates', R(String.raw`${B}${DATE}${E}`, 'i')],
+  ['AGE', 'quasi', R(String.raw`(?:\b(?:age[sd]?|aged)\s*:?\s*(?<v>\d{1,3})\b|${B}(?<w>\d{1,3})[- ]years?[- ]old\b)`, 'i')],
+];
+
+// Card-shaped numbers whatever their checksum (a typo'd or test card is still somebody's card number on the page)
+DETECTORS.push(
+  ['CARD', 'finance', R(String.raw`(?<![\p{L}\p{N}_-])(?:\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{4}(?:[ -]\d{3})?|\d{4}[ -]\d{6}[ -]\d{5})(?![\p{L}\p{N}_-])`)],
+  ['CARD', 'finance', R(String.raw`(?:card|visa|mastercard|master card|amex|american express|discover|debit|credit)\b[^\n\d]{0,30}(?<v>(?:\d[ -]?){12,18}\d)${E}`, 'i')],
+  // a long random-looking token: upper and lower case and digits mixed, 24 or more characters
+  ['SECRET', 'secrets', R(String.raw`(?<![\p{L}\p{N}_-])(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}(?![\p{L}\p{N}_-])`),
+    (m) => { const s = m[0]; const kinds = new Set(s); return kinds.size >= 14 && !/^[A-Z][a-z]+(?:[A-Z][a-z]+)+\d*$/.test(s); }],
+  ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}\s+[NSEW]\.?\s+\d{1,5}\s+[NSEW]\.?(?:\s+[A-Z]?\d{1,5}[A-Z]?)?${E}`)],
+  ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?\s+(?:[\p{L}][\p{L}'.-]*\s+){1,3}(?:av|ests|estates|gdns|gardens|hts|heights|mnr|manor|vlg|village|pt|pass|spur|stra(?:ss|ß)e|platz|weg)\b\.?${UNIT}`, 'i')],
+  ['COORD', 'address', R(String.raw`(?<![\p{N}.])-?\d{1,3}\.\d{3,}°?\s*[NS]?\s*,\s*-?\d{1,3}\.\d{3,}°?\s*[EW]?(?![\p{N}])`)],
+);
+
+// Fields: a label that says what the value after it is. Each becomes two rules: a "Label: value" line (also with
+// Markdown bold, in a table cell, or with the value on the next line), and the label in a sentence ("the license plate
+// 942 KF 81", "a CVV of 684"). The value's shape depends on the field: a name, a number, a token or the rest of the line.
+const FIELD_VALUE = {
+  token: String.raw`[^\s"'\x60|*,;]{3,}[^\s"'\x60|*,;.:)]`,
+  num: String.raw`(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{1,30}(?:\s(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{1,12}){0,3}`,
+  digits: String.raw`\d{3,12}`,
+  name: String.raw`[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|de|del|da|van|von|der|la|le|bin|al))*`,
+  plate: String.raw`(?=[A-Z0-9 -]{0,10}\d)[A-Z0-9]{1,4}(?:[ -][A-Z0-9]{1,4}){0,2}`,
+  zip: String.raw`\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d|[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}`,
+  cookie: String.raw`[\w.-]+=[^;\s]+(?:;\s*(?:Path|Domain|Expires|Max-Age|HttpOnly|Secure|SameSite)(?:=[^;\n]*?(?=;|\.\s|\.$|\s(?:will|to|for|and|is)\s|\x60|$))?)*`,
+  address: String.raw`\d{1,6}[A-Za-z]?\s+[\p{L}\p{N}][^\n,;|()]{1,40}?(?=[,;|()]|\.\s|\.$|\s(?:in|on|for|and|is|was|will|to|at)\s|\n|$)`,
+};
+const FIELDS = [
+  ['PERSON', 'names', 'name', String.raw`(?:full |legal |first |given |middle |last |family |sur|maiden |nick|preferred |display )?name|surname|recipient(?: name)?|sender|taxpayer(?: name)?|consignee|shipper|beneficiary(?: name)?|account (?:holder|name)|cardholder(?: name)?|applicant|borrower|guarantor|insured(?: name)?|policyholder|patient(?: name)?|employee(?: name)?|customer(?: name)?|filer|signatory|witness|spouse|tenant|landlord|attendee|participant|contact(?: person)?|emergency contact|next of kin|by and between|dear`],
+  ['ORG', 'orgs', 'name', String.raw`company(?: name)?|employer(?: name)?|organi[sz]ation(?: name)?|business(?: name)?|firm|client(?: name)?|vendor(?: name)?|supplier|bank(?: name)?|institution|issuer|payee|merchant|school|university|insurer|insurance (?:company|provider|carrier)|carrier|lender|agency`],
+  ['ADDRESS', 'address', 'line', String.raw`(?:street |mailing |billing |shipping |home |work |business |residential |postal |physical |property |office )?address|residence|street|address line \d`],
+  ['ADDRESS', 'address', 'address', String.raw`(?:street |mailing |billing |shipping |home |work |property )?address(?:es)?(?: (?:is|was|of|at|for this transaction is))?|resides? at|lives? at|located at|located on`],
+  ['PLACE', 'address', 'line', String.raw`city|town|county|parish|place of birth|birthplace|hometown`],
+  ['ADDRESS', 'address', 'zip', String.raw`zip(?: ?code)?|post ?code|postal code`],
+  ['HANDLE', 'contact', 'token', String.raw`user ?name|user ?id|login(?: id| name)?|handle|screen ?name|account name|gamertag|alias`],
+  ['SECRET', 'secrets', 'token', String.raw`password|passwd|passphrase|pass ?code|pwd|secret|api ?key|api key value|key value|access key|secret key|private key|token|access token|auth token|bearer token|session (?:id|token|key)|otp|one[- ]time (?:code|password)|recovery code|security answer|mother'?s maiden name`],
+  ['SECRET', 'secrets', 'digits', String.raw`pin(?: code| number)?|puk(?: code)?|cvv2?|cvc2?|csc|cid|card security code|security code|verification code|card verification (?:value|code)`],
+  ['SECRET', 'secrets', 'cookie', String.raw`(?:http )?cookie`],
+  ['ID', 'ids', 'num', String.raw`(?:health plan )?beneficiary (?:number|no\.?|id)|member (?:number|no\.?|id)|subscriber (?:number|no\.?|id)|group (?:number|no\.?)|policy (?:number|no\.?)|claim (?:number|no\.?)|case (?:number|no\.?)|medical record(?: number)?|mrn|patient id|student id|employee id|customer id|client id|account(?: number| no\.?)?|acct|reference(?: number| no\.?)?|biometric(?: identifier| id)?|device (?:id|identifier)|imei|udid|serial(?: number| no\.?)?|vin|vehicle (?:id|identifier)|certificate(?: number| no\.?)|license(?: number| no\.?)|licence(?: number| no\.?)|permit(?: number| no\.?)|badge(?: number| no\.?)|national id|id number|identification number|unique id|tracking (?:number|no\.?)|invoice (?:number|no\.?)|order (?:number|no\.?)|transaction id|confirmation (?:number|code)`],
+  ['ID', 'ids', 'plate', String.raw`license plate(?: number)?|licence plate(?: number)?|plate(?: number)?|registration plate|tag number`],
+];
+// Capitalized words that begin sentences and headings, never a name or an organization on their own
+const CAPWORDS = new Set(`a an the this that these those our your his her their its my we i you he she it they if not no yes all any each
+  every some none other both either neither one two three first last next new old please thank thanks dear note notes see id na n/a
+  total summary overview introduction conclusion background purpose scope objective objectives method methods methodology results
+  findings recommendation recommendations analysis discussion appendix table figure section page date time name value details
+  information data report statement policy account number type status level amount description comments remarks other none`.split(/\s+/));
+// Lowercase words that follow "password" or "user name" in a sentence without being one
+const COMMON = new Set(`is was for the and or to of in on at by with from as be been being are were will would should could can may
+  must used use using reset field fields policy policies change changes changed update updated expired expires required requirement
+  requirements protected protection manager management recovery hint hints provided below above associated entered enter your their his
+  her its our my this that these those which who whom whose process successful successfully various configuration settings access
+  login account accounts user users data information details record records file files system systems secure security strength
+  strong weak length characters character format new old same different valid invalid correct incorrect verification authentication`.split(/\s+/));
+const realName = (v) => v.split(/\s+/).some((w) => !CAPWORDS.has(w.toLowerCase().replace(/[.'’-]+$/, '')) && !/^[A-Z]{2,4}$/.test(w));
+
+const ci = (src) => src.replace(/\\.|\[[^\]]*\]|[a-z]/g, (c) => (/^[a-z]$/.test(c) ? `[${c}${c.toUpperCase()}]` : c));
+for (const [type, category, kind, label] of FIELDS) {
+  const v = kind === 'line' ? String.raw`(?![\[(<{])[^\n|*]*[\p{L}\p{N}][^\n|*]*?` : `(?:${FIELD_VALUE[kind]})`;
+  // a name's value must be capitalized, so its label is made case-insensitive by hand and the regex isn't
+  const named = kind === 'name';
+  const L = named ? ci(label) : label;
+  const flags = named ? '' : 'i';
+  const empty = (m) => (!named || realName(m.groups.v)) && !/^(?:n\/?a|none|null|nil|unknown|tbd|tba|yes|no|yes\/no|true|false|value|details?|information|-+|\[.*\]|<.*>|\{.*\})$/i.test(m.groups.v.trim());
+  // Label: value · **Label:** value · Label:\nvalue
+  DETECTORS.push([type, category, R(String.raw`(?:^|\n)[ \t>*_#-]*(?:${L})(?:[ \t]+[\p{L}'’-]+){0,4}?[*_ \t]*(?:[:=][*_ \t]*(?:\n[ \t>*_-]*)?|\n[ \t>*_-]+)(?<v>${v})(?=[ \t]*[*_]*[ \t]*(?:\n|$|[,;]\s|\|))`, flags), empty]);
+  // a two-cell table row: | Label | value |
+  DETECTORS.push([type, category, R(String.raw`(?:^|\n)[ \t]*\|[ \t*_]*(?:${L})(?:[ \t]+[\p{L}'’-]+){0,3}?[ \t*_:]*\|[ \t*_]*(?<v>${v})[ \t*_]*\|[ \t]*(?=\n|$)`, flags), empty]);
+  // in a sentence: "the user name maria.perez", "with a CVV of 684", "license plate 942 KF 81"
+  const prose = named ? ci(label.replace(/(?:^|\|)(?:first|last|dear)(?=\||$)/g, '').replace(/^\||\|$/g, '')) : label;
+  // a token in a sentence must look like a value, not a word: a digit, a symbol, mixed case, or . _ - inside it
+  const valueLike = (m) => /[\d\W_]|[a-z][A-Z]|^[A-Z][a-z]+[A-Z]/.test(m.groups.v);
+  // "the password used for this test was F9$gKp2LmWx!5": the label, a few words, then is / was / : and the value
+  if (kind === 'token' || kind === 'digits') DETECTORS.push([type, category, R(String.raw`${B}(?:${prose})\b[^\n.]{0,40}?\b(?:is|was|are|were|reads|:|=)\s+[*"'\x60]?(?<v>${FIELD_VALUE[kind]})`, flags),
+    kind === 'token' ? (m) => valueLike(m) || !COMMON.has(m.groups.v.toLowerCase()) : undefined]);
+  if (kind !== 'line') DETECTORS.push([type, category, R(String.raw`${B}(?:${prose})(?:\s+(?:is|was|of|for|this|that|the|card|account|number|no\.?|code|value|#|id|used|being|to|=|:)){0,6}(?:[\s:=,*"'\x60]|\bto\b|\bas\b){1,6}(?<v>${FIELD_VALUE[kind]})`, flags),
+    named ? (m) => realName(m.groups.v) : kind === 'token' ? (m) => valueLike(m) || !COMMON.has(m.groups.v.toLowerCase()) : undefined]);
+}
+
+/** Every pattern match in a fold: { start, end, type, category, source } with original offsets. */
+export function detectPatterns(f, on, spanOf) {
+  const out = [];
+  for (const [type, category, re, check] of DETECTORS) {
+    if (!on[category]) continue;
+    re.lastIndex = 0;
+    for (const m of f.folded.matchAll(re)) {
+      if (check && !check(m)) continue;
+      const g = m.indices.groups?.v ?? m.indices.groups?.w ?? m.indices[0];
+      if (!g || g[1] <= g[0]) continue;
+      const [start, end] = spanOf(f, g[0], g[1]);
+      out.push({ start, end, type, category, source: 'pattern' });
+    }
+  }
+  return out;
+}
+
+// Column headers and keys (structure.js): a field's label, written as a header, a JSON key or an XML tag, names the
+// type of every value under it. A few fields with shape rules of their own above are listed here too.
+const HEADERS = [
+  ...FIELDS.map(([type, category, , label]) => [type, category, label]),
+  ['DOB', 'dob', String.raw`date of birth|dob|birth ?date|birthday|born`],
+  ['EMAIL', 'contact', String.raw`e-?mail(?: address)?|email id`],
+  ['PHONE', 'contact', String.raw`(?:phone|telephone|tel|mobile|cell|fax|work phone|home phone)(?: number| no\.?)?`],
+  ['SSN', 'gov', String.raw`ssn|social security(?: number| no\.?)?|sin|tax ?id|tin|itin|ein|national insurance(?: number)?|nin`],
+  ['PASSPORT', 'gov', String.raw`passport(?: number| no\.?)?`],
+  ['LICENSE', 'gov', String.raw`driver'?s? licen[cs]e(?: number| no\.?)?|dl(?: number)?`],
+  ['ACCOUNT', 'finance', String.raw`swift(?: ?bic)?(?: code)?|bic(?: code)?|iban|bban|routing(?: number)?|aba|sort code|bank account(?: number)?|card(?: number)?|credit card(?: number)?|debit card(?: number)?|cc number`],
+  ['IP', 'network', String.raw`ip(?: address)?|ipv4|ipv6|mac(?: address)?`],
+  ['URL', 'contact', String.raw`url|website|web ?site|homepage|profile(?: url| link)?|linkedin`],
+  ['DATE', 'dates', String.raw`date|dates|timestamp|date time|datetime|created|updated|start date|end date|hire date`],
+];
+const HEADER_RES = HEADERS.map(([type, category, label]) => [type, category, new RegExp(String.raw`^(?:${label})(?:\s+(?:of\s+)?[\p{L}]+){0,3}$`, 'iu')]);
+
+/** A header, key or tag's field: { type, category } or null. Accepts snake_case, camelCase and SHOUTING_CASE. */
+export function fieldOf(header) {
+  const h = String(header).replace(/^[\w.-]*:/, '') // an XML namespace prefix
+    .replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-.]+/g, ' ').replace(/[*"'`:#|]/g, '').replace(/\s+/g, ' ').trim();
+  if (!h || h.length > 60) return null;
+  for (const [type, category, re] of HEADER_RES) if (re.test(h)) return { type, category };
+  return null;
+}
