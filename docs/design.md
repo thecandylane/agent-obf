@@ -265,12 +265,19 @@ Still to build in the evaluation:
 
 ## 10. Milestones
 
-| | What | Done when |
+| | What | Status (2026-11-25) |
 |---|---|---|
-| M0 | Evaluation: splits, leak rate, entity scoring, baseline check | done |
-| M1 | Pipeline in TypeScript: stages, worker pool, fuse with evidence; rules ported unchanged | dev numbers identical to v1 |
-| M2 | Model detectors (privacy-filter, GLiNER-PII), calibration on dev, entity resolution rebuilt | holdout leak rate down on every set; `merged` not up |
-| M3 | Review UI package (bubbles, hover card, select-to-hide, audit view) and the daemon, MCP server and agent hook | the review page and agent guard used on real work |
-| M4 | Browser extension and Word add-in | both pass their store reviews |
-| M5 | Gateway: proxy, policy, audit, Helm chart | a firm runs it on its own cluster |
-| M6 | Table mode, surrogates, permanent redaction, transcripts, log and repository scanners | each with its own benchmark |
+| M0 | Evaluation: frozen splits, leak rate with Wilson intervals, entity split and merge scoring, baseline check | done |
+| M1 | Stages, worker pool, fuse with evidence | partly done. The model detectors run in worker threads and their union feeds the engine. The TypeScript port and the separate fuse stage with per-span evidence scores are open |
+| M2 | Model detectors, entity resolution | done for privacy-filter and GLiNER-PII (base), with three resolution rules from v1's faults. On the holdout, the leak rate fell on every set (README). Calibration of score cut-offs on dev is open |
+| M3 | Review UI, daemon, MCP server, agent hook | review page, MCP server and Claude Code hook done. The long-running daemon that keeps models loaded is open; the hook loads models per call |
+| M4 | Browser extension and Word add-in | built and tested in Chromium and against an office.js stand-in. Firefox build, real-Word testing and store submissions are open |
+| M5 | Gateway, Helm chart | done: OpenAI and Anthropic APIs, streaming, block policy, audit, image and chart. The held-for-review queue and the OIDC admin page are open |
+| M6 | Modes | surrogates, redaction, streaming, folders, table k-anonymity and the repository scanner are done. PDF redaction and speech-to-text are open |
+
+Still to do before a firm relies on it:
+
+- Run the Word add-in and the extension against real Word and real chat sites.
+- Get an independent security review and pen test of the gateway and the extension.
+- Set up signed releases.
+- Run a placeholder-survival evaluation with real models.
