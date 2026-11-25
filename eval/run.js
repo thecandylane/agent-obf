@@ -3,6 +3,7 @@
 //   node eval/run.js                      dev split, every set
 //   node eval/run.js --set tab --misses PERSON
 //   node eval/run.js --model qwen3:8b --limit 50
+//   node eval/run.js --detectors privacy-filter   local model detectors, each in its own worker thread
 //   node eval/run.js --save               write eval/baseline-dev.json from this run (rules only)
 //   node eval/run.js --check              fail if this run is worse than eval/baseline-dev.json
 //   node eval/run.js --split holdout --reason "v2 detectors, before release"
@@ -16,6 +17,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } 
 import { execSync } from 'node:child_process';
 import { scrub, CATEGORIES } from '../src/node.js';
 import { findWithModel } from '../src/llm.js';
+import { createPool } from '../src/detect/pool.js';
 import { scoreDoc, summarize, wilson } from './score.js';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -25,6 +27,7 @@ const flag = (name) => { const i = args.indexOf(name); if (i !== -1) args.splice
 const split = opt('--split', 'dev');
 const only = opt('--set');
 const model = opt('--model');
+const detectors = opt('--detectors', '').split(',').filter(Boolean);
 const limit = +opt('--limit', 1e9);
 const showMisses = opt('--misses');
 const reason = opt('--reason');
@@ -47,11 +50,12 @@ const dir = `${here}data/${split}/`;
 if (!existsSync(dir)) { console.error(`No ${dir}. Run: uv run --with pyarrow --with pandas python eval/fetch.py`); process.exit(2); }
 const files = readdirSync(dir).filter((f) => f.endsWith('.jsonl') && (!only || f.startsWith(only))).sort();
 
+const pool = detectors.length ? await createPool(detectors) : null;
 const categories = allOn ? Object.fromEntries(Object.keys(CATEGORIES).map((k) => [k, true])) : undefined;
 const results = {};
 const misses = [];
 const times = [];
-let skipped = 0;
+let skipped = 0, failed = 0;
 for (const file of files) {
   const raw = readFileSync(dir + file);
   const want = manifest.files[`${split}/${file}`];
@@ -64,6 +68,11 @@ for (const file of files) {
     const t0 = performance.now();
     const found = model ? await findWithModel(row.text, { model }) : [];
     skipped += found.skipped ?? 0;
+    if (pool) {
+      const more = await pool.find(row.text);
+      failed += more.failed.length;
+      found.push(...more);
+    }
     const r = scrub(row.text, { categories, found });
     times.push(performance.now() - t0);
     const d = scoreDoc(row, r);
@@ -74,13 +83,15 @@ for (const file of files) {
   }
   results[file.replace(/\.jsonl$/, '')] = summarize(docs);
 }
+await pool?.close();
 
 // --- report ---------------------------------------------------------------------------------------------------
 const pct = (x) => (100 * x).toFixed(1);
 const rate = (k, n) => { const [lo, hi] = wilson(k, n); return `${pct(n ? k / n : 0).padStart(5)}% [${pct(lo)}–${pct(hi)}]`; };
 times.sort((a, b) => a - b);
 const q = (p) => times[Math.min(times.length - 1, Math.floor(p * times.length))] ?? 0;
-console.log(`${split} · ${model ? `rules + ${model}` : 'rules only'}${allOn ? ' · every category on' : ''} · ${times.length} docs · ${q(0.5).toFixed(1)} ms median, ${q(0.95).toFixed(1)} ms p95${model ? ` · model skipped ${skipped} piece(s)` : ''}`);
+const using = ['rules', ...detectors, ...(model ? [model] : [])];
+console.log(`${split} · ${using.join(' + ')}${failed ? ` · ${failed} detector failure(s)` : ''}${allOn ? ' · every category on' : ''} · ${times.length} docs · ${q(0.5).toFixed(1)} ms median, ${q(0.95).toFixed(1)} ms p95${model ? ` · model skipped ${skipped} piece(s)` : ''}`);
 console.log('\nset                        docs  leak rate (lower is better)  direct removed              quasi removed  wrong text cut  split · merged ids');
 for (const [name, t] of Object.entries(results)) {
   const c = t.consistency;
@@ -106,12 +117,12 @@ const headline = Object.fromEntries(Object.entries(results).map(([k, t]) => [k, 
 }]));
 let commit = 'unknown';
 try { commit = execSync('git describe --always --dirty', { cwd: here }).toString().trim(); } catch {}
-const run = { date: new Date().toISOString(), commit, split, detectors: model ? ['rules', model] : ['rules'], allCategories: allOn, limit: limit < 1e9 ? limit : null, headline };
+const run = { date: new Date().toISOString(), commit, split, detectors: using, allCategories: allOn, limit: limit < 1e9 ? limit : null, headline };
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ ...run, results }, null, 2));
 if (split === 'holdout') appendFileSync(`${here}holdout-log.jsonl`, JSON.stringify({ ...run, reason }) + '\n');
 
 const basePath = `${here}baseline-dev.json`;
-const comparable = split === 'dev' && !model && !allOn && limit >= 1e9 && !only;
+const comparable = split === 'dev' && !model && !detectors.length && !allOn && limit >= 1e9 && !only;
 if (save) {
   if (!comparable) { console.error('--save needs a full rules-only dev run'); process.exit(2); }
   writeFileSync(basePath, JSON.stringify(run, null, 2) + '\n');

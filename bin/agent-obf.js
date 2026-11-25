@@ -8,20 +8,25 @@ import { join, basename } from 'node:path';
 import { scrub, restore, CATEGORIES } from '../src/node.js';
 import { extract } from '../src/docs.js';
 import { findWithModel } from '../src/llm.js';
+import { MODELS, modelsDir, pullModel, verifyModel, hasModel } from '../src/detect/models.js';
 
 const HELP = `agent-obf: replace what identifies people and organizations with placeholders, locally.
 
-  agent-obf scrub <file|->  [--out file] [--key file] [--terms file] [--model name] [--ollama url]
+  agent-obf scrub <file|->  [--out file] [--key file] [--terms file] [--detectors list] [--model name] [--ollama url]
                             [--on category] [--off category] [--keep value] [--show]
   agent-obf restore <file|-> --key file [--out file]
   agent-obf check <file|->   what would be replaced, as a list; writes nothing
+  agent-obf models list|pull <name>|verify <name>
+                             local model detectors: download pinned weights (checked by SHA-256), or check them
 
   Files: .txt .md .csv .json .eml .html, .docx .xlsx .pptx (with their author, company, comments and tracked changes),
   and .pdf through pdftotext (poppler) if it is installed.
 
   --terms   your own words to replace, one a line, "Teche Consulting = ORG" to name the type
             (default: ~/.config/agent-obf/terms.txt when it exists)
-  --model   also ask a local model (Ollama) what else identifies someone, e.g. qwen3:8b
+  --detectors  local model detectors to run as well, comma-separated: ${Object.keys(MODELS).join(', ')}
+            (each runs in its own thread; weights come from \`agent-obf models pull\`, never from the network)
+  --model   also ask a local LLM (Ollama) what else identifies someone, e.g. qwen3:8b
   --ollama  Ollama's URL (default http://127.0.0.1:11434); only point it at a machine you trust
   --key     where the key (placeholder → real value) is written; default <file>.key.json, readable only by you
   --on/--off  categories: ${Object.entries(CATEGORIES).map(([k, v]) => `${k}${v.on ? '' : ' (off)'}`).join(', ')}
@@ -64,6 +69,21 @@ const write = (file, text, mode) => {
   } else process.stdout.write(text);
 };
 
+if (cmd === 'models') {
+  const [sub, name] = pos;
+  if (sub === 'list' || !sub) {
+    for (const [n, m] of Object.entries(MODELS)) console.log(`${n.padEnd(16)} ${m.repo}@${m.revision.slice(0, 10)}  ${m.license}  ${hasModel(n) ? 'present' : 'not pulled'}`);
+    console.log(`folder: ${modelsDir()} (AGENT_OBF_MODELS to change it)`);
+  } else if (!MODELS[name]) die(`models ${sub} <name>: one of ${Object.keys(MODELS).join(', ')}`);
+  else if (sub === 'pull') await pullModel(name);
+  else if (sub === 'verify') {
+    const bad = await verifyModel(name);
+    if (bad.length) die(`${name}: missing or changed: ${bad.join(', ')}`);
+    console.log(`${name}: every file matches its pinned SHA-256`);
+  } else die(`unknown: models ${sub}`);
+  process.exit(0);
+}
+
 if (cmd === 'restore') {
   if (!opts.key) die('restore needs --key <file>');
   const key = JSON.parse(readFileSync(opts.key, 'utf8'));
@@ -90,6 +110,14 @@ if (opts.model) {
   } catch (e) {
     die(`the local model failed, nothing was written: ${e.message}`);
   }
+}
+if (opts.detectors) {
+  const { createPool } = await import('../src/detect/pool.js');
+  const pool = await createPool(opts.detectors.split(',').filter(Boolean)).catch((e) => die(`a model detector failed to load, nothing was written: ${e.message}`));
+  const more = await pool.find(text);
+  await pool.close();
+  if (more.failed.length) die(`a model detector failed, nothing was written: ${more.failed.join('; ')}`);
+  found = [...found, ...more];
 }
 const r = scrub(text, { terms, categories, found, keep: opts.keep });
 
