@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gw.name" . }}
+  labels: {{- include "gw.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: {{- include "gw.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "gw.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Values.config | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: gateway
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["/config/gateway.json"]
+          ports: [{ name: http, containerPort: 8787 }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          readinessProbe: { tcpSocket: { port: http }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            {{- if .Values.models.claim }}
+            - { name: models, mountPath: /models, readOnly: true }
+            {{- end }}
+      volumes:
+        - { name: config, configMap: { name: {{ include "gw.name" . }} } }
+        - { name: tmp, emptyDir: { medium: Memory } }
+        {{- if .Values.models.claim }}
+        - { name: models, persistentVolumeClaim: { claimName: {{ .Values.models.claim }}, readOnly: true } }
+        {{- end }}

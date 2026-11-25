@@ -1,0 +1,9 @@
+node_modules
+dist
+eval
+test
+docs
+web
+extension
+.git
+*.key.json

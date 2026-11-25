@@ -227,8 +227,9 @@ export function scrub(text, opts = {}) {
     text: out,
     spans: spans.map(({ start, end, type, id, text: t, sources, category }) => ({ start, end, type, id, text: t, category, sources: [...sources] })),
     entities: list,
-    // each placeholder restores to its fullest form: "Maria Thibodeaux", not "Maria's" or "Maria"
-    key: { version: 1, map: Object.fromEntries(list.map((e) => [e.id, e.values.map((v) => v.replace(/['’]s$/, '')).sort((a, b) => b.length - a.length)[0]])) },
+    // each placeholder restores to its fullest form: "Maria Thibodeaux", not "Maria's" or "Maria"; a sentence's
+    // full stop stays with the sentence ("Egret Energy LLC." restores as "Egret Energy LLC")
+    key: { version: 1, map: Object.fromEntries(list.map((e) => [e.id, e.values.map((v) => v.replace(/['’]s$/, '').replace(/(?<=\w{2})\.$/, '')).sort((a, b) => b.length - a.length)[0]])) },
     gate,
     residual,
     counts,

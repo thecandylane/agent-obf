@@ -1,0 +1,17 @@
+# k3s installs Helm charts itself: drop this file in /var/lib/rancher/k3s/server/manifests/ (or kubectl apply it).
+# chartContent is the packaged chart, base64: helm package deploy/helm/agent-obf-gateway && base64 -i agent-obf-gateway-0.2.0.tgz
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: agent-obf-gateway
+  namespace: kube-system
+spec:
+  targetNamespace: agent-obf
+  createNamespace: true
+  chartContent: REPLACE_WITH_BASE64_OF_THE_PACKAGED_CHART
+  valuesContent: |-
+    config:
+      policy: block
+      terms: |
+        Teche Consulting = ORG
+        Egret = ORG

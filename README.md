@@ -60,6 +60,25 @@ restore(answer, r.key);
   - A firm can set the policy and its word list, and lock them, through managed browser policy (`schema.json`).
 - `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
 
+## Gateway: for a whole firm, on its own servers
+
+`agent-obf-gateway config.json` is an OpenAI- and Anthropic-compatible proxy. Point a client's base URL at it.
+
+- Every request is scrubbed before it leaves, and the answer is restored on the way back, streamed or not.
+- It stores no keys. Chat APIs resend the whole conversation each turn, so each request is scrubbed in order and
+  gets the same placeholders as the turn before. The key lives in memory for one request.
+- The audit log holds counts, outcome, timing and a hash of the policy, never values.
+- Under the block policy, a request with a guess in it is held and answered with HTTP 422, and nothing is sent.
+- A last check refuses to send a request that still contains any value it replaced.
+
+```sh
+docker build -t agent-obf-gateway .                     # rules only, 241 MB; --build-arg MODELS=1 for model detectors
+helm install gw deploy/helm/agent-obf-gateway --set config.policy=block
+```
+
+The chart runs non-root on a read-only filesystem, and its network policy allows only DNS and HTTPS out. On k3s,
+`deploy/k3s-helmchart.yaml` installs it through k3s's own Helm controller.
+
 ## Local model detectors
 
 The rules know shapes and labels; two local models know names, nicknames and companies with no clue around them.

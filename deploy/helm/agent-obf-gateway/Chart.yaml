@@ -1,0 +1,6 @@
+apiVersion: v2
+name: agent-obf-gateway
+description: An OpenAI- and Anthropic-compatible proxy that pseudonymizes each request and restores the answer. Stores no keys.
+type: application
+version: 0.2.0
+appVersion: "0.2.0"

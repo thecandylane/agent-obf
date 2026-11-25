@@ -6,7 +6,8 @@
   "bin": {
     "agent-obf": "bin/agent-obf.js",
     "agent-obf-hook": "bin/agent-obf-hook.js",
-    "agent-obf-mcp": "bin/agent-obf-mcp.js"
+    "agent-obf-mcp": "bin/agent-obf-mcp.js",
+    "agent-obf-gateway": "bin/agent-obf-gateway.js"
   },
   "exports": {
     ".": "./src/index.js",

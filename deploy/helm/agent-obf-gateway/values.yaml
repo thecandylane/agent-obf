@@ -1,0 +1,33 @@
+image:
+  repository: ghcr.io/thecandylane/agent-obf-gateway
+  tag: "0.2.0"
+  pullPolicy: IfNotPresent
+replicas: 2
+
+# The gateway's config file (see src/gateway.js). Clients send their own API keys; the gateway holds none.
+config:
+  listen: "0.0.0.0:8787"
+  policy: flag            # or block: requests with a value found on thin evidence are held (HTTP 422)
+  upstreams:
+    openai: https://api.openai.com
+    anthropic: https://api.anthropic.com
+  categories: {}
+  detectors: []           # e.g. [gliner-pii]; needs models.claim
+  terms: ""               # the firm's words, one a line, "Name = ORG"
+
+# A read-only volume holding pulled model weights (agent-obf models pull gliner-pii, with AGENT_OBF_MODELS set
+# to the volume's mount). Leave empty for rules only.
+models:
+  claim: ""
+
+resources:
+  requests: { cpu: 250m, memory: 256Mi }
+  limits: { memory: 1Gi }     # about 2Gi with gliner-pii; privacy-filter needs much more
+
+service:
+  type: ClusterIP
+  port: 8787
+
+# Only DNS and HTTPS out. Pair it with an egress proxy or firewall rule that names the upstream hosts.
+networkPolicy:
+  enabled: true
