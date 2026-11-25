@@ -26,5 +26,5 @@ export async function find(text) {
     return loadGliner('', { ort, tokenizer, model });
   })().catch((e) => { finder = null; throw e; });
   const f = await finder;
-  return (await f(text, Object.keys(spec.types), 0.5)).filter((e) => e.text.trim().length >= 2).map((e) => ({ text: e.text.trim(), type: spec.types[e.label] }));
+  return (await f(text, Object.keys(spec.types), spec.minScore ?? 0.5)).filter((e) => e.text.trim().length >= 2).map((e) => ({ text: e.text.trim(), type: spec.types[e.label] }));
 }

@@ -18,6 +18,7 @@ export const MODELS = {
   'gliner-pii': {
     kind: 'gliner',
     repo: 'knowledgator/gliner-pii-base-v1.0',
+    minScore: 0.3, // chosen on dev (eval/run.js --min-score): leaks fell sharply from 0.5 at a small cost in wrong cuts
     revision: '61726e0ad791dcab3e29339bbec3ad42ded65641',
     license: 'Apache-2.0',
     files: {

@@ -57,8 +57,9 @@ export async function verifyModel(name, dir = modelsDir()) {
 }
 
 /** Load one model detector from the models folder. Returns async (text) => found. */
-export async function loadDetector(name, { dir = modelsDir(), minScore = 0.5 } = {}) {
+export async function loadDetector(name, { dir = modelsDir(), minScore } = {}) {
   const spec = MODELS[name];
+  minScore ??= spec?.minScore ?? 0.5;
   if (!spec) throw new Error(`unknown model detector ${name}; known: ${Object.keys(MODELS).join(', ')}`);
   if (spec.kind === 'asr') throw new Error(`${name} turns speech into text; it is not a detector`);
   if (!hasModel(name, dir)) throw new Error(`${name} is not in ${dir}; run: agent-obf models pull ${name}`);
