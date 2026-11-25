@@ -33,4 +33,10 @@ $('latest').onclick = async () => {
 $('enabled').onchange = (e) => chrome.storage.local.set({ enabled: e.target.checked }).then(refresh);
 $('forget').onclick = () => send({ type: 'forget' }).then(() => { $('out').textContent = ''; refresh(); });
 chrome.tabs.onActivated.addListener(refresh);
+
+// Firefox (and Chrome, when a user limits site access) can withhold the chat sites; without them no paste is scrubbed
+const sites = { origins: chrome.runtime.getManifest().content_scripts[0].matches };
+async function access() { $('access').hidden = await chrome.permissions.contains(sites); }
+$('grant').onclick = () => chrome.permissions.request(sites).then(access, access);
+access();
 refresh();

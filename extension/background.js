@@ -6,6 +6,8 @@ import names from '../data/names.json';
 setNameLists(names);
 settings();
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+// Firefox has a sidebar instead of a side panel; the toolbar button opens it (sidebarAction.open needs a user action)
+if (chrome.sidebarAction) chrome.action.onClicked.addListener(() => chrome.sidebarAction.open());
 
 // managed storage can stay pending on a browser no admin manages, so it gets half a second, once per worker start
 let managedCache = null;

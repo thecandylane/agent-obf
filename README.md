@@ -87,6 +87,12 @@ agent-obf scan . --sarif agent-obf.sarif       # personal data in a repository; 
   - A firm can set the policy and its word list, and lock them, through managed browser policy (`schema.json`).
 - `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
 
+**Firefox:** `npm run build:firefox` makes `dist/extension-firefox/`. To try it, open `about:debugging`, choose This
+Firefox, then Load Temporary Add-on, and pick its `manifest.json`. The toolbar button opens a sidebar in place of
+Chrome's side panel. Firefox 127 and later let people withhold site access; the sidebar then offers to allow it.
+Firefox 140 or later is required. Mozilla's linter (`npx web-ext lint`) passes; it has not yet run in automated
+Firefox.
+
 ## Word add-in
 
 `npm run build:office -- --host https://addins.example.com` makes `dist/office/`. Serve the folder over HTTPS from

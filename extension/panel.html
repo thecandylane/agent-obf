@@ -18,7 +18,8 @@ textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: 13px/1.5
 </style></head>
 <body>
 <div class="card"><h1>agent-obf</h1><p id="state">…</p>
-  <div class="row"><label><input type="checkbox" id="enabled"> Scrub what I paste on this site</label><button id="forget">Forget this tab's key</button></div></div>
+  <div class="row"><label><input type="checkbox" id="enabled"> Scrub what I paste on this site</label><button id="forget">Forget this tab's key</button></div>
+  <p id="access" hidden>This browser has not let agent-obf work on the chat sites, so pastes there are not scrubbed. <button class="primary" id="grant">Allow it</button></p></div>
 <div class="card"><h1>The answer, with the real values</h1>
   <p>Shown only here. The chat site keeps the placeholders.</p>
   <div class="row"><button class="primary" id="latest">Restore the latest answer</button><small id="from"></small></div>
