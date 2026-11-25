@@ -154,3 +154,8 @@ test('entity resolution: a shared word never merges two entities, and a place is
   r = scrub('Morgan City is where Maria Thibodeaux lives. Morgan Freeman called. Morgan said no.');
   assert.equal(r.text, 'Morgan City is where [PERSON_1] lives. [PERSON_2] called. [PERSON_2] said no.');
 });
+
+test('case and file numbers after a label, and the rest of the list; ratios and dates stay', () => {
+  assert.equal(scrub('two applications (nos. 31706/10 and 33088/10) against').text, 'two applications (nos. [ID_1] and [ID_2]) against');
+  assert.equal(scrub('Mix 250/500 of the stock; on 12/05 we met; ratio 3/4.').text, 'Mix 250/500 of the stock; on 12/05 we met; ratio 3/4.');
+});

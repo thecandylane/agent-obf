@@ -1,6 +1,6 @@
 {
-  "date": "2026-11-25T16:31:20.174Z",
-  "commit": "15c06b1-dirty",
+  "date": "2026-11-25T16:33:32.227Z",
+  "commit": "3adbfe2-dirty",
   "split": "dev",
   "detectors": [
     "rules"
@@ -37,10 +37,10 @@
     },
     "tab_dev": {
       "docs": 127,
-      "leakRate": 0.9921259842519685,
-      "directRemoved": 0.6210045662100456,
-      "quasiRemoved": 0.24386941477358207,
-      "wrongCut": 0.023808429571562068,
+      "leakRate": 0.09448818897637795,
+      "directRemoved": 0.9611872146118722,
+      "quasiRemoved": 0.25139160523544457,
+      "wrongCut": 0.023823748903026444,
       "split": 17,
       "merged": 4
     }
