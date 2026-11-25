@@ -267,17 +267,17 @@ Still to build in the evaluation:
 
 | | What | Status (2026-11-25) |
 |---|---|---|
-| M0 | Evaluation: frozen splits, leak rate with Wilson intervals, entity split and merge scoring, baseline check | done |
-| M1 | Stages, worker pool, fuse with evidence | partly done. The model detectors run in worker threads and their union feeds the engine. The TypeScript port and the separate fuse stage with per-span evidence scores are open |
-| M2 | Model detectors, entity resolution | done for privacy-filter and GLiNER-PII (base), with three resolution rules from v1's faults. On the holdout, the leak rate fell on every set (README). Calibration of score cut-offs on dev is open |
-| M3 | Review UI, daemon, MCP server, agent hook | review page, MCP server and Claude Code hook done. The long-running daemon that keeps models loaded is open; the hook loads models per call |
-| M4 | Browser extension and Word add-in | built and tested in Chromium and against an office.js stand-in. Firefox build, real-Word testing and store submissions are open |
-| M5 | Gateway, Helm chart | done: OpenAI and Anthropic APIs, streaming, block policy, audit, image and chart. The held-for-review queue and the OIDC admin page are open |
-| M6 | Modes | surrogates, redaction, streaming, folders, table k-anonymity and the repository scanner are done. PDF redaction and speech-to-text are open |
+| M0 | Evaluation: frozen splits, leak rate with Wilson intervals, entity split and merge scoring, baseline check | done; plus a placeholder-survival check against a local model (`eval/survival.js`) |
+| M1 | Stages, worker pool, fuse with evidence | the model detectors run in worker threads, and a daemon keeps them loaded between runs. The TypeScript port is dropped: Node runs this JavaScript as it is, and a port changes nothing a user sees. `tsc --checkJs` can add type checking if contributors want it |
+| M2 | Model detectors, entity resolution | done for privacy-filter and GLiNER-PII (base), with the holdout run (README). GLiNER's score cut-off checked on dev |
+| M3 | Review UI, daemon, MCP server, agent hook | done |
+| M4 | Browser extension and Word add-in | Chrome/Edge and Firefox builds, with GLiNER-PII in the browser as an opt-in download; Word add-in with HTTPS serving for sideloading. Tested in Chromium and against an office.js stand-in; real Word, automated Firefox and store submissions are open |
+| M5 | Gateway, Helm chart | done, with the review policy: held requests, a review page behind an OIDC proxy or a token, and decisions that grow the firm's word list |
+| M6 | Modes | done: surrogates, redaction (text, Word, PDF), streaming, folders, table k-anonymity, the repository scanner, transcripts and local speech-to-text |
+| M7 | Releases | a tag-triggered workflow: npm trusted publishing with provenance, attested release files and gateway image. Not run yet: the repository is not public |
 
 Still to do before a firm relies on it:
 
-- Run the Word add-in and the extension against real Word and real chat sites.
-- Get an independent security review and pen test of the gateway and the extension.
-- Set up signed releases.
-- Run a placeholder-survival evaluation with real models.
+- Run the Word add-in in real Word and the Firefox build in Firefox; submit to the stores.
+- Get an independent security review and pen test of the gateway, the extension and the add-in.
+- Publish the first release from the workflow.
