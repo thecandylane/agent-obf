@@ -141,3 +141,16 @@ Mr. Boudreaux's cell is 985-555-0110. Comps: Cocodrie Shipyards. Thibodeaux said
   const s = scrub('To: Dr. Maria Thibodeaux, Egret Energy LLC. Maria, wire it to Pelham & Co. Ltd today.');
   assert.equal(s.text, 'To: Dr. [PERSON_1], [ORG_1]. [PERSON_1], wire it to [ORG_2] today.');
 });
+
+test('entity resolution: a shared word never merges two entities, and a place is not a person', () => {
+  // two companies that share a word keep their own placeholders; the word alone is hidden as a third
+  let r = scrub('Teche Consulting Group hired Teche Marine LLC. Teche Marine said yes, and Teche paid.');
+  assert.equal(r.text, '[ORG_1] hired [ORG_2]. [ORG_2] said yes, and [ORG_3] paid.');
+  // two Marias: the lone "Maria" is hidden but belongs to neither
+  r = scrub('Maria Thibodeaux met Maria Lopez. Maria said hi. Thibodeaux left.');
+  assert.equal(r.text, '[PERSON_1] met [PERSON_2]. [PERSON_3] said hi. [PERSON_1] left.');
+  assert.equal(r.key.map.PERSON_3, 'Maria');
+  // Morgan City is a place, even with a Morgan in the document
+  r = scrub('Morgan City is where Maria Thibodeaux lives. Morgan Freeman called. Morgan said no.');
+  assert.equal(r.text, 'Morgan City is where [PERSON_1] lives. [PERSON_2] called. [PERSON_2] said no.');
+});

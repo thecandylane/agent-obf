@@ -1,6 +1,6 @@
 {
-  "date": "2026-11-25T16:08:28.053Z",
-  "commit": "cdaf564-dirty",
+  "date": "2026-11-25T16:31:20.174Z",
+  "commit": "15c06b1-dirty",
   "split": "dev",
   "detectors": [
     "rules"
@@ -21,7 +21,7 @@
       "docs": 600,
       "leakRate": 0.11833333333333333,
       "directRemoved": 0.9569436021831413,
-      "quasiRemoved": 0.11758241758241758,
+      "quasiRemoved": 0.11703296703296703,
       "wrongCut": 0.032120976675083866,
       "split": 0,
       "merged": 0
@@ -31,9 +31,9 @@
       "leakRate": 0.5534883720930233,
       "directRemoved": 0.8942573903724211,
       "quasiRemoved": null,
-      "wrongCut": 0.04740700833561212,
-      "split": 256,
-      "merged": 71
+      "wrongCut": 0.04713627440176644,
+      "split": 268,
+      "merged": 61
     },
     "tab_dev": {
       "docs": 127,
@@ -41,8 +41,8 @@
       "directRemoved": 0.6210045662100456,
       "quasiRemoved": 0.24386941477358207,
       "wrongCut": 0.023808429571562068,
-      "split": 4,
-      "merged": 8
+      "split": 17,
+      "merged": 4
     }
   }
 }

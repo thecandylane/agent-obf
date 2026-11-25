@@ -24,6 +24,7 @@ const AMBIGUOUS = words(`will may june april august march mark bill grant rose h
   allah buddha mercy grace golden silver green brown white black gray grey red blue gold rich early late best happy merry star
   sunny stormy windy rain snow storm lucky bliss bless blessing eden zion heaven angel angels saint ace an the in on of to dear
   sir madam lady gentleman sterling noble so said see do don ben al ed jo bo`);
+const PLACE_WORD = words('city county parish township borough beach springs heights falls island islands harbor harbour valley hills creek village junction station');
 const PLACE_ABBREV = /^(?:st|mt|ft|ste|bros)$/; // St. Louis, Mt. Hood, Warner Bros. Discovery
 const ORG_ABBREV = /^(?:inc|co|corp|ltd|llc|llp|lp|plc|pc|pa|intl|assn|mfg)$/; // joins only another suffix: Co. Ltd
 const ORG_SUFFIX = words(`inc incorporated llc l.l.c lp llp lllp pllc pc p.c pa ltd limited corp corporation co company companies group
@@ -112,12 +113,16 @@ export function detectNames(f, on, spanOf) {
 
     if (!isCap(t) || NOT_FIRST.has(lc)) continue;
 
+    // Morgan City, Lafayette Parish: a place, not a person
+    if (beforePlace(f.text, toks[i].b)) continue;
+
     // First [M.] Last
     if (isFirst(t) && (!loud || isLast(toks[i + 1]?.t ?? ''))) {
       let j = i + 1;
       if (j < toks.length && initial(toks[j].t) && joined(i, j)) j++;
       let k = j;
       while (k < toks.length && k - j < 2 && joined(k - 1, k) && isCap(toks[k].t) && !NOT_FIRST.has(bare(toks[k].t)) && !ORG_SUFFIX.has(bare(toks[k].t))) k++;
+      if (k > j && PLACE_WORD.has(bare(toks[k - 1].t))) { i = k - 1; continue; } // Grand Isle Beach
       if (k > j) {
         push('PERSON', i, k - 1, 'first-last');
         i = k - 1;
@@ -214,5 +219,11 @@ export function detectHandles(f, on, spanOf) {
 export function nameParts(value) {
   return value.split(/[^\p{L}\p{N}'’]+/u).map(bare).filter((w) => w.length >= 3 && !ORG_SUFFIX.has(w) && !CONNECT.has(w) && !HONORIFIC.has(w) && !NOT_FIRST.has(w));
 }
+
+/** Whether a name part found at text[end] is the first word of a place: Morgan City, Lafayette Parish. */
+export const beforePlace = (text, end) => {
+  const m = /^[ \t]+([\p{L}]+)/u.exec(text.slice(end, end + 20));
+  return !!m && PLACE_WORD.has(m[1].toLowerCase()) && /^\p{Lu}/u.test(m[1]);
+};
 
 export const isNamePart = (w) => LISTS && (LISTS.first.has(w) || LISTS.last.has(w));

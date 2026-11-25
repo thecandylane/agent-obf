@@ -5,7 +5,7 @@
 
 import { fold, span, key } from './fold.js';
 import { CATEGORIES, detectPatterns } from './patterns.js';
-import { detectNames, detectHandles, nameParts, isNamePart } from './names.js';
+import { detectNames, detectHandles, nameParts, isNamePart, beforePlace } from './names.js';
 import { termMatcher, parseTermList } from './terms.js';
 import { detectStructured } from './structure.js';
 
@@ -23,7 +23,11 @@ const PLACEHOLDER = /\[([A-Z][A-Z_]*?)_(\d+)\]/g;
 const typeOf = (t) => String(t || 'PRIVATE').toUpperCase().replace(/[^A-Z_]/g, '') || 'PRIVATE';
 const digitsOf = (s) => s.replace(/[^0-9]/g, '');
 
+// legal forms at the end of a company name: "Teche Marine" and "Teche Marine LLC" are one company
+const LEGAL_FORM = /(?:[,\s]+(?:inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|co|lp|llp|lllp|pllc|plc|gmbh|ag|sa|nv|bv)\.?)+$/i;
+
 function canonical(type, value) {
+  if (type === 'ORG') return `w:${key(value.replace(/['’]s\b/gi, '').replace(LEGAL_FORM, ''))}`;
   if (type === 'EMAIL' || type === 'URL' || type === 'DOMAIN' || type === 'SECRET') return `${type}:${value.trim().toLowerCase()}`;
   if (NUMERIC.has(type)) return `#${key(value)}`; // the same number is one entity whatever it was taken for
   return `w:${key(value.replace(/['’]s\b/gi, ''))}`; // words: Teche Consulting, TECHE CONSULTING, teche-consulting and Teche Consulting's are one
@@ -45,18 +49,41 @@ function merge(spans) {
 }
 
 /**
- * A shorter mention takes the entity of the longest name it is part of: "Maria", "Maria's" and "Thibodeaux" are the
- * same [PERSON_1] as "Dr. Maria Thibodeaux", and "Teche" the same [ORG_1] as "Teche Consulting Group".
+ * Who owns each name part. A full name (one whose parts are not all inside a longer name) claims its parts; a part
+ * claimed by one entity only is that entity's alias. A part two entities claim ("Teche" in Teche Consulting Group
+ * and Teche Marine LLC; "Maria" with two Marias) belongs to neither: a lone mention of it is still hidden, as its
+ * own placeholder, but never merged into one of them, so restore can't put the wrong name back.
+ */
+function partOwners(items) {
+  const claims = new Map(); // part → Map(entity → longest span)
+  for (const it of items) {
+    const sub = items.some((o) => o.parts.length > it.parts.length && it.parts.every((p) => o.parts.includes(p)));
+    if (sub || !it.parts.length) continue;
+    for (const p of it.parts) {
+      if (!claims.has(p)) claims.set(p, new Map());
+      const m = claims.get(p);
+      const cur = m.get(it.s.entity);
+      if (!cur || it.s.end - it.s.start > cur.end - cur.start) m.set(it.s.entity, it.s);
+    }
+  }
+  const owner = new Map();
+  for (const [p, m] of claims) owner.set(p, m.size === 1 ? [...m.values()][0] : null);
+  return owner;
+}
+
+/**
+ * A shorter mention takes the entity of the full name it is part of: "Maria", "Maria's" and "Thibodeaux" are the
+ * same [PERSON_1] as "Dr. Maria Thibodeaux", and "Teche" the same [ORG_1] as "Teche Consulting Group" when no
+ * other entity has the word.
  */
 function linkMentions(spans, text) {
   const wordy = spans.filter((s) => WORDY.has(s.type)).map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) }));
-  const owner = new Map();
-  for (const { s, parts } of [...wordy].sort((a, b) => b.parts.length - a.parts.length)) for (const p of parts) if (!owner.has(p)) owner.set(p, s);
+  const owner = partOwners(wordy);
   for (const { s, parts } of wordy) {
     const owners = new Set(parts.map((p) => owner.get(p)));
     if (parts.length && owners.size === 1) {
       const o = [...owners][0];
-      if (o !== s) Object.assign(s, { entity: o.entity, type: o.type });
+      if (o && o !== s) Object.assign(s, { entity: o.entity, type: o.type });
     }
   }
 }
@@ -64,10 +91,12 @@ function linkMentions(spans, text) {
 /** Words a found value brings with it: a person's or organization's name parts, an email's name, a domain's name. */
 function aliasesOf(spans, text) {
   const list = [];
+  const owner = partOwners(spans.filter((s) => WORDY.has(s.type) || s.source === 'model').map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) })));
   for (const s of spans) {
     const v = text.slice(s.start, s.end);
     if (WORDY.has(s.type) || s.source === 'model') {
-      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: s.type !== 'PRIVATE' });
+      // a part two entities share is still found everywhere, but as its own entity
+      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: s.type !== 'PRIVATE' });
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
       if (ac) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });
@@ -94,6 +123,7 @@ function findWords(f, list) {
     const item = list.find((x) => x.word === h.word && x.entity === h.entity);
     const raw = f.text.slice(h.start, h.end);
     if (item?.exact) return raw === item.word;
+    if ((item?.type === 'PERSON' || item?.source === 'alias') && beforePlace(f.text, h.end)) return false;
     return !item?.capsOnly || /^\p{Lu}/u.test(raw);
   });
 }

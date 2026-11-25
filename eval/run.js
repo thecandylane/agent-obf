@@ -107,7 +107,7 @@ if (only || files.length === 1) {
     }
   }
 }
-if (misses.length) console.log('\n' + misses.slice(0, 80).join('\n'));
+if (misses.length) console.log('\n' + misses.slice(0, +(process.env.MISSES ?? 80)).join('\n'));
 
 // --- what the run leaves behind -------------------------------------------------------------------------------
 const headline = Object.fromEntries(Object.entries(results).map(([k, t]) => [k, {
