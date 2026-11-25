@@ -269,7 +269,7 @@ Still to build in the evaluation:
 |---|---|---|
 | M0 | Evaluation: frozen splits, leak rate with Wilson intervals, entity split and merge scoring, baseline check | done; plus a placeholder-survival check against a local model (`eval/survival.js`) |
 | M1 | Stages, worker pool, fuse with evidence | the model detectors run in worker threads, and a daemon keeps them loaded between runs. The TypeScript port is dropped: Node runs this JavaScript as it is, and a port changes nothing a user sees. `tsc --checkJs` can add type checking if contributors want it |
-| M2 | Model detectors, entity resolution | done for privacy-filter and GLiNER-PII (base), with the holdout run (README). GLiNER's score cut-off checked on dev |
+| M2 | Model detectors, entity resolution | done for privacy-filter and GLiNER-PII (base), with the holdout run (README). GLiNER's score cut-off is being checked on dev |
 | M3 | Review UI, daemon, MCP server, agent hook | done |
 | M4 | Browser extension and Word add-in | Chrome/Edge and Firefox builds, with GLiNER-PII in the browser as an opt-in download; Word add-in with HTTPS serving for sideloading. Tested in Chromium and against an office.js stand-in; real Word, automated Firefox and store submissions are open |
 | M5 | Gateway, Helm chart | done, with the review policy: held requests, a review page behind an OIDC proxy or a token, and decisions that grow the firm's word list |
