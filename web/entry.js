@@ -1,0 +1,3 @@
+// What the review page needs from the engine, bundled into the page as the global AgentObf.
+export { scrub, restore, setNameLists } from '../src/index.js';
+export { extract } from '../src/docs.js';

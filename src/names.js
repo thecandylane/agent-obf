@@ -97,7 +97,11 @@ export function detectNames(f, on, spanOf) {
     // organizations: capitalized words (and connectors) ending in a suffix
     if (on.orgs && ORG_SUFFIX.has(lc.replace(/\.$/, '')) && isCap(t) && i > 0) {
       let s = i;
-      while (s > 0 && joined(s - 1, s, s === i ? /^[ \t]*,?[ \t]+$/ : /^[ \t]+$|^[ \t]*&[ \t]*$/) && (capish(toks[s - 1].t) || (CONNECT.has(bare(toks[s - 1].t)) && s - 2 >= 0 && isCap(toks[s - 2].t))) && i - s < 6) s--;
+      // "of", "for", "de" join only after a word that names an institution (Bank of, University of), never a person
+      // ("Maria Thibodeaux of Egret Energy LLC" is a person and a company)
+      const crosses = (k) => CONNECT.has(bare(toks[k].t)) && k - 1 >= 0 && isCap(toks[k - 1].t) &&
+        (/^(?:&|and|y)$/.test(bare(toks[k].t)) || ORG_SUFFIX.has(bare(toks[k - 1].t)) || /^(?:the)$/.test(bare(toks[k].t)));
+      while (s > 0 && joined(s - 1, s, s === i ? /^[ \t]*,?[ \t]+$/ : /^[ \t]+$|^[ \t]*&[ \t]*$/) && (capish(toks[s - 1].t) || crosses(s - 1)) && i - s < 6) s--;
       while (s < i && CONNECT.has(bare(toks[s].t))) s++;
       if (s < i) push('ORG', s, i, 'org-suffix');
     }

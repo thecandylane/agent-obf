@@ -44,7 +44,9 @@ function merge(spans) {
       if (s.end > cur.end) cur.end = s.end;
       const ps = PRIORITY[s.type] ?? 5, pc = PRIORITY[cur.type] ?? 5;
       // same strength: what the user listed, then what an earlier document of the session found, wins over a rule
-      if (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
+      // a name inside a company's own name is the company's (Johnson & Johnson Inc., Ernst & Young LLP)
+      const inOrg = cur.source === 'org-suffix' && s.end <= cur.end && s.type === 'PERSON';
+      if (!inOrg && (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0)))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
       cur.sources.add(s.source);
     } else out.push({ ...s, sources: new Set([s.source]) });
   }

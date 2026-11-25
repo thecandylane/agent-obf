@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- No network at all: the page can load nothing and send nothing. The build fills in the script hashes. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src /*CSP_SCRIPTS*/; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>agent-obf review</title>
+<style>
+/* Layout: a document sheet on the left, the review rail on the right, the answer desk below. Chips are the one loud thing. */
+:root {
+  --bg: #eef1f3; --panel: #ffffff; --sheet: #fdfdfc; --ink: #1d2530; --muted: #5b6673; --line: #d5dbe1;
+  --accent: #11734b; --chip-bg: #dcf3e6; --chip-ink: #0d5c3c; --chip-line: #9fd9b9;
+  --warn-bg: #fdf0d2; --warn-ink: #7a4b00; --warn-line: #e8bd5c;
+  --del: #b42318; --del-bg: #fde7e4; --kept: #7b8794; --shadow: 0 1px 2px rgba(20, 30, 40, .06), 0 8px 24px rgba(20, 30, 40, .06);
+  --serif: Charter, 'Iowan Old Style', Georgia, 'Times New Roman', serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12171c; --panel: #192028; --sheet: #1c232b; --ink: #e3e8ee; --muted: #9aa6b2; --line: #2e3842;
+  --accent: #4fd08f; --chip-bg: #143a29; --chip-ink: #8ff0bb; --chip-line: #2a7a52;
+  --warn-bg: #3a2c0e; --warn-ink: #f5cd73; --warn-line: #8a6a1f; --del: #ff8a7a; --del-bg: #3d1a16; --kept: #8a96a3;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25); color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #12171c; --panel: #192028; --sheet: #1c232b; --ink: #e3e8ee; --muted: #9aa6b2; --line: #2e3842;
+  --accent: #4fd08f; --chip-bg: #143a29; --chip-ink: #8ff0bb; --chip-line: #2a7a52;
+  --warn-bg: #3a2c0e; --warn-ink: #f5cd73; --warn-line: #8a6a1f; --del: #ff8a7a; --del-bg: #3d1a16; --kept: #8a96a3;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25); color-scheme: dark; }
+
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 0 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--panel); }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar .in { max-width: 1240px; margin: 0 auto; padding-block: 10px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.file { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; }
+.file b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file small { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 3px 10px; font-size: 13px; border: 1px solid var(--line); white-space: nowrap; }
+.pill.ok { background: var(--chip-bg); color: var(--chip-ink); border-color: var(--chip-line); }
+.pill.warn { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-line); }
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; padding: 5px 12px; font-size: 13px; cursor: pointer; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--panel); font-weight: 600; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+label.policy { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+label.policy select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+
+.intro { color: var(--muted); max-width: 72ch; margin: 18px 0 14px; font-size: 14px; }
+.intro kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--panel); }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+.sheet { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; box-shadow: var(--shadow); padding: clamp(20px, 4vw, 52px); min-width: 0; }
+.doc { font: 17px/1.75 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.doc::selection, .doc *::selection { background: var(--warn-bg); }
+
+.chip { display: inline; font: 500 13px/1 var(--mono); letter-spacing: .01em; padding: 3px 7px 3px 6px; margin: 0 1px; border-radius: 999px; border: 1px solid var(--chip-line);
+  background: var(--chip-bg); color: var(--chip-ink); cursor: pointer; vertical-align: 1px; -webkit-box-decoration-break: clone; box-decoration-break: clone; user-select: none; }
+.chip.weak { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-line); border-style: dashed; }
+.chip.weak::after { content: " ?"; font-weight: 600; }
+.chip.restored { font-family: var(--serif); font-size: 15px; letter-spacing: 0; }
+.chip.invented { background: var(--del-bg); color: var(--del); border-color: var(--del); }
+.kept { text-decoration: underline dotted var(--kept); text-underline-offset: 4px; cursor: pointer; }
+.doc del { color: var(--del); background: var(--del-bg); text-decoration-thickness: 1.5px; border-radius: 3px; padding: 0 2px; }
+.doc ins { text-decoration: none; }
+
+.rail { display: grid; gap: 14px; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 72px); }
+@media (max-width: 900px) { .rail { position: static; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.card h2 { font: 600 12px/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; }
+.card h2 span { font-family: var(--mono); letter-spacing: 0; }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start; }
+.list .orig { font-size: 14px; overflow-wrap: anywhere; }
+.list .meta { grid-column: 2; font-size: 12px; color: var(--muted); }
+.list .acts { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.list input { margin: 3px 0 0; accent-color: var(--accent); width: 16px; height: 16px; }
+.mini { border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.mini.go { border-color: var(--chip-line); color: var(--chip-ink); background: var(--chip-bg); }
+.empty { color: var(--muted); font-size: 13px; margin: 0; }
+.note { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+
+.desk { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 900px) { .desk { grid-template-columns: minmax(0, 1fr); } }
+.desk h2 { font: 600 16px/1.3 var(--sans); margin: 0 0 4px; text-wrap: balance; }
+.load { background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; padding: 18px; margin: 18px 0; display: grid; gap: 10px; }
+.load.drag { border-color: var(--accent); background: var(--chip-bg); }
+.load textarea { min-height: 160px; }
+.load .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.load small { color: var(--muted); }
+.desk p.sub { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+textarea { width: 100%; box-sizing: border-box; min-height: 230px; resize: vertical; font: 14px/1.6 var(--mono); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.out { background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-height: 230px; box-sizing: border-box; font: 16px/1.7 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; }
+.warnline { margin-top: 8px; font-size: 13px; color: var(--del); }
+
+.float { position: fixed; z-index: 20; max-width: min(320px, calc(100vw - 32px)); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 12px; font-size: 13px; }
+.float .val { font: 600 16px/1.3 var(--serif); margin: 2px 0 6px; overflow-wrap: anywhere; }
+.float .lbl { font: 600 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.float .ev { color: var(--muted); margin: 0 0 10px; }
+.float .row { display: flex; gap: 6px; flex-wrap: wrap; }
+@media (prefers-reduced-motion: no-preference) { .float { animation: pop .12s ease-out; } @keyframes pop { from { opacity: 0; transform: translateY(3px); } } }
+</style>
+</head>
+<body>
+<header class="bar"><div class="in">
+  <div class="file"><b id="fname">No document yet</b><small id="counts"></small></div>
+  <button id="open" class="btn">Open another</button>
+  <label class="policy" for="policy">Firm policy
+    <select id="policy"><option value="flag">Mask and flag</option><option value="block">Block until reviewed</option></select>
+  </label>
+  <span id="status" class="pill"></span>
+  <div class="seg" role="group" aria-label="View">
+    <button id="v-bubbles" aria-pressed="true">Bubbles</button><button id="v-redline" aria-pressed="false">Audit redline</button>
+  </div>
+  <button id="download" class="btn">Download</button>
+  <button id="audit" class="btn">Audit record</button>
+  <button id="copy" class="btn primary">Copy what gets sent</button>
+</div></header>
+
+<div class="wrap">
+  <section id="load" class="load" aria-label="Open a document">
+    <div class="row"><b>Open a document or paste its text.</b> <small>It stays in this page: the page is not allowed to load or send anything.</small></div>
+    <div class="row"><input id="file" type="file" accept=".txt,.md,.csv,.json,.eml,.html,.htm,.docx,.xlsx,.pptx"><button id="sample" class="btn">Try the sample memo</button></div>
+    <textarea id="paste" aria-label="Paste text" placeholder="…or paste text here" spellcheck="false"></textarea>
+    <div class="row"><button id="go" class="btn primary">Review</button><small id="loadnote"></small></div>
+  </section>
+  <p id="intro" class="intro" hidden>Hover a green bubble to see what it hides. Amber bubbles are guesses on thin evidence: confirm them or keep the original. Highlight any words that were missed to hide them everywhere.</p>
+  <div id="work" class="grid" hidden>
+    <article class="sheet" aria-label="The document"><div id="doc" class="doc"></div></article>
+    <aside class="rail">
+      <section class="card"><h2>Needs review <span id="n-review">0</span></h2><ul id="review" class="list"></ul></section>
+      <section class="card"><h2>Hidden <span id="n-hidden">0</span></h2><ul id="hidden" class="list"></ul>
+        <p class="note">Untick one to send the original. Every mention follows.</p></section>
+      <section class="card"><h2>Your words <span id="n-words">0</span></h2><ul id="words" class="list"></ul>
+        <p class="note">Highlight text in the memo to add it. A firm's list carries client and project names across every document.</p></section>
+    </aside>
+  </div>
+
+  <section id="desk" class="desk" aria-label="Restore the answer" hidden>
+    <div><h2>The AI's answer</h2><p class="sub">Paste what came back. Mangled placeholders like <code>Person 2</code> still restore.</p>
+      <textarea id="answer" aria-label="The AI's answer" spellcheck="false"></textarea></div>
+    <div><h2>With the real names back</h2><p class="sub">Restored names are bubbled; hover to see the placeholder. Ids the key never issued are marked.</p>
+      <div id="restored" class="out" aria-live="polite"></div><div id="invented" class="warnline" hidden></div></div>
+  </section>
+</div>
+
+<div id="tip" class="float" role="dialog" aria-label="Details" hidden></div>
+<div id="pop" class="float" role="dialog" aria-label="Hide the selected text" hidden></div>
+
+<script>/*ENGINE*/</script>
+<script>
+(() => {
+  const SAMPLE_NAME = 'Lafourche impact memo (made up).txt';
+  const SAMPLE = `MEMO: Teche Consulting Group
+To: Dr. Maria Thibodeaux, CFO, Egret Energy Partners LLC
+From: Remy Guidry <rguidry@techegroup.example>
+Re: Lafourche Parish impact study, draft 2
+
+Maria, thanks for the Q3 numbers. Employment at the Houma yard rose 4.7% y/y in 2025Q3 (QCEW), against 3.9% for the parish. Our output multiplier is 1.84 (R^2 = 0.62, n = 148).
+
+Cypress Point wants the same model for its Morgan City expansion. Thibodeaux said the $41.2M contract is firm, so Houma Marine Fabrication Inc. will hire about 220 people.
+
+Please wire the retainer to routing 065000090, acct 4471920385, by Friday. Call me at 985-555-0110 with questions.
+
+Remy`;
+  const ANSWER = `Draft reply to [PERSON_1] at [ORG_2]:
+
+[PERSON_1], the 4.7% employment gain against 3.9% for the parish holds up. With a multiplier of 1.84, the $41.2M contract at [ORG_3] supports roughly 405 jobs in [PLACE_1] once indirect hires are counted.
+
+Before [ORG_1] sends the final draft, Person 2 should confirm the routing number ending in [ROUTING_1] with your treasury team, and [PERSON_9] should sign off.`;
+  const WEAK = new Set(['first-name', 'camel', 'said', 'model']);
+  const TYPES = new Set(['PERSON', 'ORG', 'EMAIL', 'PHONE', 'PLACE', 'ADDRESS', 'ROUTING', 'ACCOUNT', 'CARD', 'SSN', 'ID', 'PRIVATE', 'HANDLE', 'URL', 'IP', 'SECRET', 'IBAN', 'DATE', 'AGE', 'TAX_ID', 'PASSPORT', 'LICENSE']);
+  const KIND = { PERSON: 'person', ORG: 'company', PLACE: 'place', ADDRESS: 'address', EMAIL: 'email address', PHONE: 'phone number', ROUTING: 'routing number', ACCOUNT: 'account number', PRIVATE: 'private term' };
+  const WHY = { honorific: 'a title (Dr., Ms.)', 'first-last': 'a known first and last name', 'first-name': 'a known first name only', label: 'a label such as To: or From:', alias: 'a mention of a name found elsewhere', 'org-suffix': 'a company suffix (Inc, LLC, Group)', pattern: 'its shape and checksum', term: 'your word list', camel: 'a CamelCase company-style word', said: 'a surname before "said"', model: 'the local model', handle: 'a username built from a name', key: 'a field name', column: 'a table column header' };
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const st = { terms: [], keep: new Set(), confirmed: new Set(), view: 'bubbles', policy: 'flag' };
+  let TEXT = '', NAME = '';
+  let full = null; // every finding, nothing kept
+  let sent = null; // what gets sent, with the kept ones left in
+
+  const weakOf = (s) => { const own = s.sources.filter((x) => x !== 'alias'); return own.length === 1 && WEAK.has(own[0]); };
+  const entityKeyOf = (r, id) => r.entities.find((e) => e.id === id)?.key;
+
+  function run() {
+    const terms = st.terms.map((t) => ({ word: t.word, type: t.type }));
+    full = AgentObf.scrub(TEXT, { terms });
+    sent = AgentObf.scrub(TEXT, { terms, keep: [...st.keep] });
+    // an entity is weak when every one of its own mentions rests on thin evidence and nobody confirmed it
+    const ents = new Map();
+    for (const s of sent.spans) {
+      const key = entityKeyOf(sent, s.id);
+      const e = ents.get(s.id) ?? { id: s.id, key, type: s.type, values: new Set(), sources: new Set(), n: 0, weak: true };
+      e.values.add(s.text); s.sources.forEach((x) => e.sources.add(x)); e.n++;
+      if (!weakOf(s)) e.weak = false;
+      ents.set(s.id, e);
+    }
+    for (const e of ents.values()) if (st.confirmed.has(e.key)) e.weak = false;
+    render(ents);
+  }
+
+  function chipFor(s, e) {
+    const b = el('button', 'chip' + (e.weak ? ' weak' : ''), s.id.replace('_', ' '));
+    b.type = 'button'; b.dataset.id = s.id;
+    b.setAttribute('aria-label', `${KIND[e.type] ?? e.type.toLowerCase()} hidden as ${s.id}${e.weak ? ', needs review' : ''}`);
+    return b;
+  }
+
+  function render(ents) {
+    const doc = $('doc'); doc.replaceChildren();
+    // kept values: where the full run found something the sent run left in
+    const keptRanges = full.spans.filter((s) => st.keep.has(entityKeyOf(full, s.id)));
+    const marks = [...sent.spans.map((s) => ({ ...s, kind: 'chip' })), ...keptRanges.map((s) => ({ ...s, kind: 'kept' }))]
+      .sort((a, b) => a.start - b.start);
+    let at = 0;
+    for (const m of marks) {
+      if (m.start < at) continue;
+      doc.append(TEXT.slice(at, m.start));
+      if (m.kind === 'kept') {
+        const k = el('span', 'kept', m.text); k.dataset.keep = entityKeyOf(full, m.id); k.title = 'Sent as written. Click to hide it again.'; doc.append(k);
+      } else if (st.view === 'redline') {
+        doc.append(el('del', null, m.text), el('ins', null, ' '), chipFor(m, ents.get(m.id)));
+      } else doc.append(chipFor(m, ents.get(m.id)));
+      at = m.end;
+    }
+    doc.append(TEXT.slice(at));
+
+    const list = [...ents.values()];
+    const review = list.filter((e) => e.weak);
+    $('n-review').textContent = review.length;
+    $('review').replaceChildren(...(review.length ? review.map((e) => {
+      const li = el('li'); li.append(el('span', 'chip weak', e.id.replace('_', ' ')), el('span', 'orig', [...e.values][0]),
+        el('span', 'meta', `Found only by ${[...e.sources].filter((x) => x !== 'alias').map((x) => WHY[x] ?? x).join(', ')}.`));
+      const acts = el('span', 'acts');
+      const ok = el('button', 'mini go', 'Confirm, hide it'); ok.onclick = () => { st.confirmed.add(e.key); run(); };
+      const keep = el('button', 'mini', 'Keep original'); keep.onclick = () => { st.keep.add(e.key); run(); };
+      acts.append(ok, keep); li.append(acts); return li;
+    }) : [el('p', 'empty', 'Nothing doubtful left.')]));
+
+    const shown = full.entities;
+    $('n-hidden').textContent = sent.entities.length;
+    $('hidden').replaceChildren(...shown.map((fe) => {
+      const kept = st.keep.has(fe.key);
+      const now = sent.entities.find((x) => x.key === fe.key);
+      const li = el('li'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = !kept; cb.id = 'k-' + fe.key.replace(/\W/g, '');
+      cb.setAttribute('aria-label', `Hide ${fe.values[0]}`);
+      cb.onchange = () => { cb.checked ? st.keep.delete(fe.key) : st.keep.add(fe.key); run(); };
+      const lab = el('label', 'orig'); lab.htmlFor = cb.id; lab.textContent = fe.values.join(' \u00b7 ');
+      li.append(cb, lab, el('span', 'meta', kept ? 'sent as written' : `${now?.id ?? fe.id} \u00b7 ${KIND[fe.type] ?? fe.type.toLowerCase()}`));
+      return li;
+    }));
+
+    $('n-words').textContent = st.terms.length;
+    $('words').replaceChildren(...(st.terms.length ? st.terms.map((t, i) => {
+      const li = el('li'); const x = el('button', 'mini', 'Remove'); x.onclick = () => { st.terms.splice(i, 1); run(); };
+      li.append(el('span', 'chip', t.type), el('span', 'orig', t.word)); const a = el('span', 'acts'); a.append(x); li.append(a); return li;
+    }) : [el('p', 'empty', 'None yet.')]));
+
+    const by = {}; for (const e of sent.entities) by[e.type] = (by[e.type] ?? 0) + 1;
+    $('counts').textContent = Object.entries(by).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(' \u00b7 ');
+    const waiting = review.length;
+    const status = $('status'); status.replaceChildren(el('span', 'dot'));
+    status.className = 'pill ' + (waiting ? 'warn' : 'ok');
+    status.append(waiting ? (st.policy === 'block' ? `${waiting} to review before sending` : `${waiting} flagged, masked anyway`) : 'Ready to send');
+    $('copy').disabled = st.policy === 'block' && waiting > 0;
+    restoreAnswer();
+  }
+
+  function restoreAnswer() {
+    const out = $('restored'); out.replaceChildren();
+    const text = $('answer').value; const map = sent.key.map; const re = /\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g;
+    let at = 0; const made = []; let m;
+    while ((m = re.exec(text))) {
+      const id = `${m[1].toUpperCase()}_${m[2]}`;
+      if (!map[id] && !TYPES.has(m[1].toUpperCase())) continue;
+      out.append(text.slice(at, m.index));
+      if (map[id]) { const c = el('span', 'chip restored', map[id]); c.title = `was ${m[0]}`; out.append(c); }
+      else { const c = el('span', 'chip invented', m[0]); c.title = 'The key never issued this id: the model made it up.'; out.append(c); made.push(m[0]); }
+      at = m.index + m[0].length;
+    }
+    out.append(text.slice(at));
+    const w = $('invented'); w.hidden = !made.length;
+    w.textContent = made.length ? `${made.join(', ')} ${made.length > 1 ? 'are' : 'is'} not in the key. The model made ${made.length > 1 ? 'them' : 'it'} up; check that sentence by hand.` : '';
+  }
+
+  // the hover card on a bubble
+  const tip = $('tip'); let pinned = false;
+  function place(node, box) {
+    node.hidden = false; const r = node.getBoundingClientRect();
+    let x = Math.min(Math.max(16, box.left), innerWidth - r.width - 16), y = box.bottom + 8;
+    if (y + r.height > innerHeight - 16) y = box.top - r.height - 8;
+    node.style.left = x + 'px'; node.style.top = Math.max(16, y) + 'px';
+  }
+  function showTip(chip, pin) {
+    const id = chip.dataset.id; const spans = sent.spans.filter((s) => s.id === id); const s0 = spans.find((s) => s.start != null);
+    const key = entityKeyOf(sent, id); const ent = sent.entities.find((e) => e.id === id);
+    const own = new Set(spans.flatMap((s) => s.sources));
+    const weak = chip.classList.contains('weak');
+    tip.replaceChildren(el('div', 'lbl', `${id} \u00b7 ${KIND[ent.type] ?? ent.type.toLowerCase()}`), el('div', 'val', ent.values.join(' \u00b7 ')),
+      el('p', 'ev', `Found by ${[...own].map((x) => WHY[x] ?? x).join('; ')}. ${spans.length} mention${spans.length > 1 ? 's' : ''} in this document.`));
+    const row = el('div', 'row');
+    if (weak) { const ok = el('button', 'mini go', 'Confirm, hide it'); ok.onclick = () => { st.confirmed.add(key); hideTip(true); run(); }; row.append(ok); }
+    const keep = el('button', 'mini', 'Keep original everywhere'); keep.onclick = () => { st.keep.add(key); hideTip(true); run(); };
+    row.append(keep); tip.append(row);
+    pinned = pin; place(tip, chip.getBoundingClientRect());
+  }
+  function hideTip(force) { if (pinned && !force) return; tip.hidden = true; pinned = false; }
+  document.addEventListener('mouseover', (e) => { const c = e.target.closest?.('#doc .chip'); if (c && !pinned) showTip(c, false); });
+  document.addEventListener('mouseout', (e) => { const c = e.target.closest?.('#doc .chip'); if (c && !tip.contains(e.relatedTarget)) hideTip(false); });
+  tip.addEventListener('mouseleave', () => hideTip(false));
+  document.addEventListener('click', (e) => {
+    const c = e.target.closest('#doc .chip'); if (c) { showTip(c, true); return; }
+    const k = e.target.closest('#doc .kept'); if (k) { st.keep.delete(k.dataset.keep); run(); return; }
+    if (!tip.contains(e.target)) hideTip(true);
+    if (!pop.contains(e.target)) pop.hidden = true;
+  });
+  document.addEventListener('focusin', (e) => { const c = e.target.closest?.('#doc .chip'); if (c) showTip(c, false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { hideTip(true); pop.hidden = true; } });
+
+  // highlight to hide
+  const pop = $('pop');
+  function offerSelection() {
+    const sel = getSelection(); if (!sel || sel.isCollapsed) return;
+    const word = sel.toString().replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    if (word.length < 2 || word.length > 80 || !$('doc').contains(sel.anchorNode)) return;
+    const box = sel.getRangeAt(0).getBoundingClientRect();
+    pop.replaceChildren(el('div', 'lbl', 'Hide everywhere as'), el('div', 'val', word));
+    const row = el('div', 'row');
+    for (const [type, label] of [['ORG', 'Company'], ['PERSON', 'Person'], ['PLACE', 'Place'], ['PRIVATE', 'Other']]) {
+      const b = el('button', 'mini go', label);
+      b.onclick = () => { st.terms.push({ word, type }); pop.hidden = true; sel.removeAllRanges(); run(); };
+      row.append(b);
+    }
+    pop.append(row); place(pop, box);
+  }
+  $('doc').addEventListener('mouseup', () => setTimeout(offerSelection, 0));
+  $('doc').addEventListener('keyup', (e) => { if (e.shiftKey) offerSelection(); });
+
+  $('v-bubbles').onclick = () => { st.view = 'bubbles'; $('v-bubbles').setAttribute('aria-pressed', 'true'); $('v-redline').setAttribute('aria-pressed', 'false'); run(); };
+  $('v-redline').onclick = () => { st.view = 'redline'; $('v-redline').setAttribute('aria-pressed', 'true'); $('v-bubbles').setAttribute('aria-pressed', 'false'); run(); };
+  $('policy').onchange = (e) => { st.policy = e.target.value; run(); };
+  // --- embedding: ?parent=<origin> lets one host page load documents and receive what gets sent --------------
+  // Messages from any other origin are ignored, and the key is never posted out.
+  const params = new URLSearchParams(location.search);
+  const parent = window.parent !== window ? params.get('parent') : null;
+  const post = (msg) => parent && window.parent.postMessage(msg, parent);
+  if (['flag', 'block'].includes(params.get('policy'))) st.policy = params.get('policy');
+  const locked = params.get('lock') === '1';
+  $('policy').value = st.policy; $('policy').disabled = locked;
+
+  function load(text, name) {
+    TEXT = String(text).replace(/\r\n?/g, '\n'); NAME = name || 'Pasted text';
+    st.terms = []; st.keep.clear(); st.confirmed.clear();
+    $('fname').textContent = NAME;
+    for (const id of ['work', 'desk', 'intro']) $(id).hidden = false;
+    $('load').hidden = true;
+    $('answer').value = TEXT === SAMPLE ? ANSWER : '';
+    run();
+  }
+  $('open').onclick = () => { $('load').hidden = false; $('paste').focus(); };
+  $('sample').onclick = () => load(SAMPLE, SAMPLE_NAME);
+  $('go').onclick = () => { const t = $('paste').value; if (t.trim()) load(t, 'Pasted text'); };
+  async function readFile(f) {
+    $('loadnote').textContent = `Reading ${f.name}…`;
+    try {
+      const r = await AgentObf.extract(new Uint8Array(await f.arrayBuffer()), f.name);
+      $('loadnote').textContent = (r.notes ?? []).join(' ');
+      load(r.text, f.name);
+    } catch (e) { $('loadnote').textContent = `Could not read ${f.name}: ${e.message}`; }
+  }
+  $('file').onchange = (e) => e.target.files[0] && readFile(e.target.files[0]);
+  const zone = $('load');
+  zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('drag'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
+  zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('drag'); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); });
+
+  const save = (name, type, body) => {
+    const a = el('a'); a.href = URL.createObjectURL(new Blob([body], { type })); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const base = () => NAME.replace(/\.[^.]+$/, '') || 'document';
+  $('download').onclick = () => save(`${base()} (scrubbed).txt`, 'text/plain', sent.text);
+  // the audit record: what was replaced, why, and under which policy; it holds no values, so it can be filed anywhere
+  $('audit').onclick = async () => {
+    const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(TEXT)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const ids = new Map();
+    for (const s of sent.spans) { const e = ids.get(s.id) ?? { id: s.id, type: s.type, mentions: 0, evidence: new Set() }; e.mentions++; s.sources.forEach((x) => e.evidence.add(x)); ids.set(s.id, e); }
+    const pending = [...document.querySelectorAll('#doc .chip.weak')].map((c) => c.dataset.id);
+    const record = {
+      tool: 'agent-obf', at: new Date().toISOString(), document: { name: NAME, sha256: digest }, policy: st.policy, policyLocked: locked,
+      replaced: [...ids.values()].map((e) => ({ ...e, evidence: [...e.evidence], reviewed: !pending.includes(e.id) })),
+      keptByReviewer: st.keep.size, addedByReviewer: st.terms.map((t) => t.type), leakGateCatches: sent.gate.length,
+      note: 'No values are in this record. The key that maps placeholders to values stayed with the reviewer.',
+    };
+    save(`${base()} (audit).json`, 'application/json', JSON.stringify(record, null, 2));
+  };
+  $('copy').onclick = async () => {
+    const b = $('copy'); const was = b.textContent;
+    post({ type: 'agent-obf:scrubbed', name: NAME, text: sent.text, counts: sent.counts });
+    try { await navigator.clipboard.writeText(sent.text); b.textContent = 'Copied'; }
+    catch { b.textContent = parent ? 'Sent to the app' : 'Copy blocked here'; }
+    setTimeout(() => { b.textContent = was; }, 1600);
+  };
+  $('answer').addEventListener('input', restoreAnswer);
+  if (parent) {
+    addEventListener('message', (e) => {
+      if (e.origin !== parent || e.source !== window.parent || typeof e.data !== 'object') return;
+      if (e.data.type === 'agent-obf:load' && typeof e.data.text === 'string') {
+        if (!locked && ['flag', 'block'].includes(e.data.policy)) { st.policy = e.data.policy; $('policy').value = st.policy; }
+        load(e.data.text, e.data.name);
+      }
+      if (e.data.type === 'agent-obf:answer' && typeof e.data.text === 'string') { $('answer').value = e.data.text; restoreAnswer(); }
+    });
+  }
+
+  AgentObf.setNameLists(/*NAMES*/);
+  if (params.get('sample') === '1') load(SAMPLE, SAMPLE_NAME);
+  post({ type: 'agent-obf:ready' });
+})();
+</script>
+</body>
+</html>

@@ -16,7 +16,8 @@
     "./names.json": "./data/names.json"
   },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "build:web": "node scripts/build-web.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -42,5 +43,8 @@
     "@modelcontextprotocol/server": "2.4.0",
     "onnxruntime-node": "1.30.0",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

@@ -1,0 +1,17 @@
+// Builds dist/review.html: one file with the engine and the name lists inside, and a CSP that allows only its own
+// two inline scripts (by hash) and nothing on the network. Open it from disk, host it anywhere, or embed it.
+import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+
+const root = new URL('..', import.meta.url).pathname;
+const { outputFiles } = await build({ entryPoints: [`${root}web/entry.js`], bundle: true, format: 'iife', globalName: 'AgentObf', minify: true, write: false, platform: 'browser', target: 'es2022' });
+const safe = (s) => s.replace(/<\/(script)/gi, '<\\/$1');
+let html = readFileSync(`${root}web/review.html`, 'utf8')
+  .replace('/*ENGINE*/', () => safe(outputFiles[0].text))
+  .replace('/*NAMES*/', () => safe(readFileSync(`${root}data/names.json`, 'utf8').trim()));
+const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
+html = html.replace('/*CSP_SCRIPTS*/', hashes.join(' '));
+mkdirSync(`${root}dist`, { recursive: true });
+writeFileSync(`${root}dist/review.html`, html);
+console.log(`dist/review.html ${(html.length / 1024).toFixed(0)} KB, ${hashes.length} scripts pinned by hash`);

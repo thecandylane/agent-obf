@@ -1,6 +1,6 @@
 {
-  "date": "2026-11-25T16:33:32.227Z",
-  "commit": "3adbfe2-dirty",
+  "date": "2026-11-25T16:41:37.117Z",
+  "commit": "a8c2e51-dirty",
   "split": "dev",
   "detectors": [
     "rules"
@@ -13,7 +13,7 @@
       "leakRate": 0.24333333333333335,
       "directRemoved": 0.8697788697788698,
       "quasiRemoved": 0.0072992700729927005,
-      "wrongCut": 0.07378084030486468,
+      "wrongCut": 0.07237878173735655,
       "split": 0,
       "merged": 0
     },
@@ -21,8 +21,8 @@
       "docs": 600,
       "leakRate": 0.11833333333333333,
       "directRemoved": 0.9569436021831413,
-      "quasiRemoved": 0.11703296703296703,
-      "wrongCut": 0.032120976675083866,
+      "quasiRemoved": 0.11648351648351649,
+      "wrongCut": 0.03141225201199057,
       "split": 0,
       "merged": 0
     },
@@ -31,8 +31,8 @@
       "leakRate": 0.5534883720930233,
       "directRemoved": 0.8942573903724211,
       "quasiRemoved": null,
-      "wrongCut": 0.04713627440176644,
-      "split": 268,
+      "wrongCut": 0.04674445845730635,
+      "split": 272,
       "merged": 61
     },
     "tab_dev": {
@@ -40,7 +40,7 @@
       "leakRate": 0.09448818897637795,
       "directRemoved": 0.9611872146118722,
       "quasiRemoved": 0.25139160523544457,
-      "wrongCut": 0.023823748903026444,
+      "wrongCut": 0.023477969707116266,
       "split": 17,
       "merged": 4
     }
