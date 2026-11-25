@@ -1,17 +1,20 @@
 // GLiNER (span mode) in Node: the model reads a list of labels and the text, and scores every span of up to
 // max_width words against every label. Pre- and post-processing follow the gliner npm package (MIT,
-// github.com/Ingvarstep/GLiNER.js), rewritten for onnxruntime-node and transformers.js v4.
+// github.com/Ingvarstep/GLiNER.js), rewritten for onnxruntime (Node or web) and transformers.js v4.
 
 const WORDS = /\w+(?:[-_]\w+)*|\S/g;
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 
-export async function loadGliner(dir, { modelFile = 'onnx/model_quint8.onnx', maxWidth = 12, window = 256, overlap = 32 } = {}) {
-  const ort = await import('onnxruntime-node');
-  const { AutoTokenizer, env } = await import('@huggingface/transformers');
-  Object.assign(env, { allowRemoteModels: false, allowLocalModels: true, localModelPath: `${dir.replace(/[^/]+\/[^/]+\/?$/, '')}`, useFSCache: false });
-  const repo = dir.replace(/\/$/, '').split('/').slice(-2).join('/');
-  const tokenizer = await AutoTokenizer.from_pretrained(repo);
-  const session = await ort.InferenceSession.create(`${dir}/${modelFile}`, { graphOptimizationLevel: 'all' });
+// In a browser (the extension) pass ort (onnxruntime-web), a tokenizer and the model's bytes; in Node the defaults
+// load onnxruntime-node and the files under dir.
+export async function loadGliner(dir, { modelFile = 'onnx/model_quint8.onnx', maxWidth = 12, window = 256, overlap = 32, ort = null, tokenizer = null, model = null } = {}) {
+  ort ??= await import('onnxruntime-node');
+  if (!tokenizer) {
+    const { AutoTokenizer, env } = await import('@huggingface/transformers');
+    Object.assign(env, { allowRemoteModels: false, allowLocalModels: true, localModelPath: `${dir.replace(/[^/]+\/[^/]+\/?$/, '')}`, useFSCache: false });
+    tokenizer = await AutoTokenizer.from_pretrained(dir.replace(/\/$/, '').split('/').slice(-2).join('/'));
+  }
+  const session = await ort.InferenceSession.create(model ?? `${dir}/${modelFile}`, { graphOptimizationLevel: 'all' });
   const pieceCache = new Map();
   const pieces = (w) => {
     let p = pieceCache.get(w);

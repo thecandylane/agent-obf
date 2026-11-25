@@ -1,6 +1,7 @@
 // The engine and every tab's key live here, never in the page. Keys are kept in chrome.storage.session (memory
 // only, cleared when the browser closes, not readable by content scripts) so a service-worker restart loses nothing.
 import { scrub, restore, weakIds, setNameLists } from '../src/index.js';
+import { MODELS } from '../src/detect/registry.js';
 import names from '../data/names.json';
 
 setNameLists(names);
@@ -15,7 +16,7 @@ chrome.storage.onChanged.addListener((_, area) => { if (area === 'managed') mana
 async function settings() {
   managedCache ??= Promise.race([chrome.storage.managed.get(null), new Promise((r) => setTimeout(r, 500, {}))]).catch(() => ({}));
   const managed = await managedCache;
-  const user = await chrome.storage.local.get(['enabled', 'policy', 'terms']);
+  const user = await chrome.storage.local.get(['enabled', 'policy', 'terms', 'detect', 'model']);
   const locked = !!managed.locked;
   // the user may make the policy stricter, never looser than the firm's
   const policy = managed.policy === 'block' || user.policy === 'block' ? 'block' : 'flag';
@@ -24,13 +25,26 @@ async function settings() {
     policy, locked,
     terms: [managed.terms, user.terms].filter(Boolean).join('\n'),
     categories: managed.categories,
+    // the model runs only when the person turned it on and the verified file is in place
+    detect: user.detect === true && user.model === MODELS['gliner-pii'].files['onnx/model_quint8.onnx'],
   };
+}
+
+// The model needs a document: Firefox's background is one; Chrome gets an offscreen page, made once.
+async function detect(text) {
+  if (FIREFOX) return (await import('./detector.js')).find(text);
+  if (!(await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length)
+    await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['WORKERS'], justification: 'Runs the local name-finding model on pasted text; nothing is sent anywhere.' }).catch((e) => { if (!/single offscreen/i.test(e.message)) throw e; });
+  const r = await chrome.runtime.sendMessage({ target: 'offscreen', text });
+  if (!r || r.error) throw new Error(r?.error ?? 'no answer from the model');
+  return r.found;
 }
 
 const keyOf = (tabId) => `tab:${tabId}`;
 async function sessionOf(tabId) { return (await chrome.storage.session.get(keyOf(tabId)))[keyOf(tabId)] ?? null; }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg?.target === 'offscreen') return; // for the offscreen page, not for this listener
   (async () => {
     // only our own content scripts (in a tab) and our own pages may ask
     if (sender.id !== chrome.runtime.id) return reply({ error: 'refused' });
@@ -42,7 +56,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const s = await settings();
       if (!s.enabled) return reply({ text: msg.text, counts: {}, off: true });
       const prev = await sessionOf(tabId);
-      const r = scrub(msg.text, { terms: s.terms, categories: s.categories, session: prev?.session });
+      let found = [];
+      if (s.detect) {
+        // a model that fails stops the paste: never send text less checked than the person asked for
+        try { found = await detect(msg.text); } catch (e) { return reply({ error: `the local model failed: ${e.message}` }); }
+      }
+      const r = scrub(msg.text, { terms: s.terms, categories: s.categories, session: prev?.session, found });
       const weak = weakIds(r);
       if (s.policy === 'block' && weak.length) {
         await chrome.storage.session.set({ [`pending:${tabId}`]: { text: msg.text, weak } });

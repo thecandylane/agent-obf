@@ -25,5 +25,9 @@ textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: 13px/1.5
   <div class="row"><button class="primary" id="latest">Restore the latest answer</button><small id="from"></small></div>
   <textarea id="answer" aria-label="Answer text" placeholder="…or paste an answer here" spellcheck="false"></textarea>
   <div id="out" class="out" aria-live="polite"></div><p id="invented" hidden></p></div>
+<div class="card"><h1>Find more with a local model</h1>
+  <p id="mstate">The rules miss lowercase names, nicknames and companies with no Inc or LLC. A local model finds most of them. It is downloaded once (197 MB) from Hugging Face, checked against its fingerprint, and runs only in this browser: what you paste is never sent anywhere.</p>
+  <div class="row"><button class="primary" id="mget">Download the model</button><label><input type="checkbox" id="muse" disabled> Use it on what I paste</label></div>
+  <progress id="mprog" max="1" value="0" hidden style="width:100%"></progress></div>
 <script src="panel.js"></script>
 </body></html>

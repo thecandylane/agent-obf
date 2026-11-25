@@ -1,3 +1,4 @@
+import { MODEL } from './model-file.js';
 // The side panel: status, the on/off switch (unless the firm locked it), and restored answers. Real values are
 // shown here only, in the extension's own page, which the chat site's scripts cannot read.
 const $ = (id) => document.getElementById(id);
@@ -40,3 +41,35 @@ async function access() { $('access').hidden = await chrome.permissions.contains
 $('grant').onclick = () => chrome.permissions.request(sites).then(access, access);
 access();
 refresh();
+
+// the optional model: download once, check the SHA-256, keep it in this extension's private storage (OPFS)
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+async function modelState() {
+  const { detect, model } = await chrome.storage.local.get(['detect', 'model']);
+  const ready = model === MODEL.sha256;
+  $('mget').hidden = ready; $('muse').disabled = !ready; $('muse').checked = ready && detect === true;
+  if (ready) $('mstate').textContent = detect ? 'The local model checks every paste, in this browser only. It takes a moment on long text.' : 'The model is downloaded. Tick the box to use it.';
+}
+$('mget').onclick = async () => {
+  $('mget').disabled = true; $('mprog').hidden = false;
+  try {
+    const res = await fetch(MODEL.url);
+    if (!res.ok) throw new Error(`the download failed (${res.status})`);
+    const buf = new Uint8Array(MODEL.bytes);
+    let at = 0;
+    for (const reader = res.body.getReader(); ;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (at + value.length > buf.length) throw new Error('the file is larger than the pinned model');
+      buf.set(value, at); at += value.length; $('mprog').value = at / MODEL.bytes;
+    }
+    if (at !== MODEL.bytes || hex(await crypto.subtle.digest('SHA-256', buf)) !== MODEL.sha256) throw new Error('the file does not match the pinned model, so it was not kept');
+    const fh = await (await navigator.storage.getDirectory()).getFileHandle(MODEL.file, { create: true });
+    const w = await fh.createWritable(); await w.write(buf); await w.close();
+    await chrome.storage.local.set({ model: MODEL.sha256, detect: true });
+  } catch (e) { $('mstate').textContent = `No model: ${e.message}`; }
+  $('mget').disabled = false; $('mprog').hidden = true;
+  modelState();
+};
+$('muse').onchange = () => chrome.storage.local.set({ detect: $('muse').checked }).then(modelState);
+modelState();

@@ -89,8 +89,11 @@ these APIs move.
   adapter gets the side panel: scrub there, then copy.
 - **Restore:** in the extension's side panel only. Writing real values back into the chat page would hand them to
   the site's own scripts (analytics, session recording), so the page only ever holds placeholders.
-- **Models:** the extension runs the rules only today. Planned: bundle GLiNER-PII edge (46 MB, quint8) and offer
-  the privacy filter (about 0.9 GB) as an optional download verified by SHA-256. Nothing loads from a CDN.
+- **Models:** the rules always run. GLiNER-PII base (197 MB, quint8) is an opt-in download from Hugging Face at a
+  pinned revision, verified by SHA-256 and stored in OPFS; it runs with onnxruntime-web on one thread (an offscreen
+  document in Chrome, the event page in Firefox). onnxruntime-web's WebAssembly and the tokenizer ship with the
+  extension; nothing loads from a CDN. GLiNER-PII edge (46 MB) was not used: it is token-level (a different decoder)
+  and its card reports lower recall (72% against 83%).
 
 ## Gateway (Kubernetes, k3s)
 

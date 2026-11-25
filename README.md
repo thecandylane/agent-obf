@@ -99,6 +99,14 @@ agent-obf daemon                               # keep the model detectors loaded
   - A firm can set the policy and its word list, and lock them, through managed browser policy (`schema.json`).
 - `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
 
+**The local model in the browser:** the panel offers GLiNER-PII, the model the holdout measured, as an opt-in
+download: 197 MB, fetched once from Hugging Face at a pinned revision, checked against its SHA-256 and kept in the
+extension's private storage. It runs in the browser with onnxruntime-web (an offscreen page in Chrome, the background
+page in Firefox), so pasted text still goes nowhere. It catches what the rules miss in chat, such as lowercase names
+("greg at heartland said remy would call"). The first paste loads it (about 3 s), and later ones take about 0.2 s.
+If it fails, the paste is stopped rather than sent less checked. The extension's only network permission is that
+download (`connect-src` names huggingface.co and its CDN).
+
 **Firefox:** `npm run build:firefox` makes `dist/extension-firefox/`. To try it, open `about:debugging`, choose This
 Firefox, then Load Temporary Add-on, and pick its `manifest.json`. The toolbar button opens a sidebar in place of
 Chrome's side panel. Firefox 127 and later let people withhold site access; the sidebar then offers to allow it.
