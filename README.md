@@ -42,6 +42,47 @@ r.key;       // { map: { PERSON_1: 'John Smith', ... } }: keep it private
 restore(answer, r.key);
 ```
 
+## Local model detectors
+
+The rules know shapes and labels; two local models know names, nicknames and companies with no clue around them.
+
+```sh
+agent-obf models pull gliner-pii        # knowledgator/gliner-pii-base-v1.0, 197 MB, Apache-2.0
+agent-obf models pull privacy-filter    # openai/privacy-filter, 917 MB, Apache-2.0
+agent-obf scrub memo.docx --detectors gliner-pii,privacy-filter
+```
+
+Each model is pinned to a revision, and every file is checked against its SHA-256 when it is pulled. Models load
+only from `~/.cache/agent-obf/models` (`AGENT_OBF_MODELS`), never from the network, and each runs in its own thread.
+Whatever any detector finds is replaced; no detector can overrule another.
+
+## Agent guard: Claude Code, Codex and other agents
+
+Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detectors`, a `terms` file and
+`categories`). Then:
+
+- **Claude Code hook.** When an agent reads a file in a protected folder, it reads a scrubbed copy, and the original
+  never reaches the model. A search inside the folder is refused, and a shell command that names a protected file
+  asks you first. In `.claude/settings.json`:
+
+  ```json
+  { "hooks": { "PreToolUse": [ { "matcher": "Read|Grep|Bash", "hooks": [ { "type": "command", "command": "agent-obf-hook" } ] } ] } }
+  ```
+
+  The same person keeps the same placeholder in every file of the session. Restore an answer with `agent-obf
+  restore answer.md --key ~/.cache/agent-obf/sessions/<session id>/key.json`.
+- **MCP server** for any agent:
+
+  ```sh
+  claude mcp add agent-obf -- agent-obf-mcp
+  ```
+
+  Its tools are `scrub_file`, `scrub_text`, `restore_to_file` and `session_key_path`. `restore_to_file` writes the
+  real values to a new file and never returns them to the model.
+
+The hook covers Read, Grep and shell commands that name a file. An agent can still reach files other ways, such as a
+script it writes and runs. For a hard boundary, also deny the folder in your agent's permission settings.
+
 ## How it decides
 
 1. **Shapes:** emails, phones, SSNs and tax IDs, card numbers (checksum or card-shaped), IBANs (mod-97), routing

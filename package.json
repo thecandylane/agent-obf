@@ -1,10 +1,12 @@
 {
   "name": "agent-obf",
-  "version": "0.1.0",
+  "version": "0.2.0-dev",
   "description": "Replace what identifies people and organizations in a document with placeholders before an AI model sees it, and put it back in the answer. Local only.",
   "type": "module",
   "bin": {
-    "agent-obf": "bin/agent-obf.js"
+    "agent-obf": "bin/agent-obf.js",
+    "agent-obf-hook": "bin/agent-obf-hook.js",
+    "agent-obf-mcp": "bin/agent-obf-mcp.js"
   },
   "exports": {
     ".": "./src/index.js",
@@ -37,6 +39,8 @@
   ],
   "optionalDependencies": {
     "@huggingface/transformers": "4.3.2",
-    "onnxruntime-node": "1.30.0"
+    "@modelcontextprotocol/server": "2.4.0",
+    "onnxruntime-node": "1.30.0",
+    "zod": "4.6.7"
   }
 }
