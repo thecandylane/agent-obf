@@ -1,0 +1,6 @@
+# pre-commit (https://pre-commit.com): fail a commit that adds personal data to the repository
+- id: agent-obf-scan
+  name: agent-obf scan for personal data
+  entry: agent-obf scan
+  language: node
+  types_or: [text, json, yaml, markdown, csv]

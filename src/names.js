@@ -230,4 +230,7 @@ export const beforePlace = (text, end) => {
   return !!m && PLACE_WORD.has(m[1].toLowerCase()) && /^\p{Lu}/u.test(m[1]);
 };
 
+/** The loaded name lists as arrays (for surrogate values). */
+export const nameLists = () => (LISTS ? { first: [...LISTS.first], last: [...LISTS.last] } : null);
+
 export const isNamePart = (w) => LISTS && (LISTS.first.has(w) || LISTS.last.has(w));

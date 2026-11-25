@@ -48,6 +48,27 @@ r.key;       // { map: { PERSON_1: 'John Smith', ... } }: keep it private
 restore(answer, r.key);
 ```
 
+## More modes
+
+```sh
+agent-obf scrub memo.txt --surrogates          # realistic stand-ins (Claire Hebert, not [PERSON_1]); restore works the same
+agent-obf scrub memo.docx --redact --out r.docx  # for good: [PERSON], no numbering, no key
+tail -f app.log | agent-obf scrub - --stream --key log.key.json   # line by line, one key for the whole stream
+agent-obf scrub-dir ./client --out ./client-safe --jsonl corpus.jsonl   # a folder, one key; a corpus for fine-tuning
+agent-obf table survey.csv --k 5 --out survey-safe.csv --report report.json
+agent-obf scan . --sarif agent-obf.sarif       # personal data in a repository; exit 1 if any (pre-commit hook included)
+```
+
+- **Table mode** is for microdata. Direct identifier columns (name, email, account, address) are dropped, or turned
+  into a stable `R0001` id with `--keep-ids`. Quasi-identifiers (age, birth date, ZIP, sex, occupation, county) are
+  coarsened step by step until every row shares those values with at least k − 1 others. Rows that still stand out
+  are suppressed, up to 5%. The analysis columns stay exactly as they were, and the report gives the k reached and
+  what changed. k-anonymity does not stop inference when everyone in a group shares a sensitive value.
+- **Surrogates** keep first and last names separately, so a model that shortens "Claire Hebert" to "Claire" still
+  restores. A stand-in never repeats a word of any real value in the document. Stand-in first names are not matched
+  to gender.
+- **The scanner** prints file, line, column and type, never the value.
+
 ## The review page and the browser extension
 
 - **Review page:** `npm run build:web` makes `dist/review.html`, one file you can open from disk or host anywhere.
@@ -173,21 +194,21 @@ records the hash of every file so a later run is known to test the same document
 
 The headline is the **leak rate**: the share of documents that still hold at least one direct identifier (a name,
 company, contact detail, account or ID number, address or credential) after scrubbing. Brackets are 95% Wilson
-intervals. The rules alone, on the holdout:
+intervals. On the holdout:
 
-| Holdout, rules only | Documents | Leak rate | Direct identifiers removed | Ordinary text replaced by mistake |
-|---|---|---|---|---|
-| Nemotron-PII forms, letters, records | 600 | 13.2% [10.7–16.1] | 96.2% | 3.3% |
-| Gretel synthetic finance | 300 | 23.0% [18.6–28.1] | 88.6% | 6.6% |
-| PrivacyBench email and Slack (human labels) | 600 | 51.7% [47.7–55.6] | 51.2% | 0.7% |
-| PrivacyBench document pages (human labels) | 656 | 73.2% [69.7–76.4] | 83.5% | 4.4% |
-| TAB court cases | 127 | 100% [97.1–100] | 61.9% | 2.7% |
+| Holdout | Documents | v1 rules | v2 rules + both local models | Direct identifiers removed (v2) | Ordinary text replaced by mistake (v2) |
+|---|---|---|---|---|---|
+| Nemotron-PII forms, letters, records | 600 | 13.2% [10.7–16.1] | 3.8% [2.6–5.7] | 99.0% | 3.4% |
+| Gretel synthetic finance | 300 | 23.0% [18.6–28.1] | 14.0% [10.5–18.4] | 92.9% | 7.0% |
+| PrivacyBench email and Slack (human labels) | 600 | 51.7% [47.7–55.6] | 16.3% [13.6–19.5] | 86.9% | 1.2% |
+| PrivacyBench document pages (human labels) | 656 | 73.2% [69.7–76.4] | 56.1% [52.3–59.8] | 92.1% | 4.9% |
+| TAB court cases | 127 | 100% [97.1–100] | 5.5% [2.7–10.9] | 97.5% | 4.4% |
 
-The rules do well on forms and records, where values sit next to labels, and badly on conversation: lowercase first
-names and nicknames ("kev", "meg"), companies without Inc or LLC, and case numbers ("application no. 40593/04"), which
-TAB counts as direct identifiers. That is the work of the next version. The eval also scores entity resolution:
-`split` counts people given two placeholders, and `merged` counts placeholders given to two people, which would put
-the wrong name back in an answer.
+The v2 rules alone already bring TAB to 7.9%: case and file numbers after a label are now caught. Most of the rest
+comes from the two local models: lowercase names and nicknames in chat, and companies with no Inc or LLC. Long
+document pages are still the weak spot. One page holds dozens of identifiers, so a single miss counts as a leak.
+The two models take about a third of a second per document on a laptop CPU (median), where the rules alone take
+2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
 **Nothing finds everything.** Read the result before you send it. Facts can identify someone without a name ("the
 only cardiologist in Opelousas"), and no tool removes that.

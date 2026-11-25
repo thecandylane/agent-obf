@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // agent-obf: scrub a document before an AI model sees it, and put the real values back into the answer.
 // Nothing leaves this machine except, if you ask for it, a request to the Ollama URL you give (--model).
-import { readFileSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, chmodSync, statSync, readdirSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join, basename, dirname, relative, resolve } from 'node:path';
 import { scrub, restore, CATEGORIES } from '../src/node.js';
 import { extract } from '../src/docs.js';
 import { findWithModel } from '../src/llm.js';
@@ -15,6 +15,11 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
   agent-obf scrub <file|->  [--out file|copy.docx] [--key file] [--terms file] [--detectors list] [--model name] [--ollama url]
                             [--on category] [--off category] [--keep value] [--show]
   agent-obf restore <file|-> --key file [--out file]
+  agent-obf scrub-dir <folder> --out <folder> [--surrogates] [--jsonl corpus.jsonl]
+                             every file, one key: the same person keeps one placeholder across the folder
+  agent-obf table <data.csv> [--k 5] [--quasi a,b] [--direct c,d] [--keep-ids] [--out file] [--report file]
+                             microdata: direct identifiers dropped, quasi-identifiers coarsened to k-anonymity
+  agent-obf scan <path...> [--sarif file]  personal data in a repository or folder; exit 1 if any is found
   agent-obf check <file|->   what would be replaced, as a list; writes nothing
   agent-obf models list|pull <name>|verify <name>
                              local model detectors: download pinned weights (checked by SHA-256), or check them
@@ -32,18 +37,22 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
   --on/--off  categories: ${Object.entries(CATEGORIES).map(([k, v]) => `${k}${v.on ? '' : ' (off)'}`).join(', ')}
   --keep    a value to leave in (repeatable)
   --show    print what was replaced to stderr
+  --surrogates  realistic stand-ins (Maria Thibodeaux becomes Claire Hebert) instead of [PERSON_1]; restore works the same
+  --redact  remove values for good: [PERSON], no numbering and no key written
+  --stream  scrub stdin line by line as it arrives (logs, transcripts); the key is written when the input ends
 
 The key holds the real values: keep it, never send it with the scrubbed text.`;
 
 const argv = process.argv.slice(2);
 const cmd = argv.shift();
 const opts = { on: [], off: [], keep: [] };
+const FLAGS = ['--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids'];
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (['--on', '--off', '--keep'].includes(a)) opts[a.slice(2)].push(argv[++i]);
-  else if (a.startsWith('--') && !['--show', '--force'].includes(a)) opts[a.slice(2)] = argv[++i];
-  else if (a === '--show' || a === '--force') opts[a.slice(2)] = true;
+  else if (a.startsWith('--') && !FLAGS.includes(a)) opts[a.slice(2)] = argv[++i];
+  else if (FLAGS.includes(a)) opts[a.slice(2)] = true;
   else pos.push(a);
 }
 const die = (m) => { process.stderr.write(`agent-obf: ${m}\n`); process.exit(1); };
@@ -88,12 +97,117 @@ if (cmd === 'restore') {
   if (!opts.key) die('restore needs --key <file>');
   const key = JSON.parse(readFileSync(opts.key, 'utf8'));
   const { text } = pos[0] && pos[0] !== '-' ? { text: readFileSync(pos[0], 'utf8') } : { text: readFileSync(0, 'utf8') };
-  write(opts.out, restore(text, key));
+  if (key.surrogates) {
+    const { restoreSurrogates } = await import('../src/surrogate.js');
+    write(opts.out, restoreSurrogates(text, key.surrogates, key));
+  } else write(opts.out, restore(text, key));
+  process.exit(0);
+}
+
+const termsText = () => { const f = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt'); return existsSync(f) ? readFileSync(f, 'utf8') : ''; };
+
+if (cmd === 'table') {
+  if (!pos[0]) die('table <data.csv>');
+  const { anonymizeTable } = await import('../src/node-table.js');
+  const list = (v) => (v ? v.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
+  const { csv, report } = anonymizeTable(readFileSync(pos[0], 'utf8'), { k: +(opts.k ?? 5), quasi: list(opts.quasi), direct: list(opts.direct), keepIds: !!opts['keep-ids'], maxSuppress: opts.suppress != null ? +opts.suppress : 0.05 });
+  write(opts.out, csv);
+  if (opts.report) writeFileSync(opts.report, JSON.stringify(report, null, 2) + '\n');
+  process.stderr.write(`k=${report.achievedK} (asked ${report.k}) · ${report.rowsSuppressed} of ${report.rows} rows suppressed · ${report.cellsGeneralized} cells coarsened\n`
+    + `dropped: ${report.directColumns.map((c) => c.column).join(', ') || 'none'} · coarsened: ${report.quasiColumns.map((c) => `${c.column} (${c.level})`).join(', ') || 'none'}\n${report.warning}\n`);
+  process.exit(report.achievedK >= report.k ? 0 : 1);
+}
+
+// files under a folder, skipping what is never a document
+function walk(root, out = []) {
+  for (const name of readdirSync(root)) {
+    if (/^(?:\.git|node_modules|\.venv|dist|build|\.next|target|vendor)$/.test(name)) continue;
+    const p = join(root, name);
+    const st = statSync(p);
+    if (st.isDirectory()) walk(p, out);
+    else if (st.size <= 20 * 1024 * 1024) out.push(p);
+  }
+  return out;
+}
+const TEXTY = /\.(?:txt|md|csv|tsv|json|jsonl|eml|html?|xml|ya?ml|log|vtt|srt|docx|xlsx|pptx|js|ts|py|rb|go|java|cs|sql|toml)$/i;
+
+if (cmd === 'scan') {
+  const files = pos.flatMap((p) => (statSync(p).isDirectory() ? walk(p) : [p])).filter((f) => TEXTY.test(f) && !f.endsWith('.key.json'));
+  const results = [];
+  for (const f of files) {
+    let text;
+    try { text = (await extract(readFileSync(f), basename(f))).text; } catch { continue; }
+    const r = scrub(text, { terms: termsText() });
+    const lineStarts = [0]; for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
+    const at = (o) => { let lo = 0, hi = lineStarts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (lineStarts[m] <= o) lo = m; else hi = m - 1; } return [lo + 1, o - lineStarts[lo] + 1]; };
+    for (const s of r.spans) {
+      const [line, col] = at(s.start);
+      // never print the value itself: its first character and length are enough to find it
+      results.push({ file: f, line, col, type: s.type, hint: `${s.text[0]}${'*'.repeat(Math.max(0, Math.min(s.text.length - 1, 12)))}` });
+    }
+  }
+  for (const x of results) console.log(`${x.file}:${x.line}:${x.col}  ${x.type.padEnd(10)} ${x.hint}`);
+  if (opts.sarif) {
+    const rules = [...new Set(results.map((x) => x.type))];
+    writeFileSync(opts.sarif, JSON.stringify({ version: '2.1.0', $schema: 'https://json.schemastore.org/sarif-2.1.0.json', runs: [{
+      tool: { driver: { name: 'agent-obf', informationUri: 'https://github.com/thecandylane/agent-obf', rules: rules.map((t) => ({ id: t, shortDescription: { text: `Personal or confidential data: ${t.toLowerCase()}` } })) } },
+      results: results.map((x) => ({ ruleId: x.type, level: 'warning', message: { text: `${x.type.toLowerCase()} found (${x.hint})` }, locations: [{ physicalLocation: { artifactLocation: { uri: x.file }, region: { startLine: x.line, startColumn: x.col } } }] })),
+    }] }, null, 2));
+  }
+  process.stderr.write(`${results.length} finding(s) in ${new Set(results.map((x) => x.file)).size} of ${files.length} file(s)\n`);
+  process.exit(results.length ? 1 : 0);
+}
+
+if (cmd === 'scrub-dir') {
+  const [src0] = pos;
+  if (!src0 || !opts.out) die('scrub-dir <folder> --out <folder>');
+  if (resolve(opts.out).startsWith(resolve(src0) + '/')) die('--out must be outside the folder being scrubbed');
+  const files = walk(src0).filter((f) => TEXTY.test(f));
+  let session; const done = [];
+  for (const f of files) {
+    let ex;
+    try { ex = await extract(readFileSync(f), basename(f)); } catch (e) { process.stderr.write(`skipped ${f}: ${e.message}\n`); continue; }
+    const r = scrub(ex.text, { terms: termsText(), session });
+    session = r.session;
+    done.push({ f, r, docx: ex.kind === 'docx' });
+  }
+  const last = done.at(-1)?.r;
+  if (!last) die('no readable files');
+  let pairs = null, map = null;
+  if (opts.surrogates) ({ pairs, map } = (await import('../src/surrogate.js')).surrogates({ ...last, text: '' }, { seed: resolve(src0) }));
+  const corpus = [];
+  for (const { f, r, docx } of done) {
+    const rel = relative(src0, f);
+    let text = r.text;
+    if (map) text = text.replace(/\[([A-Z][A-Z_]*?_\d+)\]/g, (m, id) => map[id] ?? m);
+    const dest = join(opts.out, docx && !map ? rel : `${rel}.txt`);
+    mkdirSync(dirname(dest), { recursive: true });
+    if (docx && !map) writeFileSync(dest, await (await import('../src/docx-write.js')).scrubDocx(readFileSync(f), r));
+    else writeFileSync(dest, text);
+    if (opts.jsonl) corpus.push(JSON.stringify({ file: rel, text }));
+  }
+  if (opts.jsonl) writeFileSync(opts.jsonl, corpus.join('\n') + '\n');
+  const keyFile = opts.key ?? `${resolve(opts.out)}.key.json`;
+  writeFileSync(keyFile, JSON.stringify({ ...last.key, ...(pairs ? { surrogates: pairs } : {}) }, null, 1) + '\n', { mode: 0o600 });
+  process.stderr.write(`scrubbed ${done.length} file(s) into ${opts.out}; ${Object.keys(last.key.map).length} value(s) across them\nkey: ${keyFile} (outside the output folder; keep it, never send it)\n`);
   process.exit(0);
 }
 
 if (cmd !== 'scrub' && cmd !== 'check') die(`unknown command: ${cmd} (agent-obf --help)`);
 const src = pos[0] ?? '-';
+if (opts.stream) {
+  // logs and transcripts: one line at a time, one session, written as it arrives
+  if (!opts.key && !opts.redact) die('--stream needs --key <file> for the key (or --redact)');
+  const { createInterface } = await import('node:readline');
+  let session;
+  for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+    const r = scrub(line, { terms: termsText(), categories: Object.fromEntries([...opts.on.map((c) => [c, true]), ...opts.off.map((c) => [c, false])]), session });
+    session = r.session;
+    process.stdout.write((opts.redact ? r.text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]') : r.text) + '\n');
+    if (!opts.redact) writeFileSync(opts.key, JSON.stringify(r.key) + '\n', { mode: 0o600 });
+  }
+  process.exit(0);
+}
 const { text, notes = [] } = await input(src);
 const termsFile = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt');
 const terms = existsSync(termsFile) ? readFileSync(termsFile, 'utf8') : opts.terms ? die(`no such file: ${opts.terms}`) : '';
@@ -126,6 +240,23 @@ const lines = [`replaced: ${summary}`];
 if (r.gate.length) lines.push(`the leak check found ${r.gate.length} more mention(s) and replaced them`);
 if (r.residual.length) lines.push(`still looks identifying (left in; check it): ${r.residual.slice(0, 10).map((x) => JSON.stringify(x.text)).join(', ')}`);
 for (const n of notes) lines.push(`note: ${n}`);
+
+if (opts.redact) {
+  // for good: typed markers, no numbers to link mentions, and no key
+  const red = { ...r, entities: r.entities.map((e) => ({ ...e, id: e.type })) };
+  if (opts.out && /\.docx$/i.test(opts.out)) {
+    const { scrubDocx } = await import('../src/docx-write.js');
+    writeFileSync(opts.out, await scrubDocx(readFileSync(src), red).catch((e) => die(e.message)));
+  } else write(opts.out, r.text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]') + '\n');
+  process.stderr.write(`redacted: ${summary}; no key was written\n`);
+  process.exit(0);
+}
+if (opts.surrogates) {
+  const { surrogates } = await import('../src/surrogate.js');
+  const sg = surrogates(r, { seed: src });
+  r.text = sg.text;
+  r.key = { ...r.key, surrogates: sg.pairs };
+}
 
 if (cmd === 'check') {
   for (const e of r.entities) console.log(`${e.id.padEnd(14)} ${e.values.join(' | ')}`);
