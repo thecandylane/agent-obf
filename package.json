@@ -21,7 +21,8 @@
     "build:web": "node scripts/build-web.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "test:browser": "sh test/browser/run.sh",
-    "build:office": "node scripts/build-office.mjs"
+    "build:office": "node scripts/build-office.mjs",
+    "serve:office": "node scripts/serve-office.mjs"
   },
   "engines": {
     "node": ">=20"
