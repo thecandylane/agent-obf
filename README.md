@@ -244,6 +244,14 @@ document pages are still the weak spot. One page holds dozens of identifiers, so
 The two models take about a third of a second per document on a laptop CPU (median), where the rules alone take
 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
+**Do placeholders survive a model?** `eval/survival.js` sends scrubbed dev documents to a local model with two
+ordinary tasks (summarize it; write a reply), restores each answer, and counts anything left that still looks like
+a placeholder. With qwen3:8b on 46 documents (Nemotron-PII and PrivacyBench dev), every answer restored fully in
+both arms: 92 of 92 with placeholders and 92 of 92 with surrogates (95% interval 96.0–100%). The model rewrote a
+placeholder's form (`Person 1` for `[PERSON_1]`) in 1.1% of answers, and restore handled it. It invented no ids.
+This checks that the answer comes back readable, not that the model understood who is who; and other models may
+behave differently, so rerun it with the one you use.
+
 **Nothing finds everything.** Read the result before you send it. Facts can identify someone without a name ("the
 only cardiologist in Opelousas"), and no tool removes that.
 
