@@ -38,7 +38,8 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
   --keep    a value to leave in (repeatable)
   --show    print what was replaced to stderr
   --surrogates  realistic stand-ins (Maria Thibodeaux becomes Claire Hebert) instead of [PERSON_1]; restore works the same
-  --redact  remove values for good: [PERSON], no numbering and no key written
+  --redact  remove values for good: [PERSON], no numbering and no key written. With a .pdf in and --out x.pdf,
+            every found word is blacked out and the copy is rebuilt as images only (needs poppler)
   --stream  scrub stdin line by line as it arrives (logs, transcripts); the key is written when the input ends
 
 The key holds the real values: keep it, never send it with the scrubbed text.`;
@@ -46,7 +47,7 @@ The key holds the real values: keep it, never send it with the scrubbed text.`;
 const argv = process.argv.slice(2);
 const cmd = argv.shift();
 const opts = { on: [], off: [], keep: [] };
-const FLAGS = ['--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids'];
+const FLAGS = ['--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages'];
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -61,6 +62,10 @@ if (!cmd || cmd === '-h' || cmd === '--help' || cmd === 'help') { console.log(HE
 async function input(path) {
   if (!path || path === '-') return { text: readFileSync(0, 'utf8'), notes: [] };
   if (!existsSync(path)) die(`no such file: ${path}`);
+  if (/\.pdf$/i.test(path) && opts.redact && /\.pdf$/i.test(opts.out ?? '')) {
+    const { pdfWords } = await import('../src/pdf-redact.js');
+    try { const pdf = pdfWords(path); return { text: pdf.text, pdf, notes: [] }; } catch (e) { die(e.message); }
+  }
   if (/\.pdf$/i.test(path)) {
     try {
       return { text: execFileSync('pdftotext', ['-layout', '-enc', 'UTF-8', path, '-'], { encoding: 'utf8', maxBuffer: 1 << 28 }), notes: ['read with pdftotext; check the result for text the PDF holds as images (scans are not read)'] };
@@ -208,7 +213,7 @@ if (opts.stream) {
   }
   process.exit(0);
 }
-const { text, notes = [] } = await input(src);
+const { text, notes = [], pdf } = await input(src);
 const termsFile = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt');
 const terms = existsSync(termsFile) ? readFileSync(termsFile, 'utf8') : opts.terms ? die(`no such file: ${opts.terms}`) : '';
 const categories = {};
@@ -244,6 +249,16 @@ for (const n of notes) lines.push(`note: ${n}`);
 if (opts.redact) {
   // for good: typed markers, no numbers to link mentions, and no key
   const red = { ...r, entities: r.entities.map((e) => ({ ...e, id: e.type })) };
+  if (pdf) {
+    const { redactPdf } = await import('../src/pdf-redact.js');
+    let res;
+    try { res = redactPdf(src, pdf, r, { dpi: opts.dpi ? +opts.dpi : 150, allowImagePages: !!opts['allow-image-pages'] }); } catch (e) { die(e.message); }
+    writeFileSync(opts.out, res.pdf);
+    process.stderr.write(`redacted: ${summary}; ${res.boxes} word(s) blacked out on ${res.pages} page(s); the copy is images only, with no text, metadata or attachments\n`
+      + (res.imagePages.length ? `pages with no readable text, NOT checked: ${res.imagePages.join(', ')}\n` : '')
+      + `text drawn as images (scans, logos, signatures) is not read: look over the copy before it goes out\n`);
+    process.exit(0);
+  }
   if (opts.out && /\.docx$/i.test(opts.out)) {
     const { scrubDocx } = await import('../src/docx-write.js');
     writeFileSync(opts.out, await scrubDocx(readFileSync(src), red).catch((e) => die(e.message)));
