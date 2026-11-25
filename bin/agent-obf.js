@@ -12,7 +12,7 @@ import { MODELS, modelsDir, pullModel, verifyModel, hasModel } from '../src/dete
 
 const HELP = `agent-obf: replace what identifies people and organizations with placeholders, locally.
 
-  agent-obf scrub <file|->  [--out file] [--key file] [--terms file] [--detectors list] [--model name] [--ollama url]
+  agent-obf scrub <file|->  [--out file|copy.docx] [--key file] [--terms file] [--detectors list] [--model name] [--ollama url]
                             [--on category] [--off category] [--keep value] [--show]
   agent-obf restore <file|-> --key file [--out file]
   agent-obf check <file|->   what would be replaced, as a list; writes nothing
@@ -136,8 +136,18 @@ if (cmd === 'check') {
 const keyFile = opts.key ?? (src === '-' ? null : `${src}.key.json`);
 if (!keyFile) die('scrubbing stdin needs --key <file> for the key');
 if (existsSync(keyFile) && !opts.force) die(`${keyFile} exists; pass --force to replace it (the old key can't restore answers after that)`);
-write(keyFile, JSON.stringify(r.key, null, 1) + '\n', 0o600);
-write(opts.out, r.text.endsWith('\n') ? r.text : r.text + '\n');
+if (opts.out && /\.docx$/i.test(opts.out)) {
+  // an edited copy: the same Word file with every value replaced in place, formatting kept
+  if (!/\.docx$/i.test(src)) die('--out .docx needs a .docx to start from');
+  const { scrubDocx } = await import('../src/docx-write.js');
+  const bytes = await scrubDocx(readFileSync(src), r).catch((e) => die(e.message));
+  write(keyFile, JSON.stringify(r.key, null, 1) + '\n', 0o600);
+  writeFileSync(opts.out, bytes);
+  lines.push(`wrote ${opts.out}: the same document, values replaced in place; tracked changes accepted, authors and company cleared`);
+} else {
+  write(keyFile, JSON.stringify(r.key, null, 1) + '\n', 0o600);
+  write(opts.out, r.text.endsWith('\n') ? r.text : r.text + '\n');
+}
 if (opts.show) for (const e of r.entities) lines.push(`  ${e.id.padEnd(14)} ${e.values.join(' | ')}`);
 lines.push(`key: ${keyFile} (keep it; never send it with the text)`);
 process.stderr.write(lines.join('\n') + '\n');

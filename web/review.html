@@ -186,7 +186,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const st = { terms: [], keep: new Set(), confirmed: new Set(), view: 'bubbles', policy: 'flag' };
-  let TEXT = '', NAME = '';
+  let TEXT = '', NAME = '', BYTES = null; // BYTES: the original .docx, for an edited copy
   let full = null; // every finding, nothing kept
   let sent = null; // what gets sent, with the kept ones left in
 
@@ -360,7 +360,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   $('policy').value = st.policy; $('policy').disabled = locked;
 
   function load(text, name) {
-    TEXT = String(text).replace(/\r\n?/g, '\n'); NAME = name || 'Pasted text';
+    TEXT = String(text).replace(/\r\n?/g, '\n'); NAME = name || 'Pasted text'; BYTES = null;
     st.terms = []; st.keep.clear(); st.confirmed.clear();
     $('fname').textContent = NAME;
     for (const id of ['work', 'desk', 'intro']) $(id).hidden = false;
@@ -374,9 +374,11 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   async function readFile(f) {
     $('loadnote').textContent = `Reading ${f.name}…`;
     try {
-      const r = await AgentObf.extract(new Uint8Array(await f.arrayBuffer()), f.name);
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const r = await AgentObf.extract(bytes, f.name);
       $('loadnote').textContent = (r.notes ?? []).join(' ');
       load(r.text, f.name);
+      BYTES = r.kind === 'docx' ? bytes : null;
     } catch (e) { $('loadnote').textContent = `Could not read ${f.name}: ${e.message}`; }
   }
   $('file').onchange = (e) => e.target.files[0] && readFile(e.target.files[0]);
@@ -390,7 +392,12 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const base = () => NAME.replace(/\.[^.]+$/, '') || 'document';
-  $('download').onclick = () => save(`${base()} (scrubbed).txt`, 'text/plain', sent.text);
+  $('download').onclick = async () => {
+    if (!BYTES) return save(`${base()} (scrubbed).txt`, 'text/plain', sent.text);
+    // the same Word file, values replaced in place; it is read back and refused if anything survived
+    try { save(`${base()} (scrubbed).docx`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await AgentObf.scrubDocx(BYTES, sent)); }
+    catch (e) { $('status').textContent = `No copy written: ${e.message}`; }
+  };
   // the audit record: what was replaced, why, and under which policy; it holds no values, so it can be filed anywhere
   $('audit').onclick = async () => {
     const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(TEXT)))].map((b) => b.toString(16).padStart(2, '0')).join('');

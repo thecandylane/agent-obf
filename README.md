@@ -20,7 +20,13 @@ agent-obf scrub memo.docx --out memo.txt        # writes memo.txt and memo.docx.
 # send memo.txt to Claude, ChatGPT or anyone; save the answer as answer.txt
 agent-obf restore answer.txt --key memo.docx.key.json
 agent-obf check memo.docx                       # list what would be replaced; writes nothing
+agent-obf scrub memo.docx --out memo-safe.docx  # the same Word file, values replaced in place, formatting kept
 ```
+
+The edited Word copy replaces values in the body, tables, headers, footers, footnotes, comments and link field
+codes. It accepts tracked changes, so deleted text goes, and clears the author, editor and company. Before it is
+written, the copy is read back, and it is refused if any value survived. The review page's Download button makes
+the same copy.
 
 - **Files:** .txt, .md, .csv, .json, .eml and .html; .docx, .xlsx and .pptx, including their author, company,
   comments, tracked deletions, headers, footers, notes and link targets; .pdf through `pdftotext` (poppler).
