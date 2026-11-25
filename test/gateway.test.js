@@ -94,3 +94,44 @@ test('the last check before sending matches whole values only', async () => {
   assert.equal(leaks({ m: 'hi Ann' }, key), true);
   assert.equal(leaks({ m: 'EGRET ENERGY LLC paid' }, key), true);
 });
+
+test('review policy: held with an id, decided on the review page, then the resend goes through', async () => {
+  const { createAdmin } = await import('../src/gateway-admin.js');
+  const { mkdtempSync, readFileSync, statSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/agent-obf-review-`);
+  const g = createGateway({ upstreams: { openai: upstream }, policy: 'review', audit: null, decisions: `${dir}/decisions.json` });
+  const admin = createAdmin(g, { adminToken: 's3cret-token' });
+  await new Promise((r) => g.listen(0, '127.0.0.1', r));
+  await new Promise((r) => admin.listen(0, '127.0.0.1', r));
+  const gw = `http://127.0.0.1:${g.address().port}`, ad = `http://127.0.0.1:${admin.address().port}`;
+  const send = () => fetch(`${gw}/v1/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'x', messages: [{ role: 'user', content: 'Ask Maria about the Thursday call.' }] }) });
+  const n = seen.length;
+  const first = await send();
+  assert.equal(first.status, 422);
+  const { error } = await first.json();
+  assert.equal(error.type, 'agent_obf_held');
+  assert.equal(seen.length, n, 'nothing reached the model');
+  // the review page: token and CSRF header required; the value is shown to the reviewer
+  assert.equal((await fetch(`${ad}/api/held`, { headers: { 'x-agent-obf': 'review' } })).status, 401);
+  assert.equal((await fetch(`${ad}/api/held`, { headers: { authorization: 'Bearer s3cret-token' } })).status, 403);
+  const h = { authorization: 'Bearer s3cret-token', 'x-agent-obf': 'review', 'content-type': 'application/json' };
+  const { held } = await (await fetch(`${ad}/api/held`, { headers: h })).json();
+  assert.equal(held[0].id, error.review_id);
+  assert.equal(held[0].items[0].value, 'Maria');
+  assert.match(held[0].items[0].context, /Ask \[PERSON_1\] about/);
+  assert.equal((await fetch(`${ad}/api/held/${error.review_id}`, { method: 'POST', headers: h, body: '{"values":{}}' })).status, 400, 'every value needs a decision');
+  assert.equal((await fetch(`${ad}/api/held/${error.review_id}`, { method: 'POST', headers: h, body: JSON.stringify({ values: { PERSON_1: 'hide' } }) })).status, 200);
+  assert.equal(statSync(`${dir}/decisions.json`).mode & 0o777, 0o600);
+  assert.equal(JSON.parse(readFileSync(`${dir}/decisions.json`, 'utf8')).hide[0].value, 'Maria');
+  // resent: now on the firm's list, so it goes, scrubbed
+  const second = await send();
+  assert.equal(second.status, 200);
+  assert.ok(!JSON.stringify(seen.at(-1).body).includes('Maria'));
+  g.close(); admin.close();
+});
+
+test('the review page refuses to listen beyond this machine without a token or a proxy', async () => {
+  const { createAdmin } = await import('../src/gateway-admin.js');
+  assert.throws(() => createAdmin(createGateway({ audit: null }), { admin: '0.0.0.0:8788' }), /adminToken/);
+});

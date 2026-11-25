@@ -113,12 +113,20 @@ out.
 - It stores no keys. Chat APIs resend the whole conversation each turn, so each request is scrubbed in order and
   gets the same placeholders as the turn before. The key lives in memory for one request.
 - The audit log holds counts, outcome, timing and a hash of the policy, never values.
-- Under the block policy, a request with a guess in it is held and answered with HTTP 422, and nothing is sent.
+- Under the block policy, a request with a guess in it is refused with HTTP 422, and nothing is sent.
+- Under the review policy, that request is held instead, and the client gets a review id. A reviewer opens the
+  review page (its own port, 8788), sees each value with the scrubbed text around it, and chooses: hide it, or leave
+  it as written. The choice joins the firm's word list, so the resent request goes through, and the same value is not
+  held again. Held requests stay in memory for 30 minutes; decisions are written to a file at 0600.
+- The review page signs reviewers in through an OIDC proxy in front of it (oauth2-proxy's `X-Forwarded-Email`), or
+  with a shared token for a small firm. Without either, it only listens on the machine itself.
 - A last check refuses to send a request that still contains any value it replaced.
 
 ```sh
 docker build -t agent-obf-gateway .                     # rules only, 241 MB; --build-arg MODELS=1 for model detectors
 helm install gw deploy/helm/agent-obf-gateway --set config.policy=block
+helm install gw deploy/helm/agent-obf-gateway --set config.policy=review --set replicas=1 \
+  --set review.decisionsClaim=obf-decisions      # behind oauth2-proxy; or --set review.auth=token,review.tokenSecret=...
 ```
 
 The chart runs non-root on a read-only filesystem, and its network policy allows only DNS and HTTPS out. On k3s,

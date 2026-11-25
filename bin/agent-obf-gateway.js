@@ -14,4 +14,10 @@ if (config.detectors?.length) {
   config.find = (await createPool(config.detectors)).find;
 }
 const [host, port] = (config.listen ?? '127.0.0.1:8787').split(':');
-createGateway(config).listen(+port, host, () => process.stderr.write(`agent-obf gateway on http://${host}:${port} (policy ${config.policy ?? 'flag'})\n`));
+const gateway = createGateway(config);
+gateway.listen(+port, host, () => process.stderr.write(`agent-obf gateway on http://${host}:${port} (policy ${config.policy ?? 'flag'})\n`));
+if (config.policy === 'review') {
+  const { createAdmin } = await import('../src/gateway-admin.js');
+  const [ah, ap] = (config.admin ?? '127.0.0.1:8788').split(':');
+  createAdmin(gateway, config).listen(+ap, ah, () => process.stderr.write(`review page on http://${ah}:${ap}\n`));
+}

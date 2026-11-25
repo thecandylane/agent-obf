@@ -10,6 +10,14 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress:
     - ports: [{ port: 8787 }]
+    {{- if eq .Values.config.policy "review" }}
+    - ports: [{ port: {{ .Values.review.port }} }]
+      {{- if eq .Values.review.auth "proxy" }}
+      from:
+        - podSelector:
+            matchLabels: {{- toYaml .Values.review.proxyPodLabels | nindent 14 }}
+      {{- end }}
+    {{- end }}
   egress:
     - ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
     - ports: [{ port: 443, protocol: TCP }]

@@ -6,10 +6,18 @@
 // for one request, in memory.
 //
 // config: { listen: '127.0.0.1:8787', upstreams: { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com' },
-//           policy: 'flag' | 'block', terms, categories, detectors: [...], audit: '/path/audit.jsonl' | null }
+//           policy: 'flag' | 'block' | 'review', terms, categories, detectors: [...], audit: '/path/audit.jsonl' | null,
+//           decisions: '/path/decisions.json', holdMinutes: 30 }
+//
+// Under 'review', a request with a value found on thin evidence is held: the client gets 422 with a review id, a
+// reviewer decides each value on the admin page (hide it, or leave it as written), and the decision joins the firm's
+// word list, so the resent request, and every later one with that value, goes through. Held requests and their
+// values live in memory only, for holdMinutes; decisions are written to the decisions file (as sensitive as the word
+// list it extends).
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { scrub, restore, weakIds } from './node.js';
 
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
@@ -17,13 +25,14 @@ const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
   let session, key = { version: 1, map: {} }, gate = 0;
+  const texts = [];
   const weak = new Set(), counts = {};
   const one = async (t) => {
     if (typeof t !== 'string' || !t.trim()) return t;
     const found = find ? await find(t) : [];
     if (found.failed?.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
     const r = scrub(t, { ...opts, session, found });
-    session = r.session; key = r.key; gate += r.gate.length;
+    session = r.session; key = r.key; gate += r.gate.length; texts.push(r.text);
     for (const id of weakIds(r)) weak.add(id);
     for (const [k, n] of Object.entries(r.counts)) counts[k] = (counts[k] ?? 0) + n;
     return r.text;
@@ -37,7 +46,7 @@ export async function scrubRequest(api, body, opts, find = null) {
   const out = structuredClone(body);
   if (api === 'anthropic' && out.system != null) out.system = await content(out.system);
   for (const m of out.messages ?? []) m.content = await content(m.content);
-  return { body: out, key, weak: [...weak], counts, gate };
+  return { body: out, key, weak: [...weak], counts, gate, texts };
 }
 
 /** Is any real value still in what goes out? The last check before a request leaves; true means refuse. */
@@ -113,24 +122,41 @@ async function pipeStream(api, upstream, res, key) {
 
 export function createGateway(config = {}) {
   const up = { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', ...config.upstreams };
-  const policyHash = createHash('sha256').update(JSON.stringify({ policy: config.policy, terms: config.terms, categories: config.categories })).digest('hex').slice(0, 16);
+  const decisions = config.decisions && existsSync(config.decisions) ? JSON.parse(readFileSync(config.decisions, 'utf8')) : { hide: [], keep: [] };
+  const opts = () => ({ terms: [config.terms ?? '', ...decisions.hide.map((d) => `${d.value} = ${d.type}`)].join('\n'), categories: config.categories, keep: decisions.keep.map((d) => d.value) });
+  const held = new Map(); // review id → { at, api, model, items: [{ id, type, value, context }] }
+  const policyHash = () => createHash('sha256').update(JSON.stringify({ policy: config.policy, terms: config.terms, categories: config.categories, decisions })).digest('hex').slice(0, 16);
   const audit = (e) => {
-    const line = JSON.stringify({ at: new Date().toISOString(), policy: config.policy ?? 'flag', policyHash, ...e });
+    const line = JSON.stringify({ at: new Date().toISOString(), policy: config.policy ?? 'flag', policyHash: policyHash(), ...e });
     if (config.audit) appendFileSync(config.audit, line + '\n', { mode: 0o600 }); else if (config.audit !== null) process.stderr.write(line + '\n');
   };
   const fail = (res, code, message) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { type: 'agent_obf', message } })); };
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const t0 = Date.now();
     const api = req.url.startsWith('/v1/chat/completions') ? 'openai' : req.url.startsWith('/v1/messages') ? 'anthropic' : null;
     if (req.method !== 'POST' || !api) return fail(res, 404, 'agent-obf gateway: POST /v1/chat/completions (OpenAI) or /v1/messages (Anthropic)');
     let body;
     try { const chunks = []; for await (const c of req) chunks.push(c); body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return fail(res, 400, 'the request body is not JSON'); }
     let s;
-    try { s = await scrubRequest(api, body, { terms: config.terms, categories: config.categories }, config.find); } catch (e) { audit({ api, outcome: 'error', error: e.message }); return fail(res, 500, `could not scrub the request, so it was not sent: ${e.message}`); }
+    try { s = await scrubRequest(api, body, opts(), config.find); } catch (e) { audit({ api, outcome: 'error', error: e.message }); return fail(res, 500, `could not scrub the request, so it was not sent: ${e.message}`); }
     if (config.policy === 'block' && s.weak.length) {
       audit({ api, model: body.model, outcome: 'held', counts: s.counts, weak: s.weak.length });
       return fail(res, 422, `held under the firm's policy: ${s.weak.length} value(s) were found on thin evidence (${s.weak.join(', ')}). Add them to the word list or mark them as kept, then resend.`);
+    }
+    if (config.policy === 'review' && s.weak.length) {
+      const id = randomBytes(6).toString('hex');
+      // the reviewer sees each value with the scrubbed text around its first mention
+      const items = s.weak.map((w) => {
+        const t = s.texts.find((x) => x.includes(`[${w}]`)) ?? '';
+        const at = t.indexOf(`[${w}]`);
+        return { id: w, type: w.replace(/_\d+$/, ''), value: s.key.map[w], context: at < 0 ? '' : t.slice(Math.max(0, at - 90), at + w.length + 92) };
+      });
+      held.set(id, { at: Date.now(), api, model: body.model, items });
+      setTimeout(() => held.delete(id), (config.holdMinutes ?? 30) * 60_000).unref();
+      audit({ api, model: body.model, outcome: 'held-for-review', review: id, counts: s.counts, weak: s.weak.length });
+      res.writeHead(422, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { type: 'agent_obf_held', review_id: id, message: `held for review (${id}): ${s.weak.length} value(s) were found on thin evidence. Send it again once a reviewer has cleared it.` } }));
     }
     if (leaks(s.body, s.key)) { audit({ api, outcome: 'refused-leak' }); return fail(res, 500, 'a known value was still in the scrubbed request, so it was not sent'); }
     const headers = {};
@@ -150,4 +176,21 @@ export function createGateway(config = {}) {
     res.writeHead(upstream.status, { 'content-type': type || 'application/json' });
     res.end(out);
   });
+
+  /** A reviewer's decision on a held request: { values: { '<id>': 'hide' | 'keep' } }. Every value must be decided. */
+  server.review = (id, values, reviewer) => {
+    const h = held.get(id);
+    if (!h) throw new Error('no such held request (it may have expired)');
+    for (const it of h.items) if (!['hide', 'keep'].includes(values?.[it.id])) throw new Error(`decide every value: ${it.id} has no decision`);
+    for (const it of h.items) {
+      const list = values[it.id] === 'hide' ? decisions.hide : decisions.keep;
+      if (!list.some((d) => d.value === it.value)) list.push({ value: it.value, type: it.type, by: reviewer, at: new Date().toISOString() });
+    }
+    if (config.decisions) writeFileSync(config.decisions, JSON.stringify(decisions, null, 1) + '\n', { mode: 0o600 });
+    held.delete(id);
+    const n = Object.values(values);
+    audit({ outcome: 'reviewed', review: id, reviewer, hide: n.filter((x) => x === 'hide').length, keep: n.filter((x) => x === 'keep').length });
+  };
+  server.held = () => [...held].map(([id, h]) => ({ id, ...h }));
+  return server;
 }

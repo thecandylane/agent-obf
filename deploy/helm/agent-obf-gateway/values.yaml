@@ -7,13 +7,25 @@ replicas: 2
 # The gateway's config file (see src/gateway.js). Clients send their own API keys; the gateway holds none.
 config:
   listen: "0.0.0.0:8787"
-  policy: flag            # or block: requests with a value found on thin evidence are held (HTTP 422)
+  policy: flag            # block: a request with a value found on thin evidence is refused (HTTP 422)
+                          # review: it is held for a reviewer on the review page (see review below)
   upstreams:
     openai: https://api.openai.com
     anthropic: https://api.anthropic.com
   categories: {}
   detectors: []           # e.g. [gliner-pii]; needs models.claim
   terms: ""               # the firm's words, one a line, "Name = ORG"
+
+# The review page, used when config.policy is review. Held requests live in one pod's memory, so review needs
+# replicas: 1. Decisions (the firm's growing word list) are written to decisionsClaim, a writable volume.
+review:
+  auth: proxy             # proxy: an OIDC proxy (oauth2-proxy) in front sends X-Forwarded-Email
+                          # token: a shared token from tokenSecret (key "token")
+  tokenSecret: ""
+  proxyPodLabels:         # in proxy mode, only these pods may reach the review port
+    app.kubernetes.io/name: oauth2-proxy
+  decisionsClaim: ""
+  port: 8788
 
 # A read-only volume holding pulled model weights (agent-obf models pull gliner-pii, with AGENT_OBF_MODELS set
 # to the volume's mount). Leave empty for rules only.

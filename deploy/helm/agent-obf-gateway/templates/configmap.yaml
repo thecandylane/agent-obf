@@ -4,4 +4,10 @@ metadata:
   name: {{ include "gw.name" . }}
   labels: {{- include "gw.labels" . | nindent 4 }}
 data:
-  gateway.json: {{ .Values.config | toJson | quote }}
+  {{- $cfg := deepCopy .Values.config }}
+  {{- if eq .Values.config.policy "review" }}
+  {{- $_ := set $cfg "admin" (printf "0.0.0.0:%v" .Values.review.port) }}
+  {{- $_ := set $cfg "decisions" "/data/decisions.json" }}
+  {{- if eq .Values.review.auth "proxy" }}{{ $_ := set $cfg "adminAuth" "proxy" }}{{ end }}
+  {{- end }}
+  gateway.json: {{ $cfg | toJson | quote }}

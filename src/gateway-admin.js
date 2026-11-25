@@ -1,0 +1,105 @@
+// The gateway's review page: held requests, each value with the scrubbed text around it, hide or leave as written.
+// It listens on its own address (config.admin, default 127.0.0.1:8788), never on the gateway's.
+//
+// Who may review:
+//   adminToken (or AGENT_OBF_ADMIN_TOKEN)  a shared bearer token, typed into the page; for a small firm
+//   adminAuth: 'proxy'                     an OIDC proxy in front (oauth2-proxy): the reviewer is X-Forwarded-Email,
+//                                          so the admin port must be reachable only through that proxy
+//   neither                                loopback only, the reviewer is "local"
+// Values come from staff prompts, so the page only ever sets them as text, and its CSP allows no inline script.
+import { createServer } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-obf review</title><style>
+:root{--bg:#f4f6f8;--panel:#fff;--ink:#1d2530;--muted:#5b6673;--line:#d5dbe1;--accent:#11734b;--mark:#fdf0d2}
+@media (prefers-color-scheme:dark){:root{--bg:#12171c;--panel:#192028;--ink:#e3e8ee;--muted:#9aa6b2;--line:#2e3842;--accent:#4fd08f;--mark:#3a2c0e;color-scheme:dark}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;max-width:860px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.muted{color:var(--muted);font-size:13px} code,.ctx{font:13px/1.5 ui-monospace,Menlo,monospace} .ctx{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
+mark{background:var(--mark);color:inherit;padding:0 2px} button{font:inherit;padding:5px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--panel);cursor:pointer}
+label{margin-right:14px} .val{font-weight:600}
+</style></head><body><h1>Held for review</h1>
+<p class="muted">Each value below was found on thin evidence. Hide it, or leave it as written. Your choice joins the firm's word list, so the person who sent it can send it again, and the same value is not held next time.</p>
+<p id="auth" hidden><input id="token" type="password" placeholder="Review token" aria-label="Review token"> <button id="go">Open</button></p>
+<p id="status" role="status" class="muted"></p><div id="list"></div><script src="admin.js"></script></body></html>`;
+
+const SCRIPT = `
+const $ = (id) => document.getElementById(id);
+let token = ''; try { token = sessionStorage.getItem('agent-obf-token') || ''; } catch {}
+const call = async (path, init = {}) => {
+  const r = await fetch(path, { ...init, headers: { 'x-agent-obf': 'review', 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
+  if (r.status === 401) { $('auth').hidden = false; throw new Error('Enter the review token.'); }
+  const body = await r.json(); if (!r.ok) throw new Error(body.error || r.statusText); return body;
+};
+const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
+function context(text, id) {
+  const p = el('p', null, 'ctx'); const at = text.indexOf('[' + id + ']');
+  if (at < 0) { p.textContent = text; return p; }
+  p.append(text.slice(0, at), el('mark', '[' + id + ']'), text.slice(at + id.length + 2)); return p;
+}
+async function load() {
+  $('status').textContent = 'Loading…';
+  try {
+    const { held } = await call('api/held'); $('list').replaceChildren();
+    $('status').textContent = held.length ? held.length + ' held request(s).' : 'Nothing is held.';
+    for (const h of held) {
+      const card = el('div', null, 'card'); card.append(el('p', new Date(h.at).toLocaleString() + ' · ' + (h.model || h.api), 'muted'));
+      for (const it of h.items) {
+        const row = el('div'); const v = el('p'); v.append(el('span', it.value, 'val'), ' ', el('code', it.id));
+        row.append(v, context(it.context, it.id));
+        for (const [val, label] of [['hide', 'Hide it'], ['keep', 'Leave it as written']]) {
+          const l = el('label'); const r = el('input'); r.type = 'radio'; r.name = h.id + ':' + it.id; r.value = val; l.append(r, ' ' + label); row.append(l);
+        }
+        card.append(row);
+      }
+      const b = el('button', 'Decide'); b.onclick = async () => {
+        const values = {}; for (const it of h.items) { const c = card.querySelector('input[name="' + CSS.escape(h.id + ':' + it.id) + '"]:checked'); if (c) values[it.id] = c.value; }
+        try { await call('api/held/' + h.id, { method: 'POST', body: JSON.stringify({ values }) }); load(); } catch (e) { $('status').textContent = e.message; }
+      };
+      card.append(b); $('list').append(card);
+    }
+  } catch (e) { $('status').textContent = e.message; }
+}
+$('go').onclick = () => { token = $('token').value; try { sessionStorage.setItem('agent-obf-token', token); } catch {} $('auth').hidden = true; load(); };
+load();`;
+
+const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
+
+export function createAdmin(gateway, config = {}) {
+  const token = config.adminToken ?? process.env.AGENT_OBF_ADMIN_TOKEN;
+  const [host] = (config.admin ?? '127.0.0.1:8788').split(':');
+  if (!token && config.adminAuth !== 'proxy' && !['127.0.0.1', 'localhost', '::1'].includes(host))
+    throw new Error('the review page listens beyond this machine: set adminToken (or AGENT_OBF_ADMIN_TOKEN), or adminAuth: "proxy" behind an OIDC proxy');
+  const send = (res, code, type, body) => {
+    res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" });
+    res.end(body);
+  };
+  const json = (res, code, obj) => send(res, code, 'application/json', JSON.stringify(obj));
+  return createServer(async (req, res) => {
+    const path = new URL(req.url, 'http://x').pathname;
+    if (req.method === 'GET' && path === '/') return send(res, 200, 'text/html; charset=utf-8', PAGE);
+    if (req.method === 'GET' && path === '/admin.js') return send(res, 200, 'text/javascript', SCRIPT);
+    if (!path.startsWith('/api/')) return json(res, 404, { error: 'not found' });
+    // the reviewer, by the configured rule
+    let reviewer = 'local';
+    if (config.adminAuth === 'proxy') {
+      reviewer = req.headers['x-forwarded-email'];
+      if (!reviewer) return json(res, 401, { error: 'no signed-in reviewer (expected X-Forwarded-Email from the OIDC proxy)' });
+    } else if (token) {
+      if (!same(req.headers.authorization ?? '', `Bearer ${token}`)) return json(res, 401, { error: 'wrong or missing token' });
+      reviewer = 'token';
+    }
+    // a custom header a cross-site form cannot send (CSRF), on every API call
+    if (req.headers['x-agent-obf'] !== 'review') return json(res, 403, { error: 'missing x-agent-obf header' });
+    if (req.method === 'GET' && path === '/api/held') return json(res, 200, { held: gateway.held() });
+    const m = path.match(/^\/api\/held\/([0-9a-f]{12})$/);
+    if (req.method === 'POST' && m) {
+      let body;
+      try { const c = []; for await (const x of req) c.push(x); body = JSON.parse(Buffer.concat(c).toString('utf8')); } catch { return json(res, 400, { error: 'not JSON' }); }
+      try { gateway.review(m[1], body.values, reviewer); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    return json(res, 404, { error: 'not found' });
+  });
+}
