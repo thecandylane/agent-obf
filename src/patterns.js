@@ -61,7 +61,7 @@ const R = (src, flags = '') => new RegExp(src, `dgu${flags}`);
 // --- credentials: ref-radar's secrets.ts rules (round 83), ported as they are -----------------------------------------
 const START = String.raw`(?<![A-Za-z0-9])`;
 const NOT_A_VALUE = String.raw`(?!\$[{(]|\$(?!(?:[A-Za-z0-9]*_)*(?:[A-Za-z0-9]*\d[A-Za-z]+\d|(?=[A-Za-z0-9]*[A-Za-z])(?:[A-Za-z]*\d){4}))[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9!@#$%^&*_~.+/=-])|process\.env|os\.environ|env\.|<|\{\{|\[redacted)`;
-const NAME = String.raw`(?:[\w.-]{0,60}?(?:password|passwd|passphrase|pwd|secrets?|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|key[_-]base|credentials?)|(?:[\w.-]{0,60}?[_.-])?pass)`;
+const NAME = String.raw`(?:[\w.-]{0,60}?(?:password|passwd|passphrase|pwd|secrets?|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|key[_-]base|credentials?|(?:account|shared[_ ]?access)[_ ]?key)|(?:[\w.-]{0,60}?[_.-])?pass)`;
 const QUOTED = String.raw`(?<q>["'\x60])${NOT_A_VALUE}(?:(?!\k<q>)[^\n])*\k<q>`;
 const VALUE = String.raw`(?:${QUOTED}|${NOT_A_VALUE}(?![|>][-+0-9]*[ \t]*(?:\n|$))[^\s"'\x60,;]+)`;
 const SECRETS = [
@@ -78,6 +78,14 @@ const SECRETS = [
   new RegExp(String.raw`${START}tskey-[a-z]+-[A-Za-z0-9-]{16,}`, 'dg'),
   new RegExp(String.raw`${START}hf_[A-Za-z0-9]{30,}`, 'dg'),
   new RegExp(String.raw`${START}glpat-[A-Za-z0-9_-]{20,}`, 'dg'),
+  // more providers' prefixed tokens (formats as gitleaks' rules describe them)
+  new RegExp(String.raw`${START}(?:shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32}|do[opr]_v1_[a-f0-9]{64}|sbp_[a-f0-9]{40}|NRAK-[A-Z0-9]{27}|key-[a-f0-9]{32}|AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})(?![A-Za-z0-9])`, 'dgi'),
+  // password hashes (bcrypt, crypt, htpasswd, argon2): crackable offline, so as bad as the password
+  /(?<![\w$])\$(?:2[abxy]|apr1|1|5|6|y|argon2(?:id|i|d)?)\$[^\s:"'`]{8,}/dg,
+  // curl -u user:password, --user user:password
+  /(?<=(?:^|\s)(?:-u|--user)[ \t]+["']?[^\s:"']{1,64}:)(?<v>[^\s"']+)/dg,
+  // a wallet's recovery words: 12 to 24 lower-case words after the label
+  /\b(?:seed|recovery|mnemonic|backup|secret)[ \t]+(?:phrase|words)[^\n:=]{0,20}?(?:is|:|=)[ \t]*["']?(?<v>[a-z]{3,8}(?:[ \t]+[a-z]{3,8}){11,23})/dgi,
   /(?<=\baws[^\n]{0,60}?)(?<![A-Za-z0-9/+])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/dgi,
   new RegExp(String.raw`${START}Bearer[ \t]+(?<v>${NOT_A_VALUE}[A-Za-z0-9._~+/-]{20,}=*)`, 'dg'),
   new RegExp(String.raw`${START}Authorization["']?[ \t]*[:=][ \t]*["']?(?:Basic|Token)[ \t]+(?<v>${NOT_A_VALUE}[A-Za-z0-9._~+/-]+=*)`, 'dgi'),
@@ -133,6 +141,8 @@ export const DETECTORS = [
   ['PLACE', 'address', R(String.raw`${B}(?:[\p{Lu}][\p{L}'.-]+\s){1,3}(?:County|Parish|Borough|Township)\b`)],
 
   // network
+  // internal host names: they map a firm's network for whoever reads them
+  ['DOMAIN', 'network', R(String.raw`(?<![\p{L}\p{N}@._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:internal|corp|local|lan|intranet|intra|private|home\.arpa)(?![\p{L}\p{N}_-]|\.[a-z])`, 'i')],
   ['IP', 'network', R(String.raw`(?<![\p{L}\p{N}_.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\p{L}\p{N}_]|\.\d)`)],
   ['IP', 'network', R(String.raw`(?<![\p{L}\p{N}_:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\p{L}\p{N}_:])`, 'i'),
     (m) => /::|[a-f]/i.test(m[0]) && (m[0].match(/:/g) || []).length >= 2 && /[0-9a-f]{3}/i.test(m[0])],

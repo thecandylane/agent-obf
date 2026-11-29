@@ -29,7 +29,8 @@ const LEGAL_FORM = /(?:[,\s]+(?:inc|incorporated|llc|l\.l\.c|ltd|limited|corp|co
 
 function canonical(type, value) {
   if (type === 'ORG') return `w:${key(value.replace(/['’]s\b/gi, '').replace(LEGAL_FORM, ''))}`;
-  if (type === 'EMAIL' || type === 'URL' || type === 'DOMAIN' || type === 'SECRET') return `${type}:${value.trim().toLowerCase()}`;
+  if (type === 'SECRET') return `SECRET:${value.trim()}`; // case matters: two tokens that differ only in case are two secrets
+  if (type === 'EMAIL' || type === 'URL' || type === 'DOMAIN') return `${type}:${value.trim().toLowerCase()}`;
   if (NUMERIC.has(type)) return `#${key(value)}`; // the same number is one entity whatever it was taken for
   return `w:${key(value.replace(/['’]s\b/gi, ''))}`; // words: Teche Consulting, TECHE CONSULTING, teche-consulting and Teche Consulting's are one
 }
