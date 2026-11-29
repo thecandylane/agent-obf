@@ -20,7 +20,16 @@ const CONFUSABLE = new Map(
     }),
 );
 
+import { LETTERS, DIGITS as DIGIT_LIKE } from './confusables.js';
+
+// Unicode's own look-alike list (confusables.txt, UTS #39) for everything the hand table above does not name: a
+// Coptic Ⲏ reads as H. Letters drawn like digits (Cyrillic З for 3) are kept apart: they only count inside numbers.
+const UNICODE_LETTER = new Map(LETTERS.split(' ').map((e) => [parseInt(e.slice(0, -1), 36), e.slice(-1)]));
+export const LOOKS_LIKE_DIGIT = new Map(DIGIT_LIKE.split(' ').map((e) => [parseInt(e.slice(0, -1), 36), e.slice(-1)]));
+
 const IGNORABLE = /^\p{Default_Ignorable_Code_Point}$/u;
+// blanks that are not spaces to Unicode but render as one: Braille blank, the Hangul fillers
+const BLANK = new Set([0x2800, 0x3164, 0xffa0, 0x115f, 0x1160]);
 const DASH = /^[‐-―−﹘﹣－⁃]$/u;
 const SPACE = /^[\p{Zs}\t]$/u;
 
@@ -43,13 +52,13 @@ function digit(cp) {
 /** One character folded: '' for an invisible one, else its plain Latin, ASCII-digit, '-' or ' ' form. Case is kept. */
 export function foldChar(ch) {
   if (ch < '\x80') return ch === '\t' ? ' ' : ch;
-  if (IGNORABLE.test(ch)) return '';
+  if (IGNORABLE.test(ch) || BLANK.has(ch.codePointAt(0))) return '';
   if (DASH.test(ch)) return '-';
   if (SPACE.test(ch)) return ' ';
   const cp = ch.codePointAt(0);
   const d = digit(cp);
   if (d) return d;
-  return [...ch.normalize('NFKC')].map((c) => CONFUSABLE.get(c.codePointAt(0)) ?? digit(c.codePointAt(0)) ?? c).join('')
+  return [...ch.normalize('NFKC')].map((c) => { const p = c.codePointAt(0); return p < 0x80 ? c : CONFUSABLE.get(p) ?? digit(p) ?? UNICODE_LETTER.get(p) ?? c; }).join('')
     .normalize('NFKD').replace(/\p{M}/gu, ''); // accents off: José reads as Jose
 }
 
@@ -79,3 +88,18 @@ export function span(f, a, b) {
 
 /** A value folded for comparing: lower case, letters and digits only. */
 export const key = (s) => fold(s).folded.toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+// In a number, letters drawn like digits read as those digits: ЗЗ7-555-0142, l23-45-6789, 447l92O385. Only a run
+// that is mostly digits already counts, so words are left alone. Same length as the fold, so spans map one to one.
+const ASCII_DIGIT_LIKE = { O: '0', o: '0', I: '1', l: '1', '|': '1', B: '8' };
+const UNIT = `[0-9OoIlB|${[...LOOKS_LIKE_DIGIT.keys()].map((c) => String.fromCodePoint(c).replace(/[\\\]^-]/g, '\\$&')).join('')}]`;
+const NUMBERISH = new RegExp(`(?<![\\p{L}\\p{N}])${UNIT}(?:[\\s.()\\/_-]{0,2}${UNIT}){5,}(?![\\p{L}\\p{N}])`, 'gu');
+export function digitFold(folded) {
+  return folded.replace(NUMBERISH, (run) => {
+    const units = [...run.replace(/[\s.()\/_-]/g, '')];
+    const real = units.filter((c) => c >= '0' && c <= '9').length;
+    const like = (c) => ASCII_DIGIT_LIKE[c] ?? LOOKS_LIKE_DIGIT.get(c.codePointAt(0));
+    if (real < 4 || real + units.filter(like).length !== units.length || real / units.length < 0.6) return run;
+    return [...run].map((c) => (c >= '0' && c <= '9' ? c : like(c) ?? c)).join('');
+  });
+}

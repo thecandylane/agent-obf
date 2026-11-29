@@ -3,7 +3,7 @@
 // every number is looked for again in the output, through the same folding, and replaced if it survived (the leak gate).
 // restore(): put the real values back into an answer that uses the placeholders. The key never leaves the caller.
 
-import { fold, span, key } from './fold.js';
+import { fold, span, key, digitFold } from './fold.js';
 import { CATEGORIES, detectPatterns } from './patterns.js';
 import { detectNames, detectHandles, nameParts, isNamePart, beforePlace } from './names.js';
 import { termMatcher, parseTermList } from './terms.js';
@@ -143,14 +143,45 @@ function findWords(f, list) {
  *   session: the `session` a previous scrub returned, so placeholders stay the same across a session's documents
  * Returns { text, spans, entities, key, gate, residual, counts, session }.
  */
+// Encoded text a model can read back: HTML entities, percent-encoding, \u escapes and base64. Each run is decoded and
+// checked like any text; if the decoded form holds a value, the whole encoded run is replaced.
+const ENCODED = [
+  [/(?:&#(?:x[0-9a-f]{1,6}|\d{1,7});|&[a-z]{2,8};){3,}/gi, (s) => s.replace(/&#(x[0-9a-f]+|\d+);|&([a-z]+);/gi, (m, n, w) => n ? String.fromCodePoint(n[0] === 'x' || n[0] === 'X' ? parseInt(n.slice(1), 16) : +n) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' })[w.toLowerCase()] ?? m)],
+  [/(?:[A-Za-z0-9._~+-]*%[0-9a-f]{2})+[A-Za-z0-9._~+-]*/gi, (s) => decodeURIComponent(s.replace(/\+/g, ' '))],
+  [/(?:[^\s"'\\]*\\(?:u[0-9a-f]{4}|x[0-9a-f]{2})){2,}[^\s"'\\]*/gi, (s) => s.replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, (m, u, x) => String.fromCharCode(parseInt(u ?? x, 16)))],
+  [/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,}={0,2}(?![A-Za-z0-9+/=_-])/g, (s) => {
+    const t = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0)));
+    return /^[\p{L}\p{N}\p{P}\p{S}\p{Zs}\n\r\t]{6,}$/u.test(t) ? t : ''; // only text decodes count
+  }],
+];
+function encodedSpans(text, opts) {
+  const out = [];
+  for (const [re, decode] of ENCODED) {
+    for (const m of text.matchAll(re)) {
+      let plain;
+      try { plain = decode(m[0]); } catch { continue; }
+      if (!plain || plain === m[0]) continue;
+      const inner = scrub(plain, { ...opts, session: undefined, decoded: true });
+      if (!inner.spans.length) continue;
+      const top = inner.spans.reduce((a, b) => ((PRIORITY[b.type] ?? 0) > (PRIORITY[a.type] ?? 0) ? b : a));
+      out.push({ start: m.index, end: m.index + m[0].length, type: top.type, category: top.category ?? 'secrets', source: 'encoded' });
+    }
+  }
+  return out;
+}
+
 export function scrub(text, opts = {}) {
   const on = Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, opts.categories?.[k] ?? v.on]));
   const keep = new Set(opts.keep ?? []);
   const terms = Array.isArray(opts.terms) ? opts.terms : parseTermList(opts.terms);
   const f = fold(text);
 
+  // numbers written with letters drawn like digits (ЗЗ7-555-0142, l23-45-6789): the number rules run again on a copy
+  // where those letters read as digits; only number-shaped findings are taken from it
+  const fd = { ...f, folded: digitFold(f.folded) };
   let spans = [
     ...detectPatterns(f, on, span),
+    ...(fd.folded === f.folded ? [] : detectPatterns(fd, on, span).filter((s) => NUMERIC.has(s.type) || s.type === 'SECRET')),
     ...detectNames(f, on, span),
     ...detectHandles(f, on, span),
     ...detectStructured(f, on, span),
@@ -161,6 +192,7 @@ export function scrub(text, opts = {}) {
       .filter((v) => v.trim().length >= 2).map((v) => ({ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }))), fold)(f, span),
     ...termMatcher((opts.found ?? []).filter((x) => x?.text && x.text.trim().length >= 2)
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
+    ...(opts.decoded ? [] : encodedSpans(text, opts)),
   ];
   for (const s of spans) s.entity ??= canonical(s.type, text.slice(s.start, s.end));
 
@@ -254,16 +286,26 @@ function leakPass(out, entities, aliases, keep) {
   }
   for (const a of aliases) if (entities.has(a.entity)) needles.push(a);
   let hits = findWords(f, needles);
-  // numbers: the same digits with any spacing or punctuation between them
+  // numbers: the same digits with any spacing or punctuation between them. One scan of the text's digit runs, then
+  // a substring search per value in each run, so the work stays linear in the text (a regex per value was not).
+  const nums = [];
   for (const e of entities.values()) {
     if (!NUMERIC.has(e.type) && e.type !== 'DOB' && e.type !== 'ADDRESS') continue;
-    for (const v of e.values) {
-      const d = digitsOf(v);
-      if (d.length < 6) continue;
-      const re = new RegExp(`(?<!\\d)${d.split('').join('[\\s.()/-]{0,2}')}(?!\\d)`, 'gd');
-      for (const m of f.folded.matchAll(re)) {
-        const [start, end] = span(f, m.indices[0][0], m.indices[0][1]);
-        hits.push({ start, end, type: e.type, entity: e.key });
+    for (const v of e.values) { const d = digitsOf(v); if (d.length >= 6) nums.push([d, e]); }
+  }
+  if (nums.length) {
+    for (const m of digitFold(f.folded).matchAll(/\d(?:[\s.()\/-]{0,2}\d)*/g)) {
+      const at = []; // folded offset of each digit in the run
+      for (let i = 0; i < m[0].length; i++) if (m[0][i] >= '0' && m[0][i] <= '9') at.push(m.index + i);
+      const run = m[0].replace(/\D/g, '');
+      // a value may start or end inside a run only where a separator sits (the digits must stand on their own)
+      const edge = (k) => k === 0 || k === at.length || at[k] - at[k - 1] > 1;
+      for (const [d, e] of nums) {
+        for (let k = run.indexOf(d); k !== -1; k = run.indexOf(d, k + 1)) {
+          if (!edge(k) || !edge(k + d.length)) continue;
+          const [start, end] = span(f, at[k], at[k + d.length - 1] + 1);
+          hits.push({ start, end, type: e.type, entity: e.key });
+        }
       }
     }
   }
@@ -286,12 +328,30 @@ function leakPass(out, entities, aliases, keep) {
  * Put the real values back. Placeholders are found as written ([PERSON_1]) and as a model may rewrite them
  * (PERSON_1, Person_1, [person 1], PERSON-1); only ids in the key are replaced.
  */
-export function restore(answer, keyObj) {
+// Where a restored value would leave the reader's screen: a link or image address (Markdown or HTML), a bare URL.
+// A model that writes ![x](https://site/p?n=[PERSON_1]) would have the reader's app fetch the real name; there the
+// placeholder stays as written. The link's visible text is still restored.
+const LINK_ZONES = [
+  /\]\([^)\s]*(?:\s+"[^"]*")?\)/g, // Markdown [text](address) and ![alt](address)
+  /\]\([^)\s]*$/g, // ... still open at the end of what has streamed so far
+  /^\s{0,3}\[[^\]]+\]:\s*\S+/gm, // Markdown reference definitions
+  /<(?:https?|ftp|mailto|data):[^>\s]*>/gi, // autolinks
+  /\b(?:src|href|action|formaction|srcset|poster|background|data|ping|xlink:href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, // HTML attributes
+  /\b(?:https?|ftp|wss?|data|javascript):[^\s<>"'`]+/gi, // bare addresses
+];
+
+// `before`: the raw text just before this piece, when an answer is restored as it streams, so a link opened in an
+// earlier piece still counts.
+export function restore(answer, keyObj, { links = false, before = '' } = {}) {
   const map = keyObj?.map ?? keyObj ?? {};
   const ids = new Set(Object.keys(map));
-  return String(answer).replace(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g, (m, type, n) => {
+  const text = String(answer);
+  const whole = before + text;
+  const zones = links ? [] : LINK_ZONES.flatMap((re) => [...whole.matchAll(re)].map((m) => [m.index - before.length, m.index + m[0].length - before.length]));
+  return text.replace(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g, (m, type, n, at) => {
     const id = `${type.toUpperCase()}_${n}`;
-    return ids.has(id) ? map[id] : m;
+    if (!ids.has(id) || zones.some(([a, b]) => at >= a && at < b)) return m;
+    return map[id];
   });
 }
 

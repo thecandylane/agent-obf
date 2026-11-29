@@ -109,7 +109,7 @@ export const DETECTORS = [
   ['HANDLE', 'contact', R(String.raw`(?<![\p{L}\p{N}_.@])@[A-Za-z0-9_]{3,30}${E}`)],
 
   // government
-  ['SSN', 'gov', R(String.raw`(?<![\p{L}\p{N}_-])\d{3}([\s-])\d{2}\1\d{4}(?![\p{L}\p{N}_-])`)],
+  ['SSN', 'gov', R(String.raw`(?<![\p{L}\p{N}_.\/-])\d{3}([\s._\/-])\d{2}\1\d{4}(?![\p{L}\p{N}_\/-]|\.\d)`)],
   ['SSN', 'gov', R(String.raw`(?:ssn|social security(?:\s+(?:number|no\.?|#))?|itin|tin|taxpayer id(?:entification)?(?:\s+number)?)\b[^\n\d]{0,20}(?<v>\d{9})${E}`, 'i')],
   ['TAX_ID', 'gov', R(String.raw`(?<![\p{L}\p{N}_-])\d{2}-\d{7}(?![\p{L}\p{N}_-])`)],
   ['PASSPORT', 'gov', R(String.raw`passport\b[^\n]{0,25}?(?<v>[A-Z0-9]{6,9})${E}`, 'i'), (m) => /\d/.test(m.groups.v)],
@@ -129,6 +129,8 @@ export const DETECTORS = [
   ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_./-])(?=[A-Za-z0-9]*[A-Za-z])(?=(?:[A-Za-z]*\d){4})[A-Za-z0-9]{6,30}(?![\p{L}\p{N}_/-]|\.\d)`),
     (m) => !/^(?:FY|CY|Q[1-4]|H[12]|19|20)\d+$|^(?:19|20)\d\d(?:Q[1-4]|H[12]|M\d\d?)$|^Q[1-4](?:FY|CY)?\d{2,4}$|^\d+(?:st|nd|rd|th|s|k|m|bn|mm|kg|km|px|ms|gb|mb|tb)$/i.test(m[0]) && !/^[a-f0-9]{32,}$/i.test(m[0])],
   ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_$€£¥.,/-])\d{9,}(?![\p{L}\p{N}_%/-]|[.,]\d)`)],
+  // the same long number written in groups: 4471-920-385, 4471 920 385, 4471_920_385 (9 to 19 digits)
+  ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_$€£¥.,\/-])\d{2,6}(?:([ _\/-])\d{2,6})(?:\1\d{2,6}){1,4}(?![\p{L}\p{N}_%\/-]|[.,]\d)`), (m) => { const n = digits(m[0]).length; return n >= 9 && n <= 19; }],
   // case and file numbers with a slash, after a label, and the rest of a list: "application no. 40593/04",
   // "nos. 31706/10 and 33088/10", "file nos. 2004/351 and 2004/352"
   ['ID', 'ids', R(String.raw`(?<=\b(?:nos?|numbers?|applications?|case|cases|file|files|docket|matter|ref|reference|claim)\.?\s[^\n]{0,48}?)(?<![\p{L}\p{N}/.-])\d{1,6}\/\d{2,4}(?![\p{L}\p{N}/-])`, 'i')],
