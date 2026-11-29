@@ -135,7 +135,11 @@ out.
 
 `agent-obf-gateway config.json` is an OpenAI- and Anthropic-compatible proxy. Point a client's base URL at it.
 
-- Every request is scrubbed before it leaves, and the answer is restored on the way back, streamed or not.
+- Every request is scrubbed before it leaves, and the answer is restored on the way back, streamed or not. That
+  covers text, tool results, tool inputs and tool-call arguments. Only `/v1/chat/completions`, `/v1/messages` and
+  `/v1/messages/count_tokens` are sent on.
+- An image, a PDF or a content type it does not know stops the request, since it cannot be scrubbed. Set
+  `"allowAttachments": true` to send images and files as they are.
 - It stores no keys. Chat APIs resend the whole conversation each turn, so each request is scrubbed in order and
   gets the same placeholders as the turn before. The key lives in memory for one request.
 - The audit log holds counts, outcome, timing and a hash of the policy, never values.
