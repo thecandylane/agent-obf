@@ -137,7 +137,13 @@ these APIs move.
 
 The review page runs as a sandboxed iframe in a host app.
 
-- The host names itself with `?parent=<origin>`; every message is checked against that origin.
+- The host names itself with `?parent=<origin>`; every message is checked against that origin. The claim counts only
+  when the browser agrees that origin is the page framing this one (`location.ancestorOrigins`, else
+  `document.referrer`, so the host must not frame it with `referrerpolicy="no-referrer"`), and when it is on the list
+  built in with `AGENT_OBF_EMBED_ORIGINS=https://app.example.com npm run build:web`. With no list, only a page on the
+  review page's own origin can embed it.
+- Serve `review.html` with `Content-Security-Policy: frame-ancestors <the host origins>` (a `<meta>` CSP cannot set
+  it), so no other site can frame it at all.
 - **Inbound** (`postMessage`): `agent-obf:load` (text) and `agent-obf:answer`. `?policy=block&lock=1` fixes
   the policy.
 - **Outbound:** `agent-obf:ready` and `agent-obf:scrubbed` (the scrubbed text). Restored text is shown in the frame

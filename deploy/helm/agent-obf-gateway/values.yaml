@@ -22,6 +22,9 @@ review:
   auth: proxy             # proxy: an OIDC proxy (oauth2-proxy) in front sends X-Forwarded-Email
                           # token: a shared token from tokenSecret (key "token")
   tokenSecret: ""
+  proxySecret: ""         # proxy mode: a Secret (key "secret") shared with the proxy, which sends it on every request
+                          # as X-Agent-Obf-Proxy-Secret. In oauth2-proxy's alpha config:
+                          #   injectRequestHeaders: [{ name: X-Agent-Obf-Proxy-Secret, values: [{ secretSource: { fromFile: /secret/secret } }] }]
   proxyPodLabels:         # in proxy mode, only these pods may reach the review port
     app.kubernetes.io/name: oauth2-proxy
   decisionsClaim: ""

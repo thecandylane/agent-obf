@@ -37,6 +37,7 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
             (each runs in its own thread; weights come from \`agent-obf models pull\`, never from the network)
   --model   also ask a local LLM (Ollama) what else identifies someone, e.g. qwen3:8b
   --ollama  Ollama's URL (default http://127.0.0.1:11434); only point it at a machine you trust
+  --allow-partial  write the result even when the model failed on some pieces (the rules alone checked those)
   --key     where the key (placeholder → real value) is written; default <file>.key.json, readable only by you
   --on/--off  categories: ${Object.entries(CATEGORIES).map(([k, v]) => `${k}${v.on ? '' : ' (off)'}`).join(', ')}
   --keep    a value to leave in (repeatable)
@@ -51,7 +52,7 @@ The key holds the real values: keep it, never send it with the scrubbed text.`;
 const argv = process.argv.slice(2);
 const cmd = argv.shift();
 const opts = { on: [], off: [], keep: [] };
-const FLAGS = ['--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages'];
+const FLAGS = ['--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages', '--allow-partial'];
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -159,7 +160,7 @@ if (cmd === 'table') {
   write(opts.out, csv);
   if (opts.report) writeFileSync(opts.report, JSON.stringify(report, null, 2) + '\n');
   process.stderr.write(`k=${report.achievedK} (asked ${report.k}) · ${report.rowsSuppressed} of ${report.rows} rows suppressed · ${report.cellsGeneralized} cells coarsened\n`
-    + `dropped: ${report.directColumns.map((c) => c.column).join(', ') || 'none'} · coarsened: ${report.quasiColumns.map((c) => `${c.column} (${c.level})`).join(', ') || 'none'}\n${report.warning}\n`);
+    + `dropped: ${report.directColumns.map((c) => c.column).join(', ') || 'none'} · scrubbed: ${report.scrubbedColumns.join(', ') || 'none'} · coarsened: ${report.quasiColumns.map((c) => `${c.column} (${c.level})`).join(', ') || 'none'}\n${report.warning}\n`);
   process.exit(report.achievedK >= report.k ? 0 : 1);
 }
 
@@ -269,6 +270,12 @@ if (opts.model) {
     found = await findWithModel(text, { model: opts.model, url: opts.ollama });
   } catch (e) {
     die(`the local model failed, nothing was written: ${e.message}`);
+  }
+  // a piece the model failed on was checked by the rules alone: less than was asked for
+  if (found.skipped) {
+    const m = `the local model failed on ${found.skipped} piece(s) of the text, so the rules alone checked them`;
+    if (!opts['allow-partial']) die(`${m}; nothing was written (--allow-partial writes it anyway)`);
+    process.stderr.write(`warning: ${m}\n`);
   }
 }
 if (opts.detectors) {

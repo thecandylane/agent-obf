@@ -38,6 +38,13 @@ with sync_playwright() as p:
     print('host received:', [g['type'] for g in got], '| key leaked to host?', any('Thibodeaux' in json.dumps(g) for g in got))
     print('scrubbed text:', [g for g in got if g['type'] == 'agent-obf:scrubbed'][0]['text'][:90])
     print('embed requests outside the two origins:', [u for u in reqs if '127.0.0.1:41' not in u])
+    # 3. a page that is not on the build's list of hosts frames it and names itself: no channel either way
+    open(sys.argv[1] + '/impostor.html', 'w').write('<!doctype html><iframe id="f" src="http://127.0.0.1:4190/review.html?parent=http://127.0.0.1:4192"></iframe>'
+      "<script>window.got=[];addEventListener('message',(e)=>{window.got.push(e.data);});setTimeout(()=>f.contentWindow.postMessage({type:'agent-obf:load',name:'Planted.txt',text:'Planted text'},'*'),800)</script>")
+    pg.goto('http://127.0.0.1:4192/impostor.html'); pg.wait_for_timeout(1500)
+    got = pg.evaluate('window.got'); planted = pg.frame_locator('#f').locator('#fname').inner_text()
+    assert got == [] and planted != 'Planted.txt', (got, planted)
+    print('impostor host received:', got, '| could load a document?', planted == 'Planted.txt')
     pg.goto('file://' + sys.argv[1] + '/review.html?sample=1'); pg.emulate_media(color_scheme='dark'); pg.set_viewport_size({'width': 400, 'height': 900})
     pg.wait_for_selector('#doc .chip'); pg.screenshot(path=sys.argv[1] + '/dark-phone.png')
     assert not pg.evaluate('document.documentElement.scrollWidth > innerWidth')

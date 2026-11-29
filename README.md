@@ -148,8 +148,9 @@ out.
   review page (its own port, 8788), sees each value with the scrubbed text around it, and chooses: hide it, or leave
   it as written. The choice joins the firm's word list, so the resent request goes through, and the same value is not
   held again. Held requests stay in memory for 30 minutes; decisions are written to a file at 0600.
-- The review page signs reviewers in through an OIDC proxy in front of it (oauth2-proxy's `X-Forwarded-Email`), or
-  with a shared token for a small firm. Without either, it only listens on the machine itself.
+- The review page signs reviewers in through an OIDC proxy in front of it (oauth2-proxy's `X-Forwarded-Email`,
+  believed only with the shared secret the proxy injects as `X-Agent-Obf-Proxy-Secret`), or with a shared token
+  for a small firm. Without either, it only listens on the machine itself.
 - A last check refuses to send a request that still contains any value it replaced.
 
 ```sh

@@ -41,8 +41,10 @@ addEventListener('paste', (e) => {
   if (!target) return;
   // a copy from some apps carries only HTML: its text is scrubbed the same way, and pasted as plain text
   const html = e.clipboardData?.getData('text/html');
-  const text = e.clipboardData?.getData('text/plain') || (html ? new DOMParser().parseFromString(html, 'text/html').body.textContent : '');
-  if (!text || !text.trim()) return;
+  // a blank plain flavour (one space) must not hide text the HTML flavour would paste
+  const plain = e.clipboardData?.getData('text/plain') ?? '';
+  const text = plain.trim() ? plain : html ? new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '' : '';
+  if (!text.trim()) return;
   // the page never sees the original: stop the event here, then type in what the extension returns
   e.preventDefault();
   e.stopImmediatePropagation();

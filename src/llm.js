@@ -53,6 +53,8 @@ export async function findWithModel(text, { model = 'qwen3:8b', url = 'http://12
     const res = await f(`${url.replace(/\/$/, '')}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
+      // a redirect would re-send the document to a host nobody named
+      redirect: 'error',
       signal,
       body: JSON.stringify({
         model,

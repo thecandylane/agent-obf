@@ -36,3 +36,17 @@ test('long text is cut at line ends into pieces the model can read whole', () =>
   assert.ok(parts.every((p) => p.length <= 500));
   assert.ok(parts.slice(1).every((p) => p.startsWith('\n')));
 });
+
+test('a redirect from the model URL is refused: the document never goes to the Location host', async () => {
+  const { createServer } = await import('node:http');
+  const listen = (s) => new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(s.address().port)));
+  let leaked = false;
+  const other = createServer((req, res) => { leaked = true; req.resume(); res.end(JSON.stringify({ message: { content: '{"items":[]}' } })); });
+  const otherPort = await listen(other);
+  const ollama = createServer((req, res) => { req.resume(); res.writeHead(307, { location: `http://127.0.0.1:${otherPort}/api/chat` }).end(); });
+  const port = await listen(ollama);
+  try {
+    await assert.rejects(findWithModel('Zephyrine Okonkwo', { url: `http://127.0.0.1:${port}` }));
+    assert.equal(leaked, false);
+  } finally { ollama.close(); other.close(); }
+});
