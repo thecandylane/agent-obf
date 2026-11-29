@@ -342,11 +342,15 @@ function leakPass(out, entities, aliases, keep) {
 // A model that writes ![x](https://site/p?n=[PERSON_1]) would have the reader's app fetch the real name; there the
 // placeholder stays as written. The link's visible text is still restored.
 const LINK_ZONES = [
-  /\]\([^)\s]*(?:\s+"[^"]*")?\)/g, // Markdown [text](address) and ![alt](address)
-  /\]\([^)\s]*$/g, // ... still open at the end of what has streamed so far
-  /^\s{0,3}\[[^\]]+\]:\s*\S+/gm, // Markdown reference definitions
+  // Markdown [text](address) and ![alt](address): everything from "](" to the closing ")", so spaces, a title, an
+  // <address with spaces>, escaped or nested parentheses all count; still open at the end of what has streamed so
+  // far, it runs to the end. A blank line ends it, as it ends a paragraph. Over-matching only leaves a placeholder.
+  /\]\((?:\\.|[^()\n\\]|\n(?![ \t]*\n)|\((?:\\.|[^()\n\\])*\))*\)?/g,
+  /^[ \t]{0,3}\[[^\]]+\]:[ \t]*\n?.*/gm, // Markdown reference definitions: the rest of the line, or the next one
   /<(?:https?|ftp|mailto|data):[^>\s]*>/gi, // autolinks
-  /\b(?:src|href|action|formaction|srcset|poster|background|data|ping|xlink:href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, // HTML attributes
+  /\b(?:src|href|action|formaction|srcset|poster|background|data|ping|xlink:href|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, // HTML attributes
+  /\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)?/gi, // CSS url(...)
+  /@import\s+[^;\n]*/gi, // CSS @import
   /\b(?:https?|ftp|wss?|data|javascript):[^\s<>"'`]+/gi, // bare addresses
 ];
 

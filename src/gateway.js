@@ -21,12 +21,17 @@ import { randomBytes } from 'node:crypto';
 import { scrub, restore, weakIds, parseTermList } from './node.js';
 
 // Fields sent as written, because the API reads them exactly: ids, enums, numbers and switches. A tool's `name` stays
-// too. Everything else is scrubbed, so a field this does not know fails safe.
+// too. Such a string must look like one (ROLES, SHAPE) and hold nothing the rules find, or the request is refused; an
+// object under one of these keys is walked like any other. Everything else is scrubbed, so a field this does not
+// know fails safe.
 const PASS = new Set(['model', 'role', 'type', 'id', 'tool_use_id', 'tool_call_id', 'stream', 'stream_options', 'max_tokens',
   'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'top_k', 'n', 'seed', 'presence_penalty', 'frequency_penalty',
   'logprobs', 'top_logprobs', 'logit_bias', 'parallel_tool_calls', 'disable_parallel_tool_use', 'strict', 'reasoning_effort',
   'service_tier', 'store', 'modalities', 'cache_control', 'signature', 'media_type', 'budget_tokens', 'index', 'document_index',
   'start_char_index', 'end_char_index', 'start_page_number', 'end_page_number', 'start_block_index', 'end_block_index']);
+const ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool', 'function']);
+const SHAPE = /^[\w.:/+=-]+$/; // ids, enums, model and tool names: no spaces, no "@"
+const API_WORD = /^[a-z_]+$/; // a key or enum ("text", "tool_result"): left out of the split check, where "lines." + "text" reads as a host
 // free-form data (tool inputs and arguments, JSON schemas, metadata): every key and value in it is scrubbed, none passes
 const DATA = new Set(['input', 'arguments', 'parameters', 'input_schema', 'schema', 'metadata']);
 const TEXT_PARTS = new Set(['text', 'input_text', 'tool_result', 'tool_use', 'refusal']);
@@ -35,23 +40,34 @@ const ATTACHMENTS = new Set(['image', 'image_url', 'input_image', 'input_audio',
 const ROUTES = { '/v1/chat/completions': 'openai', '/v1/messages': 'anthropic', '/v1/messages/count_tokens': 'anthropic' };
 const MAX_BODY = 32 * 1024 * 1024; // Anthropic's own request limit
 const MAX_HELD = 1000;
+const MAX_HELD_VALUES = 200; // values in one held request: more than a reviewer can decide is refused
+const MAX_HELD_TOTAL = 10_000; // values held across all requests
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
 const SPLIT_WINDOW = 300; // ponytail: a split value reaching further than this either side of the join is not seen
 const RAW_TAIL = 2000; // streamed text kept unrestored, so restore can tell a placeholder inside a link
+const RAW_CAP = 16 * 1024; // a link still open after this much: the rest of the answer is not restored
+// the audit keeps a model name only when every part of it is a known word or a short version; otherwise its hash
+const MODEL_WORDS = new Set(['gpt', 'chatgpt', 'claude', 'gemini', 'sonnet', 'opus', 'haiku', 'instant', 'mini', 'nano', 'turbo', 'preview',
+  'latest', 'pro', 'flash', 'lite', 'chat', 'audio', 'realtime', 'search', 'instruct', 'codex', 'thinking', 'exp', 'mistral', 'large',
+  'small', 'medium', 'llama', 'deepseek', 'reasoner', 'qwen', 'grok']);
+const auditModel = (m) => m == null ? undefined : typeof m === 'string' && m.length <= 64 && m.split(/[-.:/]/).every((w) => MODEL_WORDS.has(w) || /^[a-z]{0,2}\d[\da-z]{0,7}$/.test(w))
+  ? m : `sha256:${createHash('sha256').update(JSON.stringify(m)).digest('hex').slice(0, 12)}`;
 
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
   let session, key = { version: 1, map: {} }, gate = 0;
   const texts = [];
+  const seq = []; // every string sent but numbers ("10" + "Dr. ..." is an address), in order, [text, is it one of the texts]
   const weak = new Set(), counts = {};
   // quick: an object key or a number, scrubbed by the rules only (no model) and not one of the texts
-  const one = async (t, quick = false) => {
+  const one = async (t, quick = false, number = false) => {
     if (typeof t !== 'string' || !t.trim()) return t;
     const found = find && !quick ? await find(t) : [];
     if (found.failed?.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
     const r = scrub(t, { ...opts, session, found });
     session = r.session; key = r.key; gate += r.gate.length;
     if (!quick) texts.push(r.text);
+    if (!number && !(quick && API_WORD.test(r.text))) seq.push([r.text, !quick]);
     for (const id of weakIds(r)) weak.add(id);
     for (const [k, n] of Object.entries(r.counts)) counts[k] = (counts[k] ?? 0) + n;
     return r.text;
@@ -59,7 +75,7 @@ export async function scrubRequest(api, body, opts, find = null) {
   // every key and value inside x, in order; a number is scrubbed as text and goes back as text only if it changed
   const walk = async (x, data = false, k) => {
     if (typeof x === 'string') return k === 'arguments' ? args(x) : one(x);
-    if (typeof x === 'number') { const t = await one(String(x), true); return t === String(x) ? x : t; }
+    if (typeof x === 'number') { const t = await one(String(x), true, true); return t === String(x) ? x : t; }
     if (Array.isArray(x)) { const o = []; for (const v of x) o.push(await walk(v, data)); return o; }
     return x && typeof x === 'object' ? fields(x, {}, data) : x;
   };
@@ -67,10 +83,29 @@ export async function scrubRequest(api, body, opts, find = null) {
     const o = [];
     for (const [k, v] of Object.entries(x)) {
       if (Object.hasOwn(own, k)) o.push([k, await own[k](v)]);
-      else if (!data && (PASS.has(k) || k === 'name')) o.push([k, v]);
+      else if (!data && (PASS.has(k) || k === 'name')) o.push([k, await exact(k, v)]);
       else o.push([await one(k, true), await walk(v, data || DATA.has(k), data ? undefined : k)]);
     }
     return Object.fromEntries(o);
+  };
+  // does the rules' scrub find a value in t? Not a secret token, which every id looks like; strong: only a value backed
+  // by more than thin evidence, since a random id has CamelCase runs
+  const holds = (t, strong) => { const r = scrub(t, { ...opts, session }); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => s.type !== 'SECRET' && !thin.includes(s.id)); };
+  // a field the API reads as written: sent as is only if it has the expected shape and holds no value
+  const exact = async (k, v) => {
+    if (typeof v !== 'string') return v && typeof v === 'object' ? walk(v) : v;
+    if (k === 'role' ? !ROLES.has(v) : !SHAPE.test(v)) throw new Error(`a "${k}" field is not in the form the API expects, so the request was not sent`);
+    if (k === 'signature') cipher('signature', v);
+    else if (holds(v, true)) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
+    if (!API_WORD.test(v)) seq.push([v, false]);
+    return v;
+  };
+  // ciphertext from the provider (redacted thinking, a thinking signature). A client can put anything there: it must
+  // be base64, and base64 that decodes to text is text, refused if it holds a value. Real ciphertext is not UTF-8.
+  const cipher = (what, v) => {
+    if (typeof v !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(v)) throw new Error(`a ${what} is not base64, so the request was not sent`);
+    let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(v, 'base64')); } catch { return; }
+    if (holds(t, false)) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
   };
   const args = async (s) => { let j; try { j = JSON.parse(s); } catch { return one(s); } return JSON.stringify(await walk(j, true)); };
   // Every part that carries text is scrubbed, every key of it; a part that cannot be (an image, a PDF) stops the
@@ -80,6 +115,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     if (p.type === 'thinking' || p.type === 'redacted_thinking') {
       // Anthropic signs thinking and rejects a changed block, so one the scrub would change is refused. The model wrote
       // it from placeholders, so a real value in it came from the client. Redacted thinking's data is ciphertext.
+      if (p.type === 'redacted_thinking') cipher('redacted_thinking block', p.data);
       const plain = p.type === 'redacted_thinking' ? { ...p, data: '' } : p;
       if (JSON.stringify(await walk(plain)) !== JSON.stringify(plain)) throw new Error(`a ${p.type} block holds a value the scrub would change; it is signed, so it cannot be scrubbed (leave it out of the history)`);
       return p;
@@ -98,35 +134,72 @@ export async function scrubRequest(api, body, opts, find = null) {
   const message = (m) => m && typeof m === 'object' && !Array.isArray(m) ? fields(m, { content, name: (v) => walk(v) }) : walk(m);
   const messages = async (ms) => { if (!Array.isArray(ms)) return walk(ms); const o = []; for (const m of ms) o.push(await message(m)); return o; };
   const out = await fields(body, { system: content, messages });
-  return { body: out, key, weak: [...weak], counts, gate, texts, split: splits(texts, { ...opts, session }) };
+  return { body: out, key, weak: [...weak], counts, gate, texts, split: splits(seq, { ...opts, session }) };
 }
 
 /**
- * A value split across two texts ("maria@" + "egret-energy.example") is found in neither alone: scrub each pair of
- * neighbouring texts joined, with and without a space, and return the types found across the join.
+ * A value split across two strings ("maria@" + "egret-energy.example") is found in neither alone: scrub each pair of
+ * neighbouring strings joined, with and without a space, as written and with the whitespace, commas, pipes and
+ * semicolons at the join taken out, and return the types found across the join. The strings are the texts plus
+ * every key and field sent as written (not numbers or API words); one of those sits between two texts without
+ * cutting them apart, so each string also meets the last text before it. The texts are already scrubbed: a value wholly on one side is a
+ * placeholder by now, so it is not found again.
  */
-function splits(texts, opts) {
-  const out = [];
-  for (let i = 1; i < texts.length; i++) for (const sep of ['', ' ']) {
-    const a = texts[i - 1].slice(-SPLIT_WINDOW);
-    for (const s of scrub(a + sep + texts[i].slice(0, SPLIT_WINDOW), opts).spans) if (s.start < a.length && s.end > a.length + sep.length) out.push(s.type);
+function splits(seq, opts) {
+  const out = new Set();
+  // token: one side is an id or key, which glued to a word always looks like a secret token; that is not a split
+  const seam = (a, b, token) => {
+    const A = a.replace(/[\s,|;]+$/, ''), B = b.replace(/^[\s,|;]+/, '');
+    for (const [x, y] of A === a && B === b ? [[a, b]] : [[a, b], [A, B]]) for (const sep of ['', ' '])
+      for (const s of scrub(x + sep + y, opts).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
+  };
+  let text = -1;
+  for (let i = 0; i < seq.length; i++) {
+    const b = seq[i][0].slice(0, SPLIT_WINDOW);
+    if (i > 0) seam(seq[i - 1][0].slice(-SPLIT_WINDOW), b, !seq[i - 1][1] || !seq[i][1]);
+    if (text >= 0 && text < i - 1) seam(seq[text][0].slice(-SPLIT_WINDOW), b, !seq[i][1]);
+    if (seq[i][1]) text = i;
   }
-  return [...new Set(out)];
+  return [...out];
 }
 
 /** Is any real value still in what goes out? The last check before a request leaves; true means refuse. */
 export function leaks(body, key) {
-  const s = JSON.stringify(body);
+  // other whitespace is the same value: any run of it (escaped \n, \t, \r in the JSON too) is one space on both sides
+  const s = JSON.stringify(body).replace(/(?:\s|\\[nrtf])+/g, ' ');
+  const bare = s.replace(/ /g, '').toLowerCase();
   const esc = (v) => JSON.stringify(v).slice(1, -1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // whole words only: "Ann" must not trip on "annual", "Li" not on "link"
-  return Object.values(key.map).some((v) => v.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}])${esc(v)}(?![\\p{L}\\p{N}])`, 'iu').test(s));
+  return Object.values(key.map).some((v) => {
+    const spaced = v.replace(/\s+/g, ' '), none = JSON.stringify(v.replace(/\s+/g, '')).slice(1, -1).toLowerCase();
+    // whole words only: "Ann" must not trip on "annual", "Li" not on "link"; a longer value also with no spaces at all
+    return (spaced.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}])${esc(spaced)}(?![\\p{L}\\p{N}])`, 'iu').test(s)) || (none.length >= 6 && bare.includes(none));
+  });
 }
 
-/** Restore text as it streams, holding back a tail that might be the start of a placeholder. */
-export function streamRestorer(key) {
-  let held = '', raw = '';
-  // restore sees the raw text before each piece, so a placeholder inside a link split across chunks stays a placeholder
-  const out = (t) => { const r = restore(t, key, { before: raw }); raw = (raw + t).slice(-RAW_TAIL); return r; };
+// Is the end of this raw text inside a link address? Asked of restore itself: a probe placeholder there stays one.
+// The quotes and ")" close an attribute or a link that holds spaces, so it is seen as a link.
+const open = (raw) => restore('[Z_1]"\')', { map: { Z_1: '' } }, { before: raw }) !== '"\')';
+
+/**
+ * Restore text as it streams, holding back a tail that might be the start of a placeholder. ctx is the raw text
+ * already sent: a link opened earlier, however long ago, is kept whole until it closes, so a placeholder inside it
+ * stays one. Blocks of one answer share it, since a client joins them.
+ */
+export function streamRestorer(key, ctx = { raw: '' }) {
+  let held = '';
+  const out = (t) => {
+    if (ctx.lost) return t; // a link longer than RAW_CAP never closed: nothing more is restored
+    const r = /[A-Za-z][ _-]\d/.test(t) ? restore(t, key, { before: ctx.raw }) : t;
+    let raw = ctx.raw + t;
+    // asked every 512 characters past the tail, not every piece: keeping more raw text only ever keeps more links
+    if (raw.length >= (ctx.next ?? RAW_TAIL + 512)) {
+      if (!open(raw)) raw = raw.slice(-RAW_TAIL);
+      else if (raw.length > RAW_CAP) { raw = ''; ctx.lost = true; }
+      ctx.next = raw.length + 512;
+    }
+    ctx.raw = raw;
+    return r;
+  };
   return {
     push(t) {
       const all = held + t;
@@ -141,14 +214,20 @@ export function streamRestorer(key) {
 
 function restoreResponse(api, json, key) {
   if (api === 'openai') for (const c of json.choices ?? []) { if (typeof c.message?.content === 'string') c.message.content = restore(c.message.content, key); }
-  else for (const b of json.content ?? []) if (b.type === 'text') b.text = restore(b.text, key);
+  else {
+    // a client joins the text blocks, so each is restored after the ones before it
+    let before = '';
+    for (const b of json.content ?? []) if (b.type === 'text') { const t = b.text; b.text = restore(t, key, { before }); before += t; }
+  }
   return json;
 }
 
 // Server-sent events, restored: text deltas go through a restorer per content index; everything else passes as is.
 async function pipeStream(api, upstream, res, key) {
   const restorers = new Map();
-  const r = (i) => { if (!restorers.has(i)) restorers.set(i, streamRestorer(key)); return restorers.get(i); };
+  // Anthropic's blocks come one after another and are read as one text; OpenAI's choices are separate answers
+  const shared = { raw: '' };
+  const r = (i) => { if (!restorers.has(i)) restorers.set(i, streamRestorer(key, api === 'anthropic' ? shared : undefined)); return restorers.get(i); };
   const dec = new TextDecoder();
   let buf = '';
   const emit = (event) => res.write(event + '\n\n');
@@ -201,9 +280,12 @@ export function createGateway(config = {}) {
   };
   const fail = (res, code, message) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { type: 'agent_obf', message } })); };
 
-  const server = createServer(async (req, res) => {
+  // no request may throw out of the handler: an unhandled rejection would end the process, and the review page with it
+  const server = createServer((req, res) => handle(req, res).catch(() => { if (!res.headersSent) fail(res, 500, 'the gateway failed on this request'); else res.destroy(); }));
+  const handle = async (req, res) => {
     const t0 = Date.now();
-    const url = new URL(req.url, 'http://x'); // normalised: /v1/messages/../files is /v1/files
+    let url; // normalised: /v1/messages/../files is /v1/files
+    try { url = new URL(req.url, 'http://x'); } catch { return fail(res, 400, 'the request target is not a valid address'); }
     const api = Object.hasOwn(ROUTES, url.pathname) ? ROUTES[url.pathname] : null;
     if (req.method !== 'POST' || !api) return fail(res, 404, 'agent-obf gateway: POST /v1/chat/completions (OpenAI) or /v1/messages (Anthropic)');
     let body;
@@ -213,17 +295,22 @@ export function createGateway(config = {}) {
       body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch { return fail(res, 400, 'the request body is not JSON'); }
     let s;
-    try { s = await scrubRequest(api, body, opts(), config.find); } catch (e) { audit({ api, outcome: 'error', error: e.message }); return fail(res, 500, `could not scrub the request, so it was not sent: ${e.message}`); }
+    try { s = await scrubRequest(api, body, opts(), config.find); } catch (e) { audit({ api, outcome: 'error' }); return fail(res, 500, `could not scrub the request, so it was not sent: ${e.message}`); }
     if (s.split.length) {
-      audit({ api, model: body.model, outcome: 'refused-split', split: s.split });
+      audit({ api, model: auditModel(body.model), outcome: 'refused-split', split: s.split });
       return fail(res, 422, `a value (${s.split.join(', ')}) is split across two messages or parts, so it was not sent; send it whole`);
     }
     if (config.policy === 'block' && s.weak.length) {
-      audit({ api, model: body.model, outcome: 'held', counts: s.counts, weak: s.weak.length });
+      audit({ api, model: auditModel(body.model), outcome: 'held', counts: s.counts, weak: s.weak.length });
       return fail(res, 422, `held under the firm's policy: ${s.weak.length} value(s) were found on thin evidence (${s.weak.join(', ')}). Add them to the word list or mark them as kept, then resend.`);
     }
     if (config.policy === 'review' && s.weak.length) {
-      if (held.size >= MAX_HELD) return fail(res, 429, 'too many requests are waiting for review; try again once some are decided');
+      if (s.weak.length > MAX_HELD_VALUES) {
+        audit({ api, model: auditModel(body.model), outcome: 'refused-too-many', weak: s.weak.length });
+        return fail(res, 422, `too many values were found on thin evidence to review (${s.weak.length}, at most ${MAX_HELD_VALUES}); add them to the word list or send less at once`);
+      }
+      const total = [...held.values()].reduce((n, h) => n + h.items.length, 0);
+      if (held.size >= MAX_HELD || total + s.weak.length > MAX_HELD_TOTAL) return fail(res, 429, 'too many requests are waiting for review; try again once some are decided');
       const id = randomBytes(6).toString('hex');
       // the reviewer sees each value with the scrubbed text around its first mention
       const items = s.weak.map((w) => {
@@ -233,7 +320,7 @@ export function createGateway(config = {}) {
       });
       held.set(id, { at: Date.now(), api, model: body.model, items });
       setTimeout(() => held.delete(id), (config.holdMinutes ?? 30) * 60_000).unref();
-      audit({ api, model: body.model, outcome: 'held-for-review', review: id, counts: s.counts, weak: s.weak.length });
+      audit({ api, model: auditModel(body.model), outcome: 'held-for-review', review: id, counts: s.counts, weak: s.weak.length });
       res.writeHead(422, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ error: { type: 'agent_obf_held', review_id: id, message: `held for review (${id}): ${s.weak.length} value(s) were found on thin evidence. Send it again once a reviewer has cleared it.` } }));
     }
@@ -246,7 +333,7 @@ export function createGateway(config = {}) {
     try { upstream = await fetch(up[api] + url.pathname + url.search, { method: 'POST', headers, body: JSON.stringify(s.body), redirect: 'manual' }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
     if (upstream.status >= 300 && upstream.status < 400) { audit({ api, outcome: 'upstream-redirect', status: upstream.status }); return fail(res, 502, `the model API answered with a redirect (${upstream.status}), which is not followed`); }
     const type = upstream.headers.get('content-type') ?? '';
-    audit({ api, model: body.model, outcome: 'sent', status: upstream.status, counts: s.counts, weak: s.weak.length, gate: s.gate, stream: type.includes('event-stream'), ms: Date.now() - t0 });
+    audit({ api, model: auditModel(body.model), outcome: 'sent', status: upstream.status, counts: s.counts, weak: s.weak.length, gate: s.gate, stream: type.includes('event-stream'), ms: Date.now() - t0 });
     if (type.includes('event-stream')) {
       res.writeHead(upstream.status, { 'content-type': type, 'cache-control': 'no-cache' });
       return pipeStream(api, upstream, res, s.key);
@@ -256,7 +343,7 @@ export function createGateway(config = {}) {
     try { out = JSON.stringify(restoreResponse(api, JSON.parse(text), s.key)); } catch {}
     res.writeHead(upstream.status, { 'content-type': type || 'application/json' });
     res.end(out);
-  });
+  };
 
   /** A reviewer's decision on a held request: { values: { '<id>': 'hide' | 'keep' } }. Every value must be decided. */
   server.review = (id, values, reviewer) => {

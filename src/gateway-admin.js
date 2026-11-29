@@ -84,10 +84,12 @@ export function createAdmin(gateway, config = {}) {
     res.end(body);
   };
   const json = (res, code, obj) => send(res, code, 'application/json', JSON.stringify(obj));
-  return createServer(async (req, res) => {
+  // no request may throw out of the handler: an unhandled rejection would end the process, and the gateway with it
+  const handle = async (req, res) => {
     // loopback only: a page whose name was rebound to 127.0.0.1 still sends its own name, so refuse any other Host
     if (!token && config.adminAuth !== 'proxy' && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(req.headers.host ?? '')) return json(res, 421, { error: 'wrong Host' });
-    const path = new URL(req.url, 'http://x').pathname;
+    let path;
+    try { path = new URL(req.url, 'http://x').pathname; } catch { return json(res, 400, { error: 'bad request target' }); }
     if (req.method === 'GET' && path === '/') return send(res, 200, 'text/html; charset=utf-8', PAGE);
     if (req.method === 'GET' && path === '/admin.js') return send(res, 200, 'text/javascript', SCRIPT);
     if (!path.startsWith('/api/')) return json(res, 404, { error: 'not found' });
@@ -111,5 +113,6 @@ export function createAdmin(gateway, config = {}) {
       try { gateway.review(m[1], body.values, reviewer); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); }
     }
     return json(res, 404, { error: 'not found' });
-  });
+  };
+  return createServer((req, res) => handle(req, res).catch(() => { if (!res.headersSent) json(res, 500, { error: 'failed' }); else res.destroy(); }));
 }
