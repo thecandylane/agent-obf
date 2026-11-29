@@ -4,20 +4,28 @@ ext = sys.argv[1]; S = sys.argv[2]
 chrome = (glob.glob(os.path.expanduser('~/Library/Caches/ms-playwright/chromium-*/chrome-mac*/*.app/Contents/MacOS/*')) + [None])[0]  # macOS cache; elsewhere Playwright finds its own
 PASTE = """([sel, text]) => { const el = document.querySelector(sel); el.focus(); const dt = new DataTransfer(); dt.setData('text/plain', text);
   el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }"""
+# a real paste (a trusted event): the extension ignores a page's own synthetic paste events
+def paste(pg, sel, text):
+    pg.evaluate('t => navigator.clipboard.writeText(t)', text); pg.focus(sel); pg.keyboard.press('ControlOrMeta+V')
 with sync_playwright() as p:
     ctx = p.chromium.launch_persistent_context(tempfile.mkdtemp(), executable_path=chrome, headless=True,
         args=['--headless=new', f'--disable-extensions-except={ext}', f'--load-extension={ext}'])
+    ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
     sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker')
     ext_id = sw.url.split('/')[2]
     pg = ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.goto('http://127.0.0.1:4192/chat.html'); pg.wait_for_timeout(500)
-    pg.evaluate(PASTE, ['#box', 'Memo for Dr. Maria Thibodeaux at Egret Energy LLC. Wire to acct 4471920385.'])
+    paste(pg, '#box', 'Memo for Dr. Maria Thibodeaux at Egret Energy LLC. Wire to acct 4471920385.')
     pg.wait_for_function("document.querySelector('#box').innerText.length > 0", timeout=30000)
     print('contenteditable now:', pg.locator('#box').inner_text())
+    # a synthetic paste from the page gets no answer: it could otherwise test a guess against the tab's placeholders
+    pg.evaluate("document.querySelector('#ta').value = ''"); pg.evaluate(PASTE, ['#ta', 'Remy Boudreaux']); pg.wait_for_timeout(800)
+    assert pg.input_value('#ta') == '', 'the extension answered a synthetic paste'
+    print('synthetic paste answered?', pg.input_value('#ta') != '')
     assert pg.locator('#box').inner_text() == 'Memo for Dr. [PERSON_1] at [ORG_1]. Wire to acct [ACCOUNT_1].'
     assert not any('Thibodeaux' in x for x in pg.evaluate('window.pageSaw')), 'the page saw the original paste'
     print('page saw the original paste?', any('Thibodeaux' in x for x in pg.evaluate('window.pageSaw')))
-    pg.evaluate(PASTE, ['#ta', 'Maria wants Egret numbers; call 985-555-0110.'])
+    paste(pg, '#ta', 'Maria wants Egret numbers; call 985-555-0110.')
     pg.wait_for_function("document.querySelector('#ta').value.length > 0", timeout=30000)
     print('textarea now:', pg.locator('#ta').input_value())
     assert pg.locator('#ta').input_value() == '[PERSON_1] wants [ORG_1] numbers; call [PHONE_1].'
@@ -35,7 +43,7 @@ with sync_playwright() as p:
     print('session keys only in background storage:', sw.evaluate("async () => Object.keys(await chrome.storage.session.get(null))"))
     # block policy: a guess holds the paste
     sw.evaluate("() => chrome.storage.local.set({ policy: 'block' })")
-    other.evaluate(PASTE, ['#box', 'Spoke with Maria about it.'])
+    paste(other, '#box', 'Spoke with Maria about it.')
     for _ in range(100):  # held: the box stays empty and a pending entry appears
         if sw.evaluate("async () => Object.keys(await chrome.storage.session.get(null)).some(k => k.startsWith('pending'))"): break
         other.wait_for_timeout(200)

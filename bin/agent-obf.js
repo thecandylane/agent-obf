@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // agent-obf: scrub a document before an AI model sees it, and put the real values back into the answer.
 // Nothing leaves this machine except, if you ask for it, a request to the Ollama URL you give (--model).
-import { readFileSync, writeFileSync, existsSync, chmodSync, statSync, readdirSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, chmodSync, statSync, lstatSync, readdirSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, basename, dirname, relative, resolve } from 'node:path';
@@ -145,7 +145,8 @@ function walk(root, out = []) {
   for (const name of readdirSync(root)) {
     if (/^(?:\.git|node_modules|\.venv|dist|build|\.next|target|vendor)$/.test(name)) continue;
     const p = join(root, name);
-    const st = statSync(p);
+    const st = lstatSync(p);
+    if (st.isSymbolicLink()) continue; // a link can lead out of the folder (a scanned pull request's link to the runner's files) or round in a loop
     if (st.isDirectory()) walk(p, out);
     else if (st.size <= 20 * 1024 * 1024) out.push(p);
   }
@@ -183,7 +184,7 @@ if (cmd === 'scan') {
 if (cmd === 'scrub-dir') {
   const [src0] = pos;
   if (!src0 || !opts.out) die('scrub-dir <folder> --out <folder>');
-  if (resolve(opts.out).startsWith(resolve(src0) + '/')) die('--out must be outside the folder being scrubbed');
+  if ((resolve(opts.out) + '/').startsWith(resolve(src0) + '/')) die('--out must be outside the folder being scrubbed'); // the same folder would overwrite the originals
   const files = walk(src0).filter((f) => TEXTY.test(f));
   let session; const done = [];
   for (const f of files) {
@@ -210,7 +211,7 @@ if (cmd === 'scrub-dir') {
   }
   if (opts.jsonl) writeFileSync(opts.jsonl, corpus.join('\n') + '\n');
   const keyFile = opts.key ?? `${resolve(opts.out)}.key.json`;
-  writeFileSync(keyFile, JSON.stringify({ ...last.key, ...(pairs ? { surrogates: pairs } : {}) }, null, 1) + '\n', { mode: 0o600 });
+  write(keyFile, JSON.stringify({ ...last.key, ...(pairs ? { surrogates: pairs } : {}) }, null, 1) + '\n', 0o600);
   process.stderr.write(`scrubbed ${done.length} file(s) into ${opts.out}; ${Object.keys(last.key.map).length} value(s) across them\nkey: ${keyFile} (outside the output folder; keep it, never send it)\n`);
   process.exit(0);
 }
@@ -226,7 +227,7 @@ if (opts.stream) {
     const r = scrub(line, { terms: termsText(), categories: Object.fromEntries([...opts.on.map((c) => [c, true]), ...opts.off.map((c) => [c, false])]), session });
     session = r.session;
     process.stdout.write((opts.redact ? r.text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]') : r.text) + '\n');
-    if (!opts.redact) writeFileSync(opts.key, JSON.stringify(r.key) + '\n', { mode: 0o600 });
+    if (!opts.redact) write(opts.key, JSON.stringify(r.key) + '\n', 0o600);
   }
   process.exit(0);
 }

@@ -14,22 +14,32 @@ import { homedir } from 'node:os';
 export const CONFIG = '.agent-obf.json';
 export const home = () => process.env.AGENT_OBF_HOME ?? join(homedir(), '.cache/agent-obf');
 
-/** The protecting config for a path, or null: { root, config }. */
+/**
+ * The protecting config for a path, or null: { root, config }. Every .agent-obf.json above the path counts: the
+ * outermost one is the policy, and one further in can only add words and detectors, never turn a category off
+ * (a cloned repo or a stray file must not weaken the folder it sits in).
+ */
 export function protectedBy(path) {
   let dir = resolve(path);
   try { if (!statSync(dir).isDirectory()) dir = dirname(dir); } catch { dir = dirname(dir); }
+  const found = [];
   for (;;) {
     const file = join(dir, CONFIG);
     if (existsSync(file)) {
       let config = {};
       try { config = JSON.parse(readFileSync(file, 'utf8') || '{}'); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
       if (typeof config.terms === 'string' && !config.terms.includes('\n') && existsSync(join(dir, config.terms))) config.terms = readFileSync(join(dir, config.terms), 'utf8');
-      return { root: dir, config };
+      found.push({ dir, config });
     }
     const up = dirname(dir);
-    if (up === dir) return null;
+    if (up === dir) break;
     dir = up;
   }
+  if (!found.length) return null;
+  const top = found.at(-1);
+  return { root: top.dir, config: { ...top.config,
+    terms: found.map((f) => f.config.terms).filter((t) => typeof t === 'string' && t).join('\n') || undefined,
+    detectors: [...new Set(found.flatMap((f) => f.config.detectors ?? []))] } };
 }
 
 /** A session folder, created readable only by its owner. Ids are kept to safe characters. */

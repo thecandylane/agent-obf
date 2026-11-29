@@ -16,7 +16,8 @@ if (!existsSync(join(certs, 'localhost.crt'))) {
 if (!existsSync(join(root, 'manifest.xml'))) { console.error('Run npm run build:office first.'); process.exit(1); }
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.xml': 'application/xml', '.png': 'image/png' };
 createServer({ cert: readFileSync(join(certs, 'localhost.crt')), key: readFileSync(join(certs, 'localhost.key')) }, (req, res) => {
-  const path = decodeURIComponent(new URL(req.url, 'https://localhost').pathname);
+  let path;
+  try { path = decodeURIComponent(new URL(req.url, 'https://localhost').pathname); } catch { res.writeHead(400); return res.end('bad path'); }
   if (path === '/') { res.writeHead(302, { location: '/taskpane.html' }); return res.end(); }
   const file = normalize(join(root, path));
   if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); return res.end('not found'); }

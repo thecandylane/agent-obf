@@ -129,7 +129,7 @@ these APIs move.
 - **The hook** acts on `PreToolUse` for `Read`. It scrubs the file into a session folder and returns `updatedInput`
   with `file_path` pointing at the scrubbed copy, so the original never reaches the tool or telemetry. It never uses
   `PostToolUse`.
-- **The MCP server** offers `scrub_file`, `scrub_text`, `restore_to_file` (writes a new file and never returns the
+- **The MCP server** offers `scrub_file`, `scrub_text`, `restore_to_file` (writes a new file in the session's `restored/` folder and never returns the
   values to the agent) and `session_key_path`. The key is kept per agent session on disk at 0600. A daemon that keeps
   the models loaded between calls is planned.
 

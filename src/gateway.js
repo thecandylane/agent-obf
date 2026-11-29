@@ -7,7 +7,7 @@
 //
 // config: { listen: '127.0.0.1:8787', upstreams: { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com' },
 //           policy: 'flag' | 'block' | 'review', terms, categories, detectors: [...], audit: '/path/audit.jsonl' | null,
-//           decisions: '/path/decisions.json', holdMinutes: 30 }
+//           decisions: '/path/decisions.json', holdMinutes: 30, allowAttachments: false, maxBody: 32 MB }
 //
 // Under 'review', a request with a value found on thin evidence is held: the client gets 422 with a review id, a
 // reviewer decides each value on the admin page (hide it, or leave it as written), and the decision joins the firm's
@@ -16,10 +16,17 @@
 // list it extends).
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { scrub, restore, weakIds } from './node.js';
 
+// the model's own output, which only ever saw placeholders (and thinking is signed: changing it is refused)
+const MODEL_OWN = new Set(['thinking', 'redacted_thinking', 'refusal']);
+const ATTACHMENTS = new Set(['image', 'image_url', 'input_image', 'input_audio', 'input_file', 'file', 'document']);
+// the only paths sent on: anything else under /v1/messages (batches) or /v1/chat/completions carries text elsewhere
+const ROUTES = { '/v1/chat/completions': 'openai', '/v1/messages': 'anthropic', '/v1/messages/count_tokens': 'anthropic' };
+const MAX_BODY = 32 * 1024 * 1024; // Anthropic's own request limit
+const MAX_HELD = 1000;
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
 
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
@@ -37,15 +44,35 @@ export async function scrubRequest(api, body, opts, find = null) {
     for (const [k, n] of Object.entries(r.counts)) counts[k] = (counts[k] ?? 0) + n;
     return r.text;
   };
+  // every string inside a value (tool inputs and arguments), in order
+  const deep = async (x) => typeof x === 'string' ? one(x) : Array.isArray(x) ? Promise.all(x.map(deep))
+    : x && typeof x === 'object' ? Object.fromEntries(await Promise.all(Object.entries(x).map(async ([k, v]) => [k, await deep(v)]))) : x;
+  const args = async (s) => { try { return JSON.stringify(await deep(JSON.parse(s))); } catch { return one(s); } };
+  // Every part that carries text is scrubbed; a part that cannot be (an image, a PDF) stops the request unless the
+  // firm allows attachments. A type this does not know also stops it: new API fields fail closed.
+  const part = async (p) => {
+    if (!p || typeof p !== 'object') return p;
+    if (p.type === 'text' || p.type === 'input_text') return { ...p, text: await one(p.text) };
+    if (p.type === 'tool_result') return { ...p, content: await content(p.content) };
+    if (p.type === 'tool_use') return { ...p, input: await deep(p.input) };
+    if (p.type === 'document' && p.source?.type === 'text') return { ...p, source: { ...p.source, data: await one(p.source.data) } };
+    if (MODEL_OWN.has(p.type)) return p;
+    if (ATTACHMENTS.has(p.type) && opts.allowAttachments) return p;
+    throw new Error(ATTACHMENTS.has(p.type) ? `a ${p.type} cannot be scrubbed (set allowAttachments to send them as they are)` : `unknown content type ${p.type}`);
+  };
   const content = async (c) => {
     if (!Array.isArray(c)) return one(c);
     const out = [];
-    for (const p of c) out.push(p && (p.type === 'text' || p.type === 'input_text') ? { ...p, text: await one(p.text) } : p);
+    for (const p of c) out.push(await part(p));
     return out;
   };
   const out = structuredClone(body);
   if (api === 'anthropic' && out.system != null) out.system = await content(out.system);
-  for (const m of out.messages ?? []) m.content = await content(m.content);
+  for (const m of out.messages ?? []) {
+    m.content = await content(m.content);
+    for (const c of m.tool_calls ?? []) if (typeof c.function?.arguments === 'string') c.function.arguments = await args(c.function.arguments);
+    if (typeof m.function_call?.arguments === 'string') m.function_call.arguments = await args(m.function_call.arguments);
+  }
   return { body: out, key, weak: [...weak], counts, gate, texts };
 }
 
@@ -123,7 +150,7 @@ async function pipeStream(api, upstream, res, key) {
 export function createGateway(config = {}) {
   const up = { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', ...config.upstreams };
   const decisions = config.decisions && existsSync(config.decisions) ? JSON.parse(readFileSync(config.decisions, 'utf8')) : { hide: [], keep: [] };
-  const opts = () => ({ terms: [config.terms ?? '', ...decisions.hide.map((d) => `${d.value} = ${d.type}`)].join('\n'), categories: config.categories, keep: decisions.keep.map((d) => d.value) });
+  const opts = () => ({ allowAttachments: !!config.allowAttachments, terms: [config.terms ?? '', ...decisions.hide.map((d) => `${d.value} = ${d.type}`)].join('\n'), categories: config.categories, keep: decisions.keep.map((d) => d.value) });
   const held = new Map(); // review id → { at, api, model, items: [{ id, type, value, context }] }
   const policyHash = () => createHash('sha256').update(JSON.stringify({ policy: config.policy, terms: config.terms, categories: config.categories, decisions })).digest('hex').slice(0, 16);
   const audit = (e) => {
@@ -134,10 +161,15 @@ export function createGateway(config = {}) {
 
   const server = createServer(async (req, res) => {
     const t0 = Date.now();
-    const api = req.url.startsWith('/v1/chat/completions') ? 'openai' : req.url.startsWith('/v1/messages') ? 'anthropic' : null;
+    const url = new URL(req.url, 'http://x'); // normalised: /v1/messages/../files is /v1/files
+    const api = Object.hasOwn(ROUTES, url.pathname) ? ROUTES[url.pathname] : null;
     if (req.method !== 'POST' || !api) return fail(res, 404, 'agent-obf gateway: POST /v1/chat/completions (OpenAI) or /v1/messages (Anthropic)');
     let body;
-    try { const chunks = []; for await (const c of req) chunks.push(c); body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return fail(res, 400, 'the request body is not JSON'); }
+    try {
+      const chunks = []; let n = 0;
+      for await (const c of req) { if ((n += c.length) > (config.maxBody ?? MAX_BODY)) return fail(res, 413, 'the request is too large'); chunks.push(c); }
+      body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch { return fail(res, 400, 'the request body is not JSON'); }
     let s;
     try { s = await scrubRequest(api, body, opts(), config.find); } catch (e) { audit({ api, outcome: 'error', error: e.message }); return fail(res, 500, `could not scrub the request, so it was not sent: ${e.message}`); }
     if (config.policy === 'block' && s.weak.length) {
@@ -145,6 +177,7 @@ export function createGateway(config = {}) {
       return fail(res, 422, `held under the firm's policy: ${s.weak.length} value(s) were found on thin evidence (${s.weak.join(', ')}). Add them to the word list or mark them as kept, then resend.`);
     }
     if (config.policy === 'review' && s.weak.length) {
+      if (held.size >= MAX_HELD) return fail(res, 429, 'too many requests are waiting for review; try again once some are decided');
       const id = randomBytes(6).toString('hex');
       // the reviewer sees each value with the scrubbed text around its first mention
       const items = s.weak.map((w) => {
@@ -163,7 +196,7 @@ export function createGateway(config = {}) {
     for (const h of ['authorization', 'x-api-key', 'anthropic-version', 'anthropic-beta', 'openai-organization', 'openai-project', 'content-type']) if (req.headers[h]) headers[h] = req.headers[h];
     headers['content-type'] ??= 'application/json';
     let upstream;
-    try { upstream = await fetch(up[api] + req.url, { method: 'POST', headers, body: JSON.stringify(s.body) }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
+    try { upstream = await fetch(up[api] + url.pathname + url.search, { method: 'POST', headers, body: JSON.stringify(s.body) }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
     const type = upstream.headers.get('content-type') ?? '';
     audit({ api, model: body.model, outcome: 'sent', status: upstream.status, counts: s.counts, weak: s.weak.length, gate: s.gate, stream: type.includes('event-stream'), ms: Date.now() - t0 });
     if (type.includes('event-stream')) {
@@ -186,7 +219,7 @@ export function createGateway(config = {}) {
       const list = values[it.id] === 'hide' ? decisions.hide : decisions.keep;
       if (!list.some((d) => d.value === it.value)) list.push({ value: it.value, type: it.type, by: reviewer, at: new Date().toISOString() });
     }
-    if (config.decisions) writeFileSync(config.decisions, JSON.stringify(decisions, null, 1) + '\n', { mode: 0o600 });
+    if (config.decisions) { writeFileSync(config.decisions, JSON.stringify(decisions, null, 1) + '\n', { mode: 0o600 }); chmodSync(config.decisions, 0o600); }
     held.delete(id);
     const n = Object.values(values);
     audit({ outcome: 'reviewed', review: id, reviewer, hide: n.filter((x) => x === 'hide').length, keep: n.filter((x) => x === 'keep').length });

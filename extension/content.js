@@ -36,9 +36,12 @@ function insert(target, text, range) {
 }
 
 addEventListener('paste', (e) => {
+  if (!e.isTrusted) return; // a page's own synthetic paste: not the person's clipboard
   const target = e.composedPath().find(editable);
   if (!target) return;
-  const text = e.clipboardData?.getData('text/plain');
+  // a copy from some apps carries only HTML: its text is scrubbed the same way, and pasted as plain text
+  const html = e.clipboardData?.getData('text/html');
+  const text = e.clipboardData?.getData('text/plain') || (html ? new DOMParser().parseFromString(html, 'text/html').body.textContent : '');
   if (!text || !text.trim()) return;
   // the page never sees the original: stop the event here, then type in what the extension returns
   e.preventDefault();

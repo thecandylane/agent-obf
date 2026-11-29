@@ -7,27 +7,38 @@
 // Read:  the file is scrubbed into the session folder and the call is rewritten to read the copy (updatedInput).
 //        The original never reaches the tool, so it never reaches the model or telemetry.
 // Grep:  a search inside a protected folder is refused; Grep would show original lines.
-// Bash:  a command naming a protected file goes to the permission prompt.
+// Bash:  a command run inside a protected folder, or naming a protected file or the key store, goes to the
+//        permission prompt.
+// The key store (~/.cache/agent-obf, all but the scrubbed copies) and .agent-obf.json are never read.
 // Anything that fails while scrubbing refuses the read; nothing is ever let through unscrubbed.
 // Restore an answer with: agent-obf restore answer.md --key ~/.cache/agent-obf/sessions/<session id>/key.json
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { resolve, isAbsolute } from 'node:path';
-import { protectedBy, sessionDir, withSession, copyPath } from '../src/guard.js';
+import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
+import { resolve, isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
+import { protectedBy, sessionDir, withSession, copyPath, home, CONFIG } from '../src/guard.js';
 
 const out = (o) => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...o } })); process.exit(0); };
 const deny = (reason) => out({ permissionDecision: 'deny', permissionDecisionReason: reason });
 
 let ev;
-try { ev = JSON.parse(readFileSync(0, 'utf8')); } catch { process.exit(0); }
+try { ev = JSON.parse(readFileSync(0, 'utf8')); } catch { deny('agent-obf could not read the hook event; refused.'); }
 const input = ev.tool_input ?? {};
 const cwd = ev.cwd ?? process.cwd();
-const abs = (p) => (isAbsolute(p) ? p : resolve(cwd, p));
+// the real path: a link outside a protected folder that points inside it is inside it
+const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+const abs = (p) => real(isAbsolute(p) ? p : resolve(cwd, p.replace(/^~(?=\/|$)/, homedir())));
+// agent-obf's own folder holds the keys and session state (the real values); only the scrubbed copies may be read
+const store = real(resolve(home()));
+const inStore = (p) => p === store || p.startsWith(store + '/');
+const isCopy = (p) => p.startsWith(join(store, 'sessions') + '/') && /^[^/]+\/files\/[^/]+$/.test(p.slice(join(store, 'sessions').length + 1));
 
 try {
   if (ev.tool_name === 'Read' && input.file_path) {
     const file = abs(input.file_path);
+    if (inStore(file) && !isCopy(file)) deny('agent-obf: that file holds the real values behind the placeholders; it is never read by an agent.');
     const guard = protectedBy(file);
-    if (!guard || file.endsWith('/.agent-obf.json') || !existsSync(file)) process.exit(0);
+    if (!guard || !existsSync(file)) process.exit(0);
+    if (file.endsWith('/' + CONFIG)) deny(`agent-obf: ${file} holds the protected words; it is not read by an agent.`);
     const { scrub } = await import('../src/node.js');
     const { extract } = await import('../src/docs.js');
     const { text, notes = [] } = await extract(readFileSync(file), file);
@@ -52,10 +63,15 @@ try {
   }
   if (ev.tool_name === 'Grep') {
     const target = abs(input.path ?? cwd);
+    if (inStore(target) || store.startsWith(target + '/')) deny('agent-obf: a search there would reach the real values behind the placeholders.');
     if (protectedBy(target)) deny(`agent-obf: ${target} is in a protected folder, and a search would show original lines. Read the files instead; they are scrubbed.`);
   }
   if (ev.tool_name === 'Bash' && input.command) {
-    const hit = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).map(abs).find((p) => existsSync(p) && protectedBy(p));
+    // A best effort, not a wall: a shell can reach a file without naming it. Inside a protected folder (cat *, grep -r)
+    // every command asks; elsewhere, a command that names a protected file or agent-obf's own folder asks.
+    if (protectedBy(abs(cwd))) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command runs inside a protected folder; its output would not be scrubbed` });
+    if (/agent-obf\/sessions|AGENT_OBF_HOME/.test(input.command) || input.command.includes(store)) out({ permissionDecision: 'ask', permissionDecisionReason: 'agent-obf: this command names the folder that holds the real values' });
+    const hit = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).map(abs).find((p) => existsSync(p) && (protectedBy(p) || (inStore(p) && !isCopy(p))));
     if (hit) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command touches ${hit}, in a protected folder; its output would not be scrubbed` });
   }
 } catch (e) {

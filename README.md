@@ -194,9 +194,11 @@ Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detecto
   ```
 
   Its tools are `scrub_file`, `scrub_text`, `restore_to_file` and `session_key_path`. `restore_to_file` writes the
-  real values to a new file and never returns them to the model.
+  real values to a new file in the session's `restored/` folder and never returns them to the model.
 
-The hook covers Read, Grep and shell commands that name a file. An agent can still reach files other ways, such as a
+The hook covers Read, Grep and shell commands that name a file; inside a protected folder every shell command asks
+first, and agent-obf's own folder (the keys) and `.agent-obf.json` are never read. A `.agent-obf.json` further in can
+add words and detectors but never turn a category off. An agent can still reach files other ways, such as a
 script it writes and runs. For a hard boundary, also deny the folder in your agent's permission settings.
 
 ## How it decides

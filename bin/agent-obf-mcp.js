@@ -4,14 +4,14 @@
 //
 //   claude mcp add agent-obf -- agent-obf-mcp            (or any MCP client: command "agent-obf-mcp")
 //   AGENT_OBF_DETECTORS=gliner-pii agent-obf-mcp         also run local model detectors (pulled first)
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
 import { scrub, restore } from '../src/node.js';
 import { extract } from '../src/docs.js';
-import { protectedBy, sessionDir, withSession } from '../src/guard.js';
+import { protectedBy, sessionDir, withSession, home } from '../src/guard.js';
 
 const dir = sessionDir(`mcp-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}`);
 const detectors = (process.env.AGENT_OBF_DETECTORS ?? '').split(',').filter(Boolean);
@@ -41,8 +41,9 @@ function server() {
     description: 'Read a document (txt, md, csv, json, eml, html, docx, xlsx, pptx) with names, companies, contact details, account and ID numbers replaced by placeholders such as [PERSON_1]. The same value keeps the same placeholder across every file in this session. Use this instead of reading client files directly.',
     inputSchema: z.object({ path: z.string().describe('Path to the file') }),
   }, serial(async ({ path }) => {
-    const file = resolve(path);
-    if (!existsSync(file)) return fail(`no such file: ${file}`);
+    if (!existsSync(path)) return fail(`no such file: ${resolve(path)}`);
+    const file = realpathSync(path), store = realpathSync(home());
+    if (file.startsWith(store + '/')) return fail('that file is part of agent-obf\'s key store');
     const { text: t, notes = [] } = await extract(readFileSync(file), file);
     const r = await run(t, file);
     return text(`${r.text}\n\n[agent-obf: replaced ${summary(r)}${notes.length ? `; ${notes.join('; ')}` : ''}]`);
@@ -52,16 +53,21 @@ function server() {
     inputSchema: z.object({ text: z.string() }),
   }, serial(async ({ text: t }) => text((await run(t)).text)));
   s.registerTool('restore_to_file', {
-    description: 'Write a text that uses this session\'s placeholders to a new file with the real values put back, for the user to read. The real values are never returned to you. Refuses to overwrite an existing file.',
-    inputSchema: z.object({ text: z.string(), path: z.string().describe('A new file to create') }),
-  }, serial(async ({ text: t, path }) => {
-    const file = resolve(path);
+    description: 'Write a text that uses this session\'s placeholders to a new file with the real values put back, for the user to read. The file goes in this session\'s restored folder, which you cannot read; tell the user its path. Refuses to overwrite an existing file.',
+    inputSchema: z.object({ text: z.string(), name: z.string().describe('A file name, such as answer.md') }),
+  }, serial(async ({ text: t, name }) => {
+    // only inside the session's own folder: a path of the model's choosing could be a file it reads back, or a config
+    // file something else runs
+    const base = basename(name);
+    if (!base || base.startsWith('.')) return fail('give a plain file name, such as answer.md');
+    mkdirSync(`${dir}/restored`, { recursive: true, mode: 0o700 });
+    const file = `${dir}/restored/${base}`;
     if (existsSync(file)) return fail(`${file} exists; choose a new file name`);
     if (!existsSync(`${dir}/key.json`)) return fail('nothing has been scrubbed in this session yet, so there is nothing to restore');
     const key = JSON.parse(readFileSync(`${dir}/key.json`, 'utf8'));
     const ids = new Set(Object.keys(key.map));
     const used = new Set([...t.matchAll(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g)].map((m) => `${m[1].toUpperCase()}_${m[2]}`).filter((id) => ids.has(id)));
-    writeFileSync(file, restore(t, key), { mode: 0o600 });
+    writeFileSync(file, restore(t, key), { mode: 0o600, flag: 'wx' });
     return text(`wrote ${file} with ${used.size} placeholder(s) restored`);
   }));
   s.registerTool('session_key_path', {

@@ -10,9 +10,18 @@ const MAX_ENTRIES = 5000;
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 
-async function inflate(data) {
-  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+// stops at the size the entry declares: a zip that understates it (a bomb) cannot fill memory
+async function inflate(data, size) {
+  const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const out = new Uint8Array(size);
+  let n = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (n + value.length > size) { reader.cancel(); throw new Error('an entry expands past its declared size'); }
+    out.set(value, n); n += value.length;
+  }
+  return out.subarray(0, n);
 }
 
 /** The entries of a zip: Map(name → () => Promise<Uint8Array>). Stored and deflated entries; no zip64, no encryption. */
@@ -41,7 +50,7 @@ export function unzip(bytes) {
     const start = local + 30 + u16(b, local + 26) + u16(b, local + 28);
     const data = b.subarray(start, start + csize);
     entries.set(name, async () => {
-      const out = method === 0 ? data : method === 8 ? await inflate(data) : null;
+      const out = method === 0 ? data : method === 8 ? await inflate(data, usize) : null;
       if (!out) throw new Error(`${name}: compression method ${method} is not supported`);
       return out;
     });

@@ -78,6 +78,8 @@ export function createAdmin(gateway, config = {}) {
   };
   const json = (res, code, obj) => send(res, code, 'application/json', JSON.stringify(obj));
   return createServer(async (req, res) => {
+    // loopback only: a page whose name was rebound to 127.0.0.1 still sends its own name, so refuse any other Host
+    if (!token && config.adminAuth !== 'proxy' && !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(req.headers.host ?? '')) return json(res, 421, { error: 'wrong Host' });
     const path = new URL(req.url, 'http://x').pathname;
     if (req.method === 'GET' && path === '/') return send(res, 200, 'text/html; charset=utf-8', PAGE);
     if (req.method === 'GET' && path === '/admin.js') return send(res, 200, 'text/javascript', SCRIPT);
@@ -97,7 +99,7 @@ export function createAdmin(gateway, config = {}) {
     const m = path.match(/^\/api\/held\/([0-9a-f]{12})$/);
     if (req.method === 'POST' && m) {
       let body;
-      try { const c = []; for await (const x of req) c.push(x); body = JSON.parse(Buffer.concat(c).toString('utf8')); } catch { return json(res, 400, { error: 'not JSON' }); }
+      try { const c = []; let n = 0; for await (const x of req) { if ((n += x.length) > 1 << 20) throw 0; c.push(x); } body = JSON.parse(Buffer.concat(c).toString('utf8')); } catch { return json(res, 400, { error: 'not JSON' }); }
       try { gateway.review(m[1], body.values, reviewer); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); }
     }
     return json(res, 404, { error: 'not found' });
