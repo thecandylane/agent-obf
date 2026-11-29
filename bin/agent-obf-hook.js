@@ -2,22 +2,26 @@
 // Claude Code hook (PreToolUse): an agent that reads a file in a protected folder reads a scrubbed copy instead.
 //
 //   .claude/settings.json:
-//   { "hooks": { "PreToolUse": [ { "matcher": "Read|Grep|Bash", "hooks": [ { "type": "command", "command": "agent-obf-hook" } ] } ] } }
+//   { "hooks": { "PreToolUse": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "agent-obf-hook" } ] } ] } }
 //
+// Every tool goes through the hook ("*"); one with no path in its input passes at once.
 // Read:  the file is scrubbed into the session folder and the call is rewritten to read the copy (updatedInput).
 //        The original never reaches the tool, so it never reaches the model or telemetry.
-// Grep:  a search inside a protected folder is refused; Grep would show original lines.
-// Bash:  a command run inside a protected folder, or naming a protected file or the key store, goes to the
-//        permission prompt.
+// Grep:  a search inside a protected folder, or above one, is refused; Grep would show original lines.
+// Bash, PowerShell, Monitor: a command run inside a protected folder, naming a protected file or the key store, or
+//        searching recursively above a protected folder, goes to the permission prompt.
+// Glob:  passes; it lists names, not contents, and an agent needs the names to read the scrubbed copies.
+// Any other tool (NotebookEdit, Edit, LSP, WebFetch of file://, MCP tools...) whose input names a protected file,
+//        a folder holding one, or the key store is refused. Writing a new file in a protected folder passes.
 // The key store (~/.cache/agent-obf, all but the scrubbed copies) and .agent-obf.json are never read.
 // Credential files (dotenv files, *.pem, id_rsa, .npmrc and the like) are read anywhere with their secrets hidden,
 // and a shell command that names one asks first.
 // Anything that fails while scrubbing refuses the read; nothing is ever let through unscrubbed.
 // Restore an answer with: agent-obf restore answer.md --key ~/.cache/agent-obf/sessions/<session id>/key.json
-import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
-import { protectedBy, sessionDir, withSession, copyPath, home, CONFIG } from '../src/guard.js';
+import { protectedBy, protectsBelow, sessionDir, withSession, copyPath, home, CONFIG } from '../src/guard.js';
 
 const out = (o) => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...o } })); process.exit(0); };
 const deny = (reason) => out({ permissionDecision: 'deny', permissionDecisionReason: reason });
@@ -37,6 +41,12 @@ const isCopy = (p) => p.startsWith(join(store, 'sessions') + '/') && /^[^/]+\/fi
 // Files that hold credentials, anywhere (no .agent-obf.json needed): read with their secrets and internal hosts
 // hidden, nothing else changed. A cloud agent never needs a key's value to work with the file around it.
 const SECRET_FILE = /(?:^|\/)(?:\.env(?:\.[\w.-]+)?|\.envrc|\.dev\.vars|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.pgpass|\.htpasswd|credentials(?:\.json)?|kubeconfig|id_(?:rsa|dsa|ecdsa|ed25519)|[\w.-]+\.(?:pem|key|p12|pfx|tfvars|tfstate)|secrets?\.(?:ya?ml|json|toml|env))$/i;
+// commands that read a whole tree: started above a protected folder, they reach it
+const RECURSIVE = /\b(?:rg|ag|ack|ugrep|bfs|find|tar|zip|rsync|git\s+grep)\b|\b[ef]?grep\b[^|;&]*\s(?:-\w*[rR]|--recursive)|\bcp\b[^|;&]*\s-\w*[rR]/;
+const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+// every string in a tool's input, with the name of the field it sits under
+const strings = (v, key = '') => typeof v === 'string' ? [[key, v]] : v && typeof v === 'object'
+  ? Object.entries(v).flatMap(([k, x]) => strings(x, Array.isArray(v) ? key : k)) : [];
 const secretsOnly = async () => { const { CATEGORIES } = await import('../src/patterns.js'); return Object.fromEntries(Object.keys(CATEGORIES).map((c) => [c, c === 'secrets' || c === 'network'])); };
 
 try {
@@ -73,16 +83,35 @@ try {
     const target = abs(input.path ?? cwd);
     if (inStore(target) || store.startsWith(target + '/')) deny('agent-obf: a search there would reach the real values behind the placeholders.');
     if (protectedBy(target)) deny(`agent-obf: ${target} is in a protected folder, and a search would show original lines. Read the files instead; they are scrubbed.`);
+    const below = isDir(target) ? protectsBelow(target) : false;
+    if (below) deny(`agent-obf: ${target} holds a protected folder, and a search would show its original lines. Search a folder beside it, or Read the files; they are scrubbed.`);
+    if (below === null) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: ${target} is too large to check for protected folders below it; a search would show original lines from any` });
+    process.exit(0);
   }
-  if (ev.tool_name === 'Bash' && input.command) {
+  if (ev.tool_name === 'Glob') process.exit(0);
+  if (['Bash', 'PowerShell', 'Monitor'].includes(ev.tool_name) && input.command) {
     // A best effort, not a wall: a shell can reach a file without naming it. Inside a protected folder (cat *, grep -r)
     // every command asks; elsewhere, a command that names a protected file or agent-obf's own folder asks.
     if (protectedBy(abs(cwd))) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command runs inside a protected folder; its output would not be scrubbed` });
     if (/agent-obf\/sessions|AGENT_OBF_HOME/.test(input.command) || input.command.includes(store)) out({ permissionDecision: 'ask', permissionDecisionReason: 'agent-obf: this command names the folder that holds the real values' });
     const secretFile = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).find((t) => SECRET_FILE.test(t) && existsSync(abs(t)));
     if (secretFile) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command reads ${secretFile}, which holds credentials; its output would not be scrubbed` });
-    const hit = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).map(abs).find((p) => existsSync(p) && (protectedBy(p) || (inStore(p) && !isCopy(p))));
+    const paths = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).map(abs);
+    const hit = paths.find((p) => existsSync(p) && (protectedBy(p) || (inStore(p) && !isCopy(p))));
     if (hit) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command touches ${hit}, in a protected folder; its output would not be scrubbed` });
+    if (RECURSIVE.test(input.command)) {
+      const roots = paths.filter(isDir);
+      const root = (roots.length ? roots : [abs(cwd)]).find((p) => protectsBelow(p) !== false);
+      if (root) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command searches ${root}, which holds a protected folder (or is too large to check); its output would not be scrubbed` });
+    }
+    process.exit(0);
+  }
+  // Any other tool: fail closed when its input names a protected file, a folder holding one, or the key store.
+  for (const [key, value] of strings(input)) {
+    if (!value || value.length > 4096 || value.includes('\n')) continue;
+    const p = abs(value.replace(/^file:\/\//, ''));
+    if ((inStore(p) && !isCopy(p)) || (existsSync(p) && protectedBy(p))) deny(`agent-obf: ${ev.tool_name} would reach ${p} unscrubbed (it is in a protected folder or holds the real values). Use Read; it reads a scrubbed copy.`);
+    if (/path|dir|root|folder|cwd/i.test(key) && isDir(p) && protectsBelow(p) !== false) deny(`agent-obf: ${ev.tool_name} would reach ${p}, which holds a protected folder (or is too large to check), unscrubbed.`);
   }
 } catch (e) {
   deny(`agent-obf failed (${e.message}); the protected file was not read.`);
