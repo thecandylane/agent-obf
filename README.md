@@ -182,11 +182,12 @@ Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detecto
 `categories`). Then:
 
 - **Claude Code hook.** When an agent reads a file in a protected folder, it reads a scrubbed copy, and the original
-  never reaches the model. A search inside the folder is refused, and a shell command that names a protected file
-  asks you first. In `.claude/settings.json`:
+  never reaches the model. A search inside the folder, or from a folder above it, is refused, and a shell command
+  that names a protected file asks you first. In `.claude/settings.json` (`"*"` sends every tool through the hook;
+  one with no path in its input passes at once):
 
   ```json
-  { "hooks": { "PreToolUse": [ { "matcher": "Read|Grep|Bash", "hooks": [ { "type": "command", "command": "agent-obf-hook" } ] } ] } }
+  { "hooks": { "PreToolUse": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "agent-obf-hook" } ] } ] } }
   ```
 
   The same person keeps the same placeholder in every file of the session. Restore an answer with `agent-obf
@@ -200,9 +201,15 @@ Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detecto
   Its tools are `scrub_file`, `scrub_text`, `restore_to_file` and `session_key_path`. `restore_to_file` writes the
   real values to a new file in the session's `restored/` folder and never returns them to the model.
 
-The hook covers Read, Grep and shell commands that name a file; inside a protected folder every shell command asks
-first, and agent-obf's own folder (the keys) and `.agent-obf.json` are never read. A `.agent-obf.json` further in can
-add words and detectors but never turn a category off. An agent can still reach files other ways, such as a
+Read is scrubbed. Grep inside a protected folder or above one is refused; a shell command (Bash, PowerShell, Monitor)
+that names a protected file, runs inside a protected folder, or searches recursively (`grep -r`, `rg`, `find`) from
+above one asks first. Any other tool whose input names a protected file or a folder holding one (NotebookEdit,
+Edit, LSP, a `file://` WebFetch, an MCP file tool) is refused; writing a new file there is allowed. Glob is allowed:
+it lists file names, not contents, and names are not scrubbed anywhere. Looking below a folder stops after 20,000
+entries; a search the hook could not finish checking asks or is refused. agent-obf's own folder (the keys) and
+`.agent-obf.json` are never read. A `.agent-obf.json` further in can add words and detectors but never turn a
+category off. A `terms` file must be a regular file of at most 4 MB inside the config's own folder (links
+resolved); otherwise reads in that folder are refused. An agent can still reach files other ways, such as a
 script it writes and runs. For a hard boundary, also deny the folder in your agent's permission settings.
 
 Credential files are covered everywhere, with no `.agent-obf.json` needed. These are `.env` files, `.npmrc`,

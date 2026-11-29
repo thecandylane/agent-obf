@@ -2,13 +2,15 @@
 //
 // A folder is protected when it, or a folder above it, holds .agent-obf.json:
 //   { "detectors": ["gliner-pii"], "terms": "terms.txt", "categories": { "dates": false } }
-// (every field optional; terms is a file next to the config, or the terms as text).
+// (every field optional; terms is a file next to the config, or the terms as text). A terms file must be a regular
+// file of at most 4 MB inside the config's own folder, links resolved: a cloned repo's config cannot make the guard
+// open a file elsewhere, or a pipe that never ends.
 // A session's state lives in ~/.cache/agent-obf/sessions/<id>/ (AGENT_OBF_HOME to move it), readable only by its
 // owner: state.json (the entities, so placeholders stay the same across files), key.json (for `agent-obf restore`),
 // and files/ (the scrubbed copies an agent reads instead of the originals).
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 
 export const CONFIG = '.agent-obf.json';
@@ -28,7 +30,7 @@ export function protectedBy(path) {
     if (existsSync(file)) {
       let config = {};
       try { config = JSON.parse(readFileSync(file, 'utf8') || '{}'); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
-      if (typeof config.terms === 'string' && !config.terms.includes('\n') && existsSync(join(dir, config.terms))) config.terms = readFileSync(join(dir, config.terms), 'utf8');
+      if (typeof config.terms === 'string' && !config.terms.includes('\n') && existsSync(join(dir, config.terms))) config.terms = readTerms(dir, config.terms, file);
       found.push({ dir, config });
     }
     const up = dirname(dir);
@@ -40,6 +42,55 @@ export function protectedBy(path) {
   return { root: top.dir, config: { ...top.config,
     terms: found.map((f) => f.config.terms).filter((t) => typeof t === 'string' && t).join('\n') || undefined,
     detectors: [...new Set(found.flatMap((f) => f.config.detectors ?? []))] } };
+}
+
+const TERMS_MAX = 4 * 1024 * 1024;
+function readTerms(dir, name, config) {
+  const path = realpathSync(join(dir, name));
+  const st = statSync(path);
+  if (!path.startsWith(realpathSync(dir) + sep) || !st.isFile() || st.size > TERMS_MAX) {
+    throw new Error(`${config} names terms ${name}, which is not a regular file of at most 4 MB inside its folder`);
+  }
+  return readFileSync(path, 'utf8');
+}
+
+/**
+ * Whether a protected folder lies below dir: true, false, or null when the walk stopped at its bound (or a folder
+ * could not be read) before it could tell. A link into a protected folder counts; linked folders are walked once
+ * each; .git and node_modules are skipped.
+ */
+export function protectsBelow(dir, { limit = 20000, depth = 24 } = {}) {
+  const seen = new Set();
+  let queue = [resolve(dir)], seenEntries = 0;
+  for (let d = 0; queue.length; d++) {
+    if (d > depth) return null;
+    const next = [];
+    for (const folder of queue) {
+      let entries;
+      try {
+        const real = realpathSync(folder);
+        if (seen.has(real)) continue;
+        seen.add(real);
+        entries = readdirSync(folder, { withFileTypes: true });
+      } catch { return null; }
+      for (const e of entries) {
+        if (++seenEntries > limit) return null;
+        if (e.name === CONFIG) return true;
+        if (e.name === '.git' || e.name === 'node_modules') continue;
+        const path = join(folder, e.name);
+        if (e.isDirectory()) next.push(path);
+        else if (e.isSymbolicLink()) {
+          // a link into a protected folder (grep -R follows it)
+          let target;
+          try { target = realpathSync(path); } catch { continue; }
+          if (protectedBy(target)) return true;
+          if (statSync(target).isDirectory()) next.push(target);
+        }
+      }
+    }
+    queue = next;
+  }
+  return false;
 }
 
 /** A session folder, created readable only by its owner. Ids are kept to safe characters. */
