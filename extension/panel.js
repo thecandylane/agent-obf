@@ -41,6 +41,9 @@ async function access() { $('access').hidden = await chrome.permissions.contains
 $('grant').onclick = () => chrome.permissions.request(sites).then(access, access);
 access();
 refresh();
+// keep the count current: a paste in the tab, or a switch to another tab
+chrome.storage.onChanged.addListener((_, area) => { if (area === 'session') refresh(); });
+chrome.tabs.onActivated.addListener(refresh);
 
 // the optional model: download once, check the SHA-256, keep it in this extension's private storage (OPFS)
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');

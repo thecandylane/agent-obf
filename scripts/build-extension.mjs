@@ -51,6 +51,7 @@ manifest.content_security_policy.extension_pages = `script-src 'self' 'wasm-unsa
 if (firefox) {
   delete manifest.minimum_chrome_version;
   delete manifest.side_panel;
+  delete manifest.storage; // Chrome's managed-policy schema; Firefox reads firm policy from its own policies.json
   manifest.permissions = manifest.permissions.filter((p) => p !== 'sidePanel');
   manifest.background = { scripts: ['background.js'] };
   manifest.sidebar_action = { default_panel: 'panel.html', default_title: 'agent-obf', open_at_install: false };
