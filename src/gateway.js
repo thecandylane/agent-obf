@@ -18,84 +18,124 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { scrub, restore, weakIds } from './node.js';
+import { scrub, restore, weakIds, parseTermList } from './node.js';
 
-// the model's own output, which only ever saw placeholders (and thinking is signed: changing it is refused)
-const MODEL_OWN = new Set(['thinking', 'redacted_thinking', 'refusal']);
+// Fields sent as written, because the API reads them exactly: ids, enums, numbers and switches. A tool's `name` stays
+// too. Everything else is scrubbed, so a field this does not know fails safe.
+const PASS = new Set(['model', 'role', 'type', 'id', 'tool_use_id', 'tool_call_id', 'stream', 'stream_options', 'max_tokens',
+  'max_completion_tokens', 'max_output_tokens', 'temperature', 'top_p', 'top_k', 'n', 'seed', 'presence_penalty', 'frequency_penalty',
+  'logprobs', 'top_logprobs', 'logit_bias', 'parallel_tool_calls', 'disable_parallel_tool_use', 'strict', 'reasoning_effort',
+  'service_tier', 'store', 'modalities', 'cache_control', 'signature', 'media_type', 'budget_tokens', 'index', 'document_index',
+  'start_char_index', 'end_char_index', 'start_page_number', 'end_page_number', 'start_block_index', 'end_block_index']);
+// free-form data (tool inputs and arguments, JSON schemas, metadata): every key and value in it is scrubbed, none passes
+const DATA = new Set(['input', 'arguments', 'parameters', 'input_schema', 'schema', 'metadata']);
+const TEXT_PARTS = new Set(['text', 'input_text', 'tool_result', 'tool_use', 'refusal']);
 const ATTACHMENTS = new Set(['image', 'image_url', 'input_image', 'input_audio', 'input_file', 'file', 'document']);
 // the only paths sent on: anything else under /v1/messages (batches) or /v1/chat/completions carries text elsewhere
 const ROUTES = { '/v1/chat/completions': 'openai', '/v1/messages': 'anthropic', '/v1/messages/count_tokens': 'anthropic' };
 const MAX_BODY = 32 * 1024 * 1024; // Anthropic's own request limit
 const MAX_HELD = 1000;
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
+const SPLIT_WINDOW = 300; // ponytail: a split value reaching further than this either side of the join is not seen
+const RAW_TAIL = 2000; // streamed text kept unrestored, so restore can tell a placeholder inside a link
 
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
   let session, key = { version: 1, map: {} }, gate = 0;
   const texts = [];
   const weak = new Set(), counts = {};
-  const one = async (t) => {
+  // quick: an object key or a number, scrubbed by the rules only (no model) and not one of the texts
+  const one = async (t, quick = false) => {
     if (typeof t !== 'string' || !t.trim()) return t;
-    const found = find ? await find(t) : [];
+    const found = find && !quick ? await find(t) : [];
     if (found.failed?.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
     const r = scrub(t, { ...opts, session, found });
-    session = r.session; key = r.key; gate += r.gate.length; texts.push(r.text);
+    session = r.session; key = r.key; gate += r.gate.length;
+    if (!quick) texts.push(r.text);
     for (const id of weakIds(r)) weak.add(id);
     for (const [k, n] of Object.entries(r.counts)) counts[k] = (counts[k] ?? 0) + n;
     return r.text;
   };
-  // every string inside a value (tool inputs and arguments), in order
-  const deep = async (x) => typeof x === 'string' ? one(x) : Array.isArray(x) ? Promise.all(x.map(deep))
-    : x && typeof x === 'object' ? Object.fromEntries(await Promise.all(Object.entries(x).map(async ([k, v]) => [k, await deep(v)]))) : x;
-  const args = async (s) => { try { return JSON.stringify(await deep(JSON.parse(s))); } catch { return one(s); } };
-  // Every part that carries text is scrubbed; a part that cannot be (an image, a PDF) stops the request unless the
-  // firm allows attachments. A type this does not know also stops it: new API fields fail closed.
+  // every key and value inside x, in order; a number is scrubbed as text and goes back as text only if it changed
+  const walk = async (x, data = false, k) => {
+    if (typeof x === 'string') return k === 'arguments' ? args(x) : one(x);
+    if (typeof x === 'number') { const t = await one(String(x), true); return t === String(x) ? x : t; }
+    if (Array.isArray(x)) { const o = []; for (const v of x) o.push(await walk(v, data)); return o; }
+    return x && typeof x === 'object' ? fields(x, {}, data) : x;
+  };
+  const fields = async (x, own = {}, data = false) => {
+    const o = [];
+    for (const [k, v] of Object.entries(x)) {
+      if (Object.hasOwn(own, k)) o.push([k, await own[k](v)]);
+      else if (!data && (PASS.has(k) || k === 'name')) o.push([k, v]);
+      else o.push([await one(k, true), await walk(v, data || DATA.has(k), data ? undefined : k)]);
+    }
+    return Object.fromEntries(o);
+  };
+  const args = async (s) => { let j; try { j = JSON.parse(s); } catch { return one(s); } return JSON.stringify(await walk(j, true)); };
+  // Every part that carries text is scrubbed, every key of it; a part that cannot be (an image, a PDF) stops the
+  // request unless the firm allows attachments. A type this does not know also stops it: new API fields fail closed.
   const part = async (p) => {
-    if (!p || typeof p !== 'object') return p;
-    if (p.type === 'text' || p.type === 'input_text') return { ...p, text: await one(p.text) };
-    if (p.type === 'tool_result') return { ...p, content: await content(p.content) };
-    if (p.type === 'tool_use') return { ...p, input: await deep(p.input) };
-    if (p.type === 'document' && p.source?.type === 'text') return { ...p, source: { ...p.source, data: await one(p.source.data) } };
-    if (MODEL_OWN.has(p.type)) return p;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) return walk(p);
+    if (p.type === 'thinking' || p.type === 'redacted_thinking') {
+      // Anthropic signs thinking and rejects a changed block, so one the scrub would change is refused. The model wrote
+      // it from placeholders, so a real value in it came from the client. Redacted thinking's data is ciphertext.
+      const plain = p.type === 'redacted_thinking' ? { ...p, data: '' } : p;
+      if (JSON.stringify(await walk(plain)) !== JSON.stringify(plain)) throw new Error(`a ${p.type} block holds a value the scrub would change; it is signed, so it cannot be scrubbed (leave it out of the history)`);
+      return p;
+    }
+    if (TEXT_PARTS.has(p.type) || (p.type === 'document' && p.source?.type === 'text')) return fields(p, p.type === 'tool_result' ? { content } : {});
     if (ATTACHMENTS.has(p.type) && opts.allowAttachments) return p;
     throw new Error(ATTACHMENTS.has(p.type) ? `a ${p.type} cannot be scrubbed (set allowAttachments to send them as they are)` : `unknown content type ${p.type}`);
   };
   const content = async (c) => {
-    if (!Array.isArray(c)) return one(c);
+    if (!Array.isArray(c)) return walk(c);
     const out = [];
     for (const p of c) out.push(await part(p));
     return out;
   };
-  const out = structuredClone(body);
-  if (api === 'anthropic' && out.system != null) out.system = await content(out.system);
-  for (const m of out.messages ?? []) {
-    m.content = await content(m.content);
-    for (const c of m.tool_calls ?? []) if (typeof c.function?.arguments === 'string') c.function.arguments = await args(c.function.arguments);
-    if (typeof m.function_call?.arguments === 'string') m.function_call.arguments = await args(m.function_call.arguments);
+  // a message's `name` is who spoke, not a tool: scrubbed
+  const message = (m) => m && typeof m === 'object' && !Array.isArray(m) ? fields(m, { content, name: (v) => walk(v) }) : walk(m);
+  const messages = async (ms) => { if (!Array.isArray(ms)) return walk(ms); const o = []; for (const m of ms) o.push(await message(m)); return o; };
+  const out = await fields(body, { system: content, messages });
+  return { body: out, key, weak: [...weak], counts, gate, texts, split: splits(texts, { ...opts, session }) };
+}
+
+/**
+ * A value split across two texts ("maria@" + "egret-energy.example") is found in neither alone: scrub each pair of
+ * neighbouring texts joined, with and without a space, and return the types found across the join.
+ */
+function splits(texts, opts) {
+  const out = [];
+  for (let i = 1; i < texts.length; i++) for (const sep of ['', ' ']) {
+    const a = texts[i - 1].slice(-SPLIT_WINDOW);
+    for (const s of scrub(a + sep + texts[i].slice(0, SPLIT_WINDOW), opts).spans) if (s.start < a.length && s.end > a.length + sep.length) out.push(s.type);
   }
-  return { body: out, key, weak: [...weak], counts, gate, texts };
+  return [...new Set(out)];
 }
 
 /** Is any real value still in what goes out? The last check before a request leaves; true means refuse. */
 export function leaks(body, key) {
   const s = JSON.stringify(body);
   const esc = (v) => JSON.stringify(v).slice(1, -1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // whole words only: "Ann" must not trip on "annual"
-  return Object.values(key.map).some((v) => v.length >= 3 && new RegExp(`(?<![\\p{L}\\p{N}])${esc(v)}(?![\\p{L}\\p{N}])`, 'iu').test(s));
+  // whole words only: "Ann" must not trip on "annual", "Li" not on "link"
+  return Object.values(key.map).some((v) => v.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}])${esc(v)}(?![\\p{L}\\p{N}])`, 'iu').test(s));
 }
 
 /** Restore text as it streams, holding back a tail that might be the start of a placeholder. */
 export function streamRestorer(key) {
-  let held = '';
+  let held = '', raw = '';
+  // restore sees the raw text before each piece, so a placeholder inside a link split across chunks stays a placeholder
+  const out = (t) => { const r = restore(t, key, { before: raw }); raw = (raw + t).slice(-RAW_TAIL); return r; };
   return {
     push(t) {
       const all = held + t;
       const m = PLACEHOLDER_TAIL.exec(all);
       const cut = m && all.length - m.index <= 24 ? m.index : all.length;
       held = all.slice(cut);
-      return restore(all.slice(0, cut), key);
+      return out(all.slice(0, cut));
     },
-    flush() { const t = restore(held, key); held = ''; return t; },
+    flush() { const t = out(held); held = ''; return t; },
   };
 }
 
@@ -150,7 +190,9 @@ async function pipeStream(api, upstream, res, key) {
 export function createGateway(config = {}) {
   const up = { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', ...config.upstreams };
   const decisions = config.decisions && existsSync(config.decisions) ? JSON.parse(readFileSync(config.decisions, 'utf8')) : { hide: [], keep: [] };
-  const opts = () => ({ allowAttachments: !!config.allowAttachments, terms: [config.terms ?? '', ...decisions.hide.map((d) => `${d.value} = ${d.type}`)].join('\n'), categories: config.categories, keep: decisions.keep.map((d) => d.value) });
+  // decisions join the word list as terms, never as word-list text: a "#" or a newline in a value is part of the value
+  const opts = () => ({ allowAttachments: !!config.allowAttachments, categories: config.categories, keep: decisions.keep.map((d) => d.value),
+    terms: [...(Array.isArray(config.terms) ? config.terms : parseTermList(config.terms)), ...decisions.hide.map((d) => ({ word: d.value, type: d.type }))] });
   const held = new Map(); // review id → { at, api, model, items: [{ id, type, value, context }] }
   const policyHash = () => createHash('sha256').update(JSON.stringify({ policy: config.policy, terms: config.terms, categories: config.categories, decisions })).digest('hex').slice(0, 16);
   const audit = (e) => {
@@ -172,6 +214,10 @@ export function createGateway(config = {}) {
     } catch { return fail(res, 400, 'the request body is not JSON'); }
     let s;
     try { s = await scrubRequest(api, body, opts(), config.find); } catch (e) { audit({ api, outcome: 'error', error: e.message }); return fail(res, 500, `could not scrub the request, so it was not sent: ${e.message}`); }
+    if (s.split.length) {
+      audit({ api, model: body.model, outcome: 'refused-split', split: s.split });
+      return fail(res, 422, `a value (${s.split.join(', ')}) is split across two messages or parts, so it was not sent; send it whole`);
+    }
     if (config.policy === 'block' && s.weak.length) {
       audit({ api, model: body.model, outcome: 'held', counts: s.counts, weak: s.weak.length });
       return fail(res, 422, `held under the firm's policy: ${s.weak.length} value(s) were found on thin evidence (${s.weak.join(', ')}). Add them to the word list or mark them as kept, then resend.`);
@@ -196,7 +242,9 @@ export function createGateway(config = {}) {
     for (const h of ['authorization', 'x-api-key', 'anthropic-version', 'anthropic-beta', 'openai-organization', 'openai-project', 'content-type']) if (req.headers[h]) headers[h] = req.headers[h];
     headers['content-type'] ??= 'application/json';
     let upstream;
-    try { upstream = await fetch(up[api] + url.pathname + url.search, { method: 'POST', headers, body: JSON.stringify(s.body) }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
+    // never followed: a redirect would carry the client's key (x-api-key survives one) and the body to another host
+    try { upstream = await fetch(up[api] + url.pathname + url.search, { method: 'POST', headers, body: JSON.stringify(s.body), redirect: 'manual' }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
+    if (upstream.status >= 300 && upstream.status < 400) { audit({ api, outcome: 'upstream-redirect', status: upstream.status }); return fail(res, 502, `the model API answered with a redirect (${upstream.status}), which is not followed`); }
     const type = upstream.headers.get('content-type') ?? '';
     audit({ api, model: body.model, outcome: 'sent', status: upstream.status, counts: s.counts, weak: s.weak.length, gate: s.gate, stream: type.includes('event-stream'), ms: Date.now() - t0 });
     if (type.includes('event-stream')) {
