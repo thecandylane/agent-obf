@@ -7,6 +7,7 @@ metadata:
 {{- if and $review (gt (int .Values.replicas) 1) }}{{ fail "policy review keeps held requests in one pod's memory: set replicas: 1" }}{{ end }}
 {{- if and $review (not .Values.review.decisionsClaim) }}{{ fail "policy review needs review.decisionsClaim, a writable volume for the decisions" }}{{ end }}
 {{- if and $review (eq .Values.review.auth "token") (not .Values.review.tokenSecret) }}{{ fail "review.auth token needs review.tokenSecret" }}{{ end }}
+{{- if and $review (eq .Values.review.auth "proxy") (not .Values.review.proxySecret) }}{{ fail "review.auth proxy needs review.proxySecret, a Secret the proxy sends as X-Agent-Obf-Proxy-Secret" }}{{ end }}
 spec:
   replicas: {{ .Values.replicas }}
   selector:
@@ -33,6 +34,11 @@ spec:
           env:
             - name: AGENT_OBF_ADMIN_TOKEN
               valueFrom: { secretKeyRef: { name: {{ .Values.review.tokenSecret }}, key: token } }
+          {{- end }}
+          {{- if and $review (eq .Values.review.auth "proxy") }}
+          env:
+            - name: AGENT_OBF_PROXY_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.review.proxySecret }}, key: secret } }
           {{- end }}
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
           resources: {{- toYaml .Values.resources | nindent 12 }}

@@ -1,11 +1,14 @@
 // An edited copy of a Word document, with every value a scrub found replaced by its placeholder in place, so the
 // formatting, tables and layout stay. It covers the body, headers, footers, footnotes, endnotes, comments and link
 // targets. Tracked deletions are dropped and insertions accepted (old text and change authors would otherwise ride
-// along), and the author, editor, company and manager are cleared from the file's properties. The copy is read
-// back and checked: if any value survived, no file is returned. Runs in Node and browsers.
+// along), and the author, editor, company and manager are cleared from the file's properties. Every other XML
+// part has its text and attribute values scrubbed; parts nothing here can check (building blocks, custom XML,
+// embedded files, the thumbnail, any binary but images and fonts) are left out. The copy is read back, every
+// XML part of it: if any value survived, no file is returned. Runs in Node and browsers.
 import { unzip, extract } from './docs.js';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
 const unesc = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, (m, e) => ({ lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" })[e.toLowerCase()] ?? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)));
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -77,6 +80,29 @@ function dropHistory(xml) {
     .replace(/\bw:initials="[^"]*"/g, 'w:initials="R"');
 }
 
+// left out of the copy: glossary (building blocks), custom XML (content-control data), embedded files and controls,
+// the thumbnail, and any part that is neither XML nor an image or font
+const DROP = /^(?:word\/glossary\/|customXml\/|word\/embeddings\/|word\/activeX\/|docProps\/thumbnail\.)/i;
+const isXml = (name) => /\.(?:xml|rels|vml)$/i.test(name);
+const dropped = (name) => DROP.test(name) || (!isXml(name) && !/^word\/(?:media|fonts)\//i.test(name));
+// a rels file's target, as a name in the zip
+const partOf = (rels, target) => new URL(target, `http://x/${rels.replace(/_rels\/[^/]*$/, '')}`).pathname.slice(1);
+// schema names, never document content
+const STRUCTURAL = /^(?:xmlns(?::.*)?|Type|ContentType|PartName|Extension|mc:\w+)$/;
+
+/** Calls text(t) for each text node and attr(v) for each attribute value (both unescaped); returns the rewritten XML. */
+function eachValue(xml, text, attr) {
+  return xml.replace(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)|([^<]+)/g, (m, tag, t) => {
+    if (t) { const v = unesc(t), out = text(v); return out === v ? m : esc(out); }
+    if (/^<[!?]/.test(tag)) { text(tag); return tag; } // CDATA is seen by the read-back, never rewritten
+    return tag.replace(/(\s([\w:.-]+)\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (a, pre, name, dq, sq) => {
+      if (STRUCTURAL.test(name)) return a;
+      const v = unesc(dq ?? sq), out = attr(v);
+      return out === v ? a : `${pre}"${escAttr(out)}"`;
+    });
+  });
+}
+
 const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc32 = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 async function deflate(data) {
@@ -114,29 +140,46 @@ export async function scrubDocx(bytes, result) {
   if (!entries.has('word/document.xml')) throw new Error('not a Word document');
   const needles = needlesOf(result.entities);
   const dec = new TextDecoder(), enc = new TextEncoder();
+  const swap = (s) => needles.reduce((t, [re, ph]) => t.replace(re, ph), s);
   const files = [];
   for (const [name, read] of entries) {
+    if (dropped(name)) continue;
     let data = await read();
+    if (!isXml(name)) { files.push([name, data]); continue; }
+    let xml = dec.decode(data).replace(/<!--[\s\S]*?-->/g, '')
+      // the embedded object, control or chart workbook is gone: drop what pointed at it
+      .replace(/<(o:OLEObject|c:externalData|w:control)\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/\1>)/g, '');
     if (/^word\/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$/.test(name)) {
-      data = enc.encode(scrubPart(dropHistory(dec.decode(data)), needles));
+      xml = scrubPart(dropHistory(xml), needles);
     } else if (/^word\/people\.xml$/.test(name)) {
-      data = enc.encode(dec.decode(data).replace(/\bw:author="[^"]*"/g, 'w:author="Reviewer"').replace(/<w15:presenceInfo\b[^>]*\/>/g, ''));
-    } else if (/^word\/_rels\/.*\.rels$/.test(name)) {
-      // a link to mailto:maria@… or a client's site points nowhere in the copy
-      data = enc.encode(dec.decode(data).replace(/\bTarget="([^"]*)"/g, (m, t) => (needles.some(([re]) => (re.lastIndex = 0, re.test(unesc(t)))) ? 'Target="#"' : m)));
+      xml = xml.replace(/\bw:author="[^"]*"/g, 'w:author="Reviewer"').replace(/<w15:presenceInfo\b[^>]*\/>/g, '');
+    } else if (/\.rels$/.test(name)) {
+      xml = xml.replace(/<Relationship\b[^>]*>/g, (rel) => {
+        const t = rel.match(/\bTarget="([^"]*)"/)?.[1];
+        return t != null && !/\bTargetMode="External"/.test(rel) && dropped(partOf(name, unesc(t))) ? '' : rel;
+      })
+        // a link to mailto:maria@… or a client's site points nowhere in the copy
+        .replace(/\bTarget="([^"]*)"/g, (m, t) => (needles.some(([re]) => (re.lastIndex = 0, re.test(unesc(t)))) ? 'Target="#"' : m));
+    } else if (name === '[Content_Types].xml') {
+      xml = xml.replace(/<Override\b[^>]*\bPartName="\/?([^"]*)"[^>]*>/g, (m, p) => (dropped(p) ? '' : m));
     } else if (name === 'docProps/core.xml') {
-      data = enc.encode(dec.decode(data).replace(/<(dc:creator|cp:lastModifiedBy|dc:title|dc:subject|cp:keywords|dc:description|cp:category)>[\s\S]*?<\/\1>/g, '<$1></$1>'));
+      xml = xml.replace(/<(dc:creator|cp:lastModifiedBy|dc:title|dc:subject|cp:keywords|dc:description|cp:category)>[\s\S]*?<\/\1>/g, '<$1></$1>');
     } else if (name === 'docProps/app.xml') {
-      data = enc.encode(dec.decode(data).replace(/<(Company|Manager|HyperlinkBase)>[\s\S]*?<\/\1>/g, '<$1></$1>'));
-    } else if (/^(?:customXml\/item\d*\.xml|docProps\/custom\.xml)$/.test(name)) {
-      data = enc.encode(dec.decode(data).replace(/>([^<]+)</g, (m, t) => `>${esc(needles.reduce((s, [re, ph]) => s.replace(re, ph), unesc(t)))}<`));
+      xml = xml.replace(/<(Company|Manager|HyperlinkBase)>[\s\S]*?<\/\1>/g, '<$1></$1>');
     }
-    files.push([name, data]);
+    // then every text node and attribute value in every part: alt text, titles of parts, SmartArt, chart labels
+    files.push([name, enc.encode(eachValue(xml, swap, swap))]);
   }
   const out = await zip(files);
-  // read the copy back the way an AI tool would, and refuse it if any value is still there
-  const back = (await extract(out, 'copy.docx')).text;
-  const left = needles.filter(([re]) => (re.lastIndex = 0, re.test(back)));
+  // read the copy back the way an AI tool would, and every XML part of it raw; refuse it if any value is still there
+  const seen = [(await extract(out, 'copy.docx')).text];
+  for (const [name, read] of unzip(out)) {
+    if (!isXml(name)) continue;
+    const nodes = [];
+    eachValue(dec.decode(await read()), (t) => (nodes.push(t), t), (v) => (seen.push(v), v));
+    seen.push(...nodes, nodes.join(''));
+  }
+  const left = needles.filter(([re]) => seen.some((s) => (re.lastIndex = 0, re.test(s))));
   if (left.length) throw new Error(`the edited copy still held ${left.length} value(s), so it was not written`);
   return out;
 }

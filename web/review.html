@@ -351,9 +351,14 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   $('v-redline').onclick = () => { st.view = 'redline'; $('v-redline').setAttribute('aria-pressed', 'true'); $('v-bubbles').setAttribute('aria-pressed', 'false'); run(); };
   $('policy').onchange = (e) => { st.policy = e.target.value; run(); };
   // --- embedding: ?parent=<origin> lets one host page load documents and receive what gets sent --------------
-  // Messages from any other origin are ignored, and the key is never posted out.
+  // Messages from any other origin are ignored, and the key is never posted out. The URL's claim counts only when the
+  // browser agrees it is the page framing this one, and that page is on the build's list of hosts
+  // (AGENT_OBF_EMBED_ORIGINS), or, with no list, on this page's own origin.
   const params = new URLSearchParams(location.search);
-  const parent = window.parent !== window ? params.get('parent') : null;
+  const HOSTS = /*EMBED_ORIGINS*/[];
+  const claimed = window.parent !== window ? params.get('parent') : null;
+  const framer = location.ancestorOrigins?.[0] ?? (document.referrer ? new URL(document.referrer).origin : null);
+  const parent = claimed && claimed === framer && (HOSTS.length ? HOSTS.includes(claimed) : claimed === location.origin) ? claimed : null;
   const post = (msg) => parent && window.parent.postMessage(msg, parent);
   if (['flag', 'block'].includes(params.get('policy'))) st.policy = params.get('policy');
   const locked = params.get('lock') === '1';

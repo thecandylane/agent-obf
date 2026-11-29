@@ -24,3 +24,13 @@ test('keepIds links rows without the names', () => {
   assert.match(out.split('\n')[0], /^Name \(pseudonymous id\),Email \(pseudonymous id\),/);
   assert.match(out.split('\n')[1], /^R\d{4},R\d{4},/);
 });
+
+test('a free-text column with a name in a few rows is scrubbed cell by cell, not published', () => {
+  const notes = people.map((_, i) => (i === 7 ? 'Called Maria Thibodeaux at 504-555-0142 about the claim' : 'no change'));
+  const t = 'Age,Wage,Notes\n' + people.map((_, i) => `${31 + i},${20 + i},${notes[i]}`).join('\n');
+  const { csv: out, report } = anonymizeTable(t, { k: 1 });
+  assert.ok(!/Thibodeaux|555-0142/.test(out), out);
+  assert.match(out, /Called \[PERSON\] at \[PHONE\] about the claim/);
+  assert.deepEqual(report.scrubbedColumns, ['Notes']);
+  assert.ok(!report.keptAsIs.includes('Notes'));
+});

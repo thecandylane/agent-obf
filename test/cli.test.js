@@ -51,3 +51,24 @@ test('table: k-anonymity from the command line, with a report', () => {
   assert.ok(JSON.parse(readFileSync(join(t, 'rep.json'), 'utf8')).achievedK >= 3);
   assert.ok(!readFileSync(join(t, 'd2.csv'), 'utf8').includes('Person'));
 });
+
+test('scrub --model: a piece the model failed on writes nothing unless --allow-partial', async () => {
+  const { createServer } = await import('node:http');
+  const { execFile } = await import('node:child_process');
+  const ollama = createServer((req, res) => { req.resume(); res.writeHead(500).end('{"error":"boom"}'); });
+  const port = await new Promise((ok) => ollama.listen(0, '127.0.0.1', () => ok(ollama.address().port)));
+  const go = (extra) => new Promise((ok) => execFile('node', [cli, 'scrub', join(t, 'm.txt'), '--model', 'x', '--ollama', `http://127.0.0.1:${port}`, ...extra],
+    { env: { ...process.env, HOME: t } }, (e, stdout, stderr) => ok({ status: e ? e.code : 0, stdout, stderr })));
+  writeFileSync(join(t, 'm.txt'), 'Zephyrine signed for Okonkwo.\n');
+  try {
+    const out = join(t, 'm.out.txt');
+    const r = await go(['--out', out]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /1 piece/);
+    assert.ok(!existsSync(out), 'nothing written');
+    const ok = await go(['--out', out, '--allow-partial']);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stderr, /1 piece/);
+    assert.ok(existsSync(out));
+  } finally { ollama.close(); }
+});

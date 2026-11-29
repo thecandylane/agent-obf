@@ -1,0 +1,36 @@
+// The extension's paste guard, run in a bare context: whatever flavour holds the text, the page's paste is stopped
+// and the text goes to be scrubbed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const src = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8');
+
+function paste(flavours) {
+  let handler;
+  const sent = [];
+  const box = { isContentEditable: true, tagName: 'DIV' };
+  const ctx = {
+    addEventListener: (type, fn) => { if (type === 'paste') handler = fn; },
+    getSelection: () => ({ rangeCount: 0 }),
+    DOMParser: class { parseFromString(html) { return { body: { textContent: html.replace(/<[^>]*>/g, '') } }; } },
+    chrome: { runtime: { sendMessage: (m) => { sent.push(m); return new Promise(() => {}); }, onMessage: { addListener() {} } } },
+  };
+  vm.runInNewContext(src, ctx);
+  const e = { isTrusted: true, stopped: false, composedPath: () => [box], clipboardData: { getData: (t) => flavours[t] ?? '' },
+    preventDefault() { this.stopped = true; }, stopImmediatePropagation() {} };
+  handler(e);
+  return { stopped: e.stopped, sent };
+}
+
+test('a blank plain-text flavour does not let the HTML flavour through unscrubbed', () => {
+  const r = paste({ 'text/plain': ' ', 'text/html': '<p>Maria Thibodeaux, SSN 123-45-6789</p>' });
+  assert.equal(r.stopped, true);
+  assert.equal(r.sent[0]?.text, 'Maria Thibodeaux, SSN 123-45-6789');
+});
+
+test('plain text is scrubbed as before; an empty clipboard is left alone', () => {
+  assert.equal(paste({ 'text/plain': 'Maria' }).sent[0].text, 'Maria');
+  assert.equal(paste({ 'text/plain': ' ' }).stopped, false);
+});

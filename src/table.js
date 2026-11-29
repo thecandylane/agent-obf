@@ -5,6 +5,7 @@
 //   quasi-identifiers   (age, birth date, ZIP, sex, occupation, county...) are coarsened step by step until every
 //                       row shares its quasi-identifier values with at least k-1 other rows (k-anonymity); rows that
 //                       still stand out are suppressed, up to a limit
+//   free text           (notes, comments) with an identifier in any cell is scrubbed cell by cell: [PERSON], [PHONE]
 //   everything else     (the analysis variables) is left exactly as it was
 //
 // The report says which columns went, how far each quasi-identifier was coarsened, the k reached, and how many
@@ -72,6 +73,12 @@ export function anonymizeTable(csv, { k = 5, quasi, direct, keepIds = false, max
     if (quasi == null && !directCols.has(i) && QUASI.test(norm(h))) quasiCols.add(i);
   });
   for (const i of directCols) quasiCols.delete(i);
+  // what is left goes out as written: a column with an identifier in any cell (a notes column that names someone
+  // in a few rows) is scrubbed cell by cell instead, with typed markers and no key
+  // ponytail: every kept cell goes through the engine once; sample it if huge tables get slow
+  const found = (v) => scrub(v).spans.some((s) => !['DATE', 'AGE', 'PLACE'].includes(s.type));
+  const redact = (v) => scrub(v).text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]');
+  const scrubCols = new Set(header.map((h, i) => i).filter((i) => !directCols.has(i) && !quasiCols.has(i) && rows.some((r) => r[i] && found(r[i]))));
   const Q = [...quasiCols];
   const ladders = Object.fromEntries(Q.map((i) => [i, ladder(header[i], rows.map((r) => r[i] ?? ''))]));
   const level = Object.fromEntries(Q.map((i) => [i, -1])); // -1: as written
@@ -102,17 +109,20 @@ export function anonymizeTable(csv, { k = 5, quasi, direct, keepIds = false, max
   const out = keep.map((r) => outCols.map((i) => {
     if (directCols.has(i)) { const v = r[i] ?? ''; if (!ids.has(v)) ids.set(v, `R${String(ids.size + 1).padStart(4, '0')}`); return ids.get(v); }
     if (quasiCols.has(i)) { const v = valueAt(r, i); if (v !== (r[i] ?? '')) cells++; return v; }
+    if (scrubCols.has(i) && r[i]) { const v = redact(r[i]); if (v !== r[i]) cells++; return v; }
     return r[i] ?? '';
   }));
   const sizes = [...classes().values()].filter((n) => n >= k);
   return {
-    csv: toCsv([outCols.map((i) => (directCols.has(i) ? `${header[i]} (pseudonymous id)` : header[i])), ...out]),
+    // a header row that is really data (a CSV with no header) is checked the same way
+    csv: toCsv([outCols.map((i) => (directCols.has(i) ? `${header[i]} (pseudonymous id)` : found(header[i]) ? redact(header[i]) : header[i])), ...out]),
     report: {
       k, achievedK: keep.length ? Math.min(...[...new Map(keep.map((r) => [Q.map((i) => valueAt(r, i)).join('\u0001'), 0])).keys()].map((key) => classes().get(key))) : 0,
       rows: rows.length, rowsSuppressed: rows.length - keep.length, cellsGeneralized: cells, equivalenceClasses: sizes.length,
       directColumns: [...directCols].map((i) => ({ column: header[i], action: keepIds ? 'replaced by a pseudonymous id' : 'dropped' })),
       quasiColumns: Q.map((i) => ({ column: header[i], level: level[i] < 0 ? 'as written' : `step ${level[i] + 1} of ${ladders[i].length}`, example: keep[0] ? valueAt(keep[0], i) : '' })),
-      keptAsIs: header.filter((h, i) => !directCols.has(i) && !quasiCols.has(i)),
+      scrubbedColumns: [...scrubCols].map((i) => header[i]),
+      keptAsIs: header.filter((h, i) => !directCols.has(i) && !quasiCols.has(i) && !scrubCols.has(i)),
       warning: 'k-anonymity stops linking a row to a person through these columns; it does not stop inference when everyone in a group shares a sensitive value.',
     },
   };

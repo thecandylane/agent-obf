@@ -4,7 +4,10 @@
 // Who may review:
 //   adminToken (or AGENT_OBF_ADMIN_TOKEN)  a shared bearer token, typed into the page; for a small firm
 //   adminAuth: 'proxy'                     an OIDC proxy in front (oauth2-proxy): the reviewer is X-Forwarded-Email,
-//                                          so the admin port must be reachable only through that proxy
+//                                          believed only on a request that also carries X-Agent-Obf-Proxy-Secret,
+//                                          equal to proxySecret (or AGENT_OBF_PROXY_SECRET), which the proxy injects
+//                                          (oauth2-proxy: injectRequestHeaders with a secretSource); keep the admin
+//                                          port reachable only through that proxy as well
 //   neither                                loopback only, the reviewer is "local"
 // Values come from staff prompts, so the page only ever sets them as text, and its CSP allows no inline script.
 import { createServer } from 'node:http';
@@ -68,6 +71,10 @@ const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(Strin
 
 export function createAdmin(gateway, config = {}) {
   const token = config.adminToken ?? process.env.AGENT_OBF_ADMIN_TOKEN;
+  const proxySecret = config.proxySecret ?? process.env.AGENT_OBF_PROXY_SECRET;
+  // a header any client can set is no sign-in by itself
+  if (config.adminAuth === 'proxy' && !proxySecret)
+    throw new Error('adminAuth "proxy" needs proxySecret (or AGENT_OBF_PROXY_SECRET), sent by the proxy as X-Agent-Obf-Proxy-Secret');
   const [host] = (config.admin ?? '127.0.0.1:8788').split(':');
   if (!token && config.adminAuth !== 'proxy' && !['127.0.0.1', 'localhost', '::1'].includes(host))
     throw new Error('the review page listens beyond this machine: set adminToken (or AGENT_OBF_ADMIN_TOKEN), or adminAuth: "proxy" behind an OIDC proxy');
@@ -87,6 +94,7 @@ export function createAdmin(gateway, config = {}) {
     // the reviewer, by the configured rule
     let reviewer = 'local';
     if (config.adminAuth === 'proxy') {
+      if (!same(req.headers['x-agent-obf-proxy-secret'] ?? '', proxySecret)) return json(res, 401, { error: 'not from the sign-in proxy' });
       reviewer = req.headers['x-forwarded-email'];
       if (!reviewer) return json(res, 401, { error: 'no signed-in reviewer (expected X-Forwarded-Email from the OIDC proxy)' });
     } else if (token) {
