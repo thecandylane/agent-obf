@@ -2,6 +2,7 @@
 // only, cleared when the browser closes, not readable by content scripts) so a service-worker restart loses nothing.
 import { scrub, restore, weakIds, setNameLists } from '../src/index.js';
 import { MODELS } from '../src/detect/registry.js';
+import { feedbackReport, sendFeedback } from '../src/feedback.js';
 import names from '../data/names.json';
 
 setNameLists(names);
@@ -22,7 +23,7 @@ async function settings() {
   const policy = managed.policy === 'block' || user.policy === 'block' ? 'block' : 'flag';
   return {
     enabled: locked ? true : user.enabled !== false,
-    policy, locked,
+    policy, locked, feedback: managed.feedback !== false,
     terms: [managed.terms, user.terms].filter(Boolean).join('\n'),
     categories: managed.categories,
     // the model runs only when the person turned it on and the verified file is in place
@@ -82,6 +83,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const prev = await sessionOf(tabId);
       const pending = (await chrome.storage.session.get(`pending:${tabId}`))[`pending:${tabId}`] ?? null;
       return reply({ ...s, terms: undefined, hidden: prev ? Object.keys(prev.key.map).length : 0, pending: pending?.weak.length ?? 0 });
+    }
+    if (msg.type === 'feedback-preview' || msg.type === 'feedback-send') {
+      const s = await settings();
+      if (s.feedback === false) return reply({ error: 'Your firm has turned feedback off.' });
+      const prev = await sessionOf(tabId);
+      const diag = msg.diag ? { browser: FIREFOX ? 'firefox' : 'chromium', policy: s.policy, enabled: s.enabled, locked: s.locked, model: !!s.detect, hiddenInTab: prev ? Object.keys(prev.key.map).length : 0 } : null;
+      let report;
+      try { report = feedbackReport({ surface: 'extension', version: chrome.runtime.getManifest().version, kind: msg.kind, message: msg.message, contact: msg.contact ?? '', diag }, (t) => scrub(t, { terms: s.terms }).text); } catch (e) { return reply({ error: e.message }); }
+      if (msg.type === 'feedback-preview') return reply({ report });
+      try { await sendFeedback(report); return reply({ ok: true }); } catch (e) { return reply({ error: e.message }); }
     }
     if (msg.type === 'forget') {
       await chrome.storage.session.remove([keyOf(tabId), `pending:${tabId}`]);

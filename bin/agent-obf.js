@@ -22,6 +22,8 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
   agent-obf scan <path...> [--sarif file]  personal data in a repository or folder; exit 1 if any is found
   agent-obf check <file|->   what would be replaced, as a list; writes nothing
   agent-obf models list|pull <name>|verify <name>
+  agent-obf feedback "what happened" [--kind bug|missed|wrong|idea|other] [--contact email] [--no-diag] [--yes]
+                             send a note to the maker: scrubbed first, shown in full, sent only when you say yes
   agent-obf daemon [--idle 30]  keep the model detectors loaded between runs (the agent hook starts it itself)
                              local model detectors: download pinned weights (checked by SHA-256), or check them
 
@@ -49,7 +51,7 @@ The key holds the real values: keep it, never send it with the scrubbed text.`;
 const argv = process.argv.slice(2);
 const cmd = argv.shift();
 const opts = { on: [], off: [], keep: [] };
-const FLAGS = ['--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages'];
+const FLAGS = ['--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages'];
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -91,6 +93,27 @@ const write = (file, text, mode) => {
     if (mode) chmodSync(file, mode);
   } else process.stdout.write(text);
 };
+
+if (cmd === 'feedback') {
+  const { feedbackReport, sendFeedback, FEEDBACK_URL } = await import('../src/feedback.js');
+  const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  const diag = opts['no-diag'] ? null : { node: process.version, platform: process.platform, arch: process.arch,
+    models: Object.keys(MODELS).filter((m) => hasModel(m)).join(',') || 'none', terms: existsSync(join(homedir(), '.config/agent-obf/terms.txt')) };
+  let report;
+  try { report = feedbackReport({ surface: 'cli', version, kind: opts.kind ?? 'other', message: pos.join(' '), diag, contact: opts.contact ?? '' }, (t) => scrub(t).text); } catch (e) { die(e.message); }
+  const url = process.env.AGENT_OBF_FEEDBACK_URL || FEEDBACK_URL;
+  process.stderr.write(`This is exactly what goes to ${url}:\n\n${JSON.stringify(report, null, 2)}\n\n`);
+  if (!opts.yes) {
+    if (!process.stdin.isTTY) die('add --yes to send it');
+    const { createInterface } = await import('node:readline/promises');
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    const a = await rl.question('Send it? [y/N] '); rl.close();
+    if (!/^y/i.test(a)) die('not sent');
+  }
+  try { await sendFeedback(report, url); } catch (e) { die(e.message); }
+  process.stderr.write('Sent. Thank you.\n');
+  process.exit(0);
+}
 
 if (cmd === 'models') {
   const [sub, name] = pos;

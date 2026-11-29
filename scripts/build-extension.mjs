@@ -46,8 +46,9 @@ for (const [f, sha] of Object.entries(spec.files).filter(([f]) => !f.endsWith('.
 }
 
 const manifest = JSON.parse(readFileSync(`${root}extension/manifest.json`, 'utf8'));
-// WebAssembly for the model; network only to download the pinned model from Hugging Face (and its CDN)
-manifest.content_security_policy.extension_pages = `script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' https://huggingface.co https://*.hf.co${test ? ' http://127.0.0.1:4192' : ''}; base-uri 'none'`;
+// WebAssembly for the model; network only to download the pinned model from Hugging Face (and its CDN), and the
+// feedback a person chooses to send
+manifest.content_security_policy.extension_pages = `script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' https://huggingface.co https://*.hf.co https://schliewesystems.com${test ? ' http://127.0.0.1:4192' : ''}; base-uri 'none'`;
 if (firefox) {
   delete manifest.minimum_chrome_version;
   delete manifest.side_panel;

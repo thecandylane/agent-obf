@@ -76,3 +76,19 @@ $('mget').onclick = async () => {
 };
 $('muse').onchange = () => chrome.storage.local.set({ detect: $('muse').checked }).then(modelState);
 modelState();
+
+// feedback: preview first (the exact report, scrubbed), then send
+const fb = () => ({ kind: $('fbkind').value, message: $('fbmsg').value, contact: $('fbcontact').value, diag: $('fbdiag').checked });
+for (const id of ['fbkind', 'fbmsg', 'fbcontact', 'fbdiag']) $(id).addEventListener('input', () => { $('fbsend').disabled = true; });
+$('fbpreview').onclick = async () => {
+  const r = await send({ type: 'feedback-preview', ...fb() });
+  $('fbout').textContent = r.error ?? `This is exactly what will be sent:\n${JSON.stringify(r.report, null, 2)}`;
+  $('fbsend').disabled = !!r.error;
+};
+$('fbsend').onclick = async () => {
+  $('fbsend').disabled = true;
+  const r = await send({ type: 'feedback-send', ...fb() });
+  $('fbout').textContent = r.error ?? 'Sent. Thank you.';
+  if (!r.error) $('fbmsg').value = '';
+};
+send({ type: 'status' }).then((st) => { $('fb').hidden = st.feedback === false; });

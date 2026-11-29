@@ -29,5 +29,13 @@ textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: 13px/1.5
   <p id="mstate">The rules miss lowercase names, nicknames and companies with no Inc or LLC. A local model finds most of them. It is downloaded once (197 MB) from Hugging Face, checked against its fingerprint, and runs only in this browser: what you paste is never sent anywhere.</p>
   <div class="row"><button class="primary" id="mget">Download the model</button><label><input type="checkbox" id="muse" disabled> Use it on what I paste</label></div>
   <progress id="mprog" max="1" value="0" hidden style="width:100%"></progress></div>
+<div class="card" id="fb"><h1>Tell us what went wrong</h1>
+  <p>A value it missed, one it hid that it should not have, a bug or an idea. Your note is scrubbed before it is sent, and you see exactly what is sent.</p>
+  <div class="row"><select id="fbkind" aria-label="Kind"><option value="missed">It missed a value</option><option value="wrong">It hid something it should not have</option><option value="bug">Something broke</option><option value="idea">An idea</option><option value="other">Other</option></select></div>
+  <textarea id="fbmsg" aria-label="Your note" placeholder="What happened? Leave out real names if you can; the note is scrubbed anyway."></textarea>
+  <input id="fbcontact" aria-label="Email for a reply (optional)" placeholder="Email for a reply (optional)" style="width:100%;box-sizing:border-box;margin:6px 0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit">
+  <label><input type="checkbox" id="fbdiag" checked> Include settings and counts (browser, policy, how many values are hidden in this tab; never what you pasted)</label>
+  <div class="row" style="margin-top:8px"><button id="fbpreview">Preview</button><button class="primary" id="fbsend" disabled>Send</button></div>
+  <pre id="fbout" style="white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,Menlo,monospace" aria-live="polite"></pre></div>
 <script src="panel.js"></script>
 </body></html>

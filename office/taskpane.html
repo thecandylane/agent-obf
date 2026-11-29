@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- office.js must come from Microsoft's CDN (Marketplace policy 1120.1); nothing else is loaded or sent. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://appsforoffice.microsoft.com; frame-src https://appsforoffice.microsoft.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://appsforoffice.microsoft.com https://schliewesystems.com; frame-src https://appsforoffice.microsoft.com; base-uri 'none'; form-action 'none'">
 <title>agent-obf</title>
 <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
 <style>
@@ -26,7 +26,7 @@ textarea { width: 100%; box-sizing: border-box; min-height: 80px; font: 12px/1.5
 #status { font-size: 13px; }
 </style></head>
 <body>
-<div class="card"><h1>agent-obf</h1><p>Finds what identifies a person, company or account in this document. Nothing leaves this pane.</p>
+<div class="card"><h1>agent-obf</h1><p>Finds what identifies a person, company or account in this document. Your document never leaves this pane.</p>
   <div class="row"><button class="primary" id="check">Check this document</button><button id="clear" hidden>Clear marks</button></div>
   <p id="status" role="status"></p></div>
 <div class="card" id="found" hidden><h2>Found <span id="n"></span></h2><ul id="list"></ul>
@@ -37,5 +37,13 @@ textarea { width: 100%; box-sizing: border-box; min-height: 80px; font: 12px/1.5
 <div class="card" id="back" hidden><h2>The answer, with the real values</h2>
   <textarea id="answer" aria-label="The AI's answer" placeholder="Paste the AI's answer here" spellcheck="false"></textarea>
   <div id="restored" class="out" aria-live="polite"></div></div>
+<div class="card"><h2>Tell us what went wrong</h2>
+  <p>A value it missed, one it hid that it should not have, a bug or an idea. Your note is scrubbed before it is sent, and you see exactly what is sent.</p>
+  <select id="fbkind" aria-label="Kind"><option value="missed">It missed a value</option><option value="wrong">It hid something it should not have</option><option value="bug">Something broke</option><option value="idea">An idea</option><option value="other">Other</option></select>
+  <textarea id="fbmsg" aria-label="Your note" placeholder="What happened? The note is scrubbed before it is sent."></textarea>
+  <input id="fbcontact" aria-label="Email for a reply (optional)" placeholder="Email for a reply (optional)" style="width:100%;box-sizing:border-box;margin:6px 0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit">
+  <label><input type="checkbox" id="fbdiag" checked> Include settings and counts (Word version, how many values were found; never the document)</label>
+  <p><button id="fbpreview">Preview</button> <button class="primary" id="fbsend" disabled>Send</button></p>
+  <pre id="fbout" style="white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,Menlo,monospace" aria-live="polite"></pre></div>
 <script src="taskpane.js"></script>
 </body></html>

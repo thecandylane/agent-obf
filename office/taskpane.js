@@ -3,6 +3,7 @@
 // only: never in the document's settings, custom XML parts or content controls, which travel with the file.
 import { scrub, restore, weakIds, setNameLists } from '../src/index.js';
 import { scrubDocx } from '../src/docx-write.js';
+import { feedbackReport, sendFeedback } from '../src/feedback.js';
 import names from '../data/names.json';
 
 setNameLists(names);
@@ -128,3 +129,18 @@ Office.onReady(() => {
     }); await ctx.sync(); });
   } catch {}
 });
+
+// feedback: preview the exact report (the note scrubbed, counts only), then send
+let fbReport = null;
+const fbBuild = () => feedbackReport({ surface: 'word', version: VERSION, kind: $('fbkind').value, message: $('fbmsg').value, contact: $('fbcontact').value,
+  diag: $('fbdiag').checked ? { host: globalThis.Office?.context?.diagnostics?.platform ?? 'unknown', word: globalThis.Office?.context?.diagnostics?.version ?? 'unknown', found: document.querySelectorAll('#list li').length } : null },
+  (t) => scrub(t).text);
+for (const id of ['fbkind', 'fbmsg', 'fbcontact', 'fbdiag']) $(id).addEventListener('input', () => { $('fbsend').disabled = true; });
+$('fbpreview').onclick = () => {
+  try { fbReport = fbBuild(); $('fbout').textContent = `This is exactly what will be sent:\n${JSON.stringify(fbReport, null, 2)}`; $('fbsend').disabled = false; }
+  catch (e) { $('fbout').textContent = e.message; }
+};
+$('fbsend').onclick = async () => {
+  $('fbsend').disabled = true;
+  try { await sendFeedback(fbReport); $('fbout').textContent = 'Sent. Thank you.'; $('fbmsg').value = ''; } catch (e) { $('fbout').textContent = e.message; }
+};
