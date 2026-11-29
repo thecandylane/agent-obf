@@ -3,7 +3,7 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
-node "$root/scripts/build-web.mjs" >/dev/null && node "$root/scripts/build-extension.mjs" --test >/dev/null && node "$root/scripts/build-office.mjs" --host https://addin.test >/dev/null
+node "$root/scripts/build-web.mjs" >/dev/null && node "$root/scripts/build-extension.mjs" --test >/dev/null && node "$root/scripts/build-office.mjs" >/dev/null
 cp "$root/dist/review.html" "$here/host.html" "$work/" && cp "$here/chat.html" "$work/"
 model="${AGENT_OBF_MODELS:-$HOME/.cache/agent-obf/models}/knowledgator/gliner-pii-base-v1.0/onnx/model_quint8.onnx"
 [ -f "$model" ] && ln -s "$model" "$work/model.onnx"
