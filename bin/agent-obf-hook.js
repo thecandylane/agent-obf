@@ -17,7 +17,8 @@
 // Credential files (dotenv files, *.pem, id_rsa, .npmrc and the like) are read anywhere with their secrets hidden,
 // and a shell command that names one asks first.
 // Anything that fails while scrubbing refuses the read; nothing is ever let through unscrubbed.
-// Restore an answer with: agent-obf restore answer.md --key ~/.cache/agent-obf/sessions/<session id>/key.json
+// No path is ever named in what the hook returns: firms name files and folders after clients, and the copy is named
+// by a hash. Restore an answer with: agent-obf restore answer.md --key ~/.cache/agent-obf/sessions/<session id>/key.json
 import { readFileSync, writeFileSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
@@ -56,7 +57,7 @@ try {
     let guard = protectedBy(file);
     if (!guard && SECRET_FILE.test(file)) guard = { config: { categories: await secretsOnly() } };
     if (!guard || !existsSync(file)) process.exit(0);
-    if (file.endsWith('/' + CONFIG)) deny(`agent-obf: ${file} holds the protected words; it is not read by an agent.`);
+    if (file.endsWith('/' + CONFIG)) deny('agent-obf: that file holds the protected words; it is not read by an agent.');
     const { scrub } = await import('../src/node.js');
     const { extract } = await import('../src/docs.js');
     const { text, notes = [] } = await extract(readFileSync(file), file);
@@ -65,7 +66,7 @@ try {
       // the daemon keeps the models loaded between reads; the first read starts it
       const { findWith } = await import('../src/detect/daemon.js');
       found = await findWith(guard.config.detectors, text, { start: true });
-      if (found.failed.length) deny(`agent-obf could not scrub ${file} (${found.failed.join('; ')}); not read.`);
+      if (found.failed.length) deny(`agent-obf could not scrub that file (${found.failed.join('; ')}); not read.`);
     }
     const dir = sessionDir(ev.session_id ?? 'default');
     const copy = copyPath(dir, file);
@@ -74,18 +75,18 @@ try {
     const summary = Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ') || 'nothing';
     out({
       permissionDecision: 'allow',
-      permissionDecisionReason: `agent-obf: ${file} is in a protected folder; reading its scrubbed copy`,
+      permissionDecisionReason: 'agent-obf: that file is in a protected folder; reading its scrubbed copy',
       updatedInput: { ...input, file_path: copy },
-      additionalContext: `agent-obf replaced names, numbers and other identifying values in ${input.file_path} with placeholders like [PERSON_1] (${summary}). Use the placeholders as written; the user restores the real values.${notes.length ? ' ' + notes.join(' ') : ''}`,
+      additionalContext: `agent-obf replaced names, numbers and other identifying values in the file you asked for with placeholders like [PERSON_1] (${summary}). Use the placeholders as written; the user restores the real values.${notes.length ? ' ' + notes.join(' ') : ''}`,
     });
   }
   if (ev.tool_name === 'Grep') {
     const target = abs(input.path ?? cwd);
     if (inStore(target) || store.startsWith(target + '/')) deny('agent-obf: a search there would reach the real values behind the placeholders.');
-    if (protectedBy(target)) deny(`agent-obf: ${target} is in a protected folder, and a search would show original lines. Read the files instead; they are scrubbed.`);
+    if (protectedBy(target)) deny(`agent-obf: that folder is protected, and a search would show original lines. Read the files instead; they are scrubbed.`);
     const below = isDir(target) ? protectsBelow(target) : false;
-    if (below) deny(`agent-obf: ${target} holds a protected folder, and a search would show its original lines. Search a folder beside it, or Read the files; they are scrubbed.`);
-    if (below === null) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: ${target} is too large to check for protected folders below it; a search would show original lines from any` });
+    if (below) deny(`agent-obf: that folder holds a protected folder, and a search would show its original lines. Search a folder beside it, or Read the files; they are scrubbed.`);
+    if (below === null) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: that folder is too large to check for protected folders below it; a search would show original lines from any` });
     process.exit(0);
   }
   if (ev.tool_name === 'Glob') process.exit(0);
@@ -95,14 +96,14 @@ try {
     if (protectedBy(abs(cwd))) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command runs inside a protected folder; its output would not be scrubbed` });
     if (/agent-obf\/sessions|AGENT_OBF_HOME/.test(input.command) || input.command.includes(store)) out({ permissionDecision: 'ask', permissionDecisionReason: 'agent-obf: this command names the folder that holds the real values' });
     const secretFile = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).find((t) => SECRET_FILE.test(t) && existsSync(abs(t)));
-    if (secretFile) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command reads ${secretFile}, which holds credentials; its output would not be scrubbed` });
+    if (secretFile) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command reads a file that holds credentials; its output would not be scrubbed` });
     const paths = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).map(abs);
     const hit = paths.find((p) => existsSync(p) && (protectedBy(p) || (inStore(p) && !isCopy(p))));
-    if (hit) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command touches ${hit}, in a protected folder; its output would not be scrubbed` });
+    if (hit) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command touches a file in a protected folder; its output would not be scrubbed` });
     if (RECURSIVE.test(input.command)) {
       const roots = paths.filter(isDir);
       const root = (roots.length ? roots : [abs(cwd)]).find((p) => protectsBelow(p) !== false);
-      if (root) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command searches ${root}, which holds a protected folder (or is too large to check); its output would not be scrubbed` });
+      if (root) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command searches a folder that holds a protected folder (or is too large to check); its output would not be scrubbed` });
     }
     process.exit(0);
   }
@@ -110,10 +111,12 @@ try {
   for (const [key, value] of strings(input)) {
     if (!value || value.length > 4096 || value.includes('\n')) continue;
     const p = abs(value.replace(/^file:\/\//, ''));
-    if ((inStore(p) && !isCopy(p)) || (existsSync(p) && protectedBy(p))) deny(`agent-obf: ${ev.tool_name} would reach ${p} unscrubbed (it is in a protected folder or holds the real values). Use Read; it reads a scrubbed copy.`);
-    if (/path|dir|root|folder|cwd/i.test(key) && isDir(p) && protectsBelow(p) !== false) deny(`agent-obf: ${ev.tool_name} would reach ${p}, which holds a protected folder (or is too large to check), unscrubbed.`);
+    if ((inStore(p) && !isCopy(p)) || (existsSync(p) && protectedBy(p))) deny(`agent-obf: ${ev.tool_name} would reach a path unscrubbed (it is in a protected folder or holds the real values). Use Read; it reads a scrubbed copy.`);
+    if (/path|dir|root|folder|cwd/i.test(key) && isDir(p) && protectsBelow(p) !== false) deny(`agent-obf: ${ev.tool_name} would reach a folder that holds a protected folder (or is too large to check), unscrubbed.`);
   }
 } catch (e) {
-  deny(`agent-obf failed (${e.message}); the protected file was not read.`);
+  // the error can name the file; it goes to the user's terminal, not to the model
+  process.stderr.write(`agent-obf hook: ${e.message}\n`);
+  deny('agent-obf failed while scrubbing; the protected file was not read.');
 }
 process.exit(0);

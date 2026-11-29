@@ -10,7 +10,7 @@
 // and files/ (the scrubbed copies an agent reads instead of the originals).
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 
 export const CONFIG = '.agent-obf.json';
@@ -103,14 +103,30 @@ export function sessionDir(id) {
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Run fn(state) under the session's lock (hooks can run in parallel), then save what it returns. */
-export async function withSession(dir, fn) {
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/**
+ * Run fn(state) under the session's lock (hooks can run in parallel), then save what it returns. The lock records its
+ * holder's pid and is broken only when that process is gone, never because the holder is slow; once `wait` ms have
+ * passed the call fails closed instead.
+ */
+export async function withSession(dir, fn, { wait = 10 * 60 * 1000 } = {}) {
   const lock = join(dir, 'lock');
-  for (let i = 0; ; i++) {
-    try { mkdirSync(lock); break; } catch {
-      if (i > 300) { rmSync(lock, { recursive: true, force: true }); continue; } // a lock older than ~30 s was left by a crash
+  for (const until = Date.now() + wait; ;) {
+    try { mkdirSync(lock); } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let pid = 0, age = 0;
+      try { pid = +readFileSync(join(lock, 'pid'), 'utf8') || 0; } catch {}
+      if (!pid) try { age = Date.now() - statSync(lock).mtimeMs; } catch { continue; }
+      // a dead holder's lock, or one with no pid for 30 s (a crash right after mkdir, or an older version's lock)
+      // ponytail: another waiter could retake it between this check and rmSync; that needs a crash and two waiters at once
+      if (pid ? !alive(pid) : age > 30000) { rmSync(lock, { recursive: true, force: true }); continue; }
+      if (Date.now() > until) throw new Error(`the session is locked by process ${pid || '?'}, still running; try again when it finishes`);
       sleep(100);
+      continue;
     }
+    writeFileSync(join(lock, 'pid'), String(process.pid));
+    break;
   }
   try {
     const path = join(dir, 'state.json');
@@ -126,5 +142,8 @@ export async function withSession(dir, fn) {
   }
 }
 
-/** Where a file's scrubbed copy goes inside a session. */
-export const copyPath = (dir, file) => join(dir, 'files', `${createHash('sha256').update(resolve(file)).digest('hex').slice(0, 12)}-${basename(file)}.txt`);
+/**
+ * Where a file's scrubbed copy goes inside a session: named by a hash of its path, never by the file's own name or
+ * folder (firms name both after clients), with its extension kept when it is a plain one.
+ */
+export const copyPath = (dir, file) => join(dir, 'files', `${createHash('sha256').update(resolve(file)).digest('hex').slice(0, 16)}${/^\.[A-Za-z0-9]{1,8}$/.test(extname(file)) && extname(file) !== '.txt' ? extname(file) : ''}.txt`);

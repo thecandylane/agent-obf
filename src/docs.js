@@ -59,8 +59,10 @@ export function unzip(bytes) {
 }
 
 const ENTITY = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+// a reference past U+10FFFF is no character: it reads as U+FFFD, as a browser shows it, rather than failing the file
+const codePoint = (n) => String.fromCodePoint(n <= 0x10ffff ? n : 0xfffd);
 export const xmlText = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) =>
-  e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENTITY[e] ?? m);
+  e[0] === '#' ? codePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENTITY[e] ?? m);
 
 /** A WordprocessingML or DrawingML part as text: paragraphs on their own lines, tabs and breaks kept, deleted text marked. */
 function ooxmlText(xml) {
@@ -159,7 +161,14 @@ async function xlsx(entries) {
   const sheets = [...wb.matchAll(/<sheet\b[^>]*\bname="([^"]*)"[^>]*\br:id="([^"]+)"/g)].map((m) => ({ name: xmlText(m[1]), file: 'xl/' + (target.get(m[2]) ?? '').replace(/^\/?xl\//, '') }));
   const sections = [];
   const who = new Set();
-  const col = (ref) => [...ref.replace(/\d+/g, '')].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+  // A sheet is at most 16,384 columns wide (XFD, Excel's own limit). A reference further out would size the row
+  // (ZZZZZ1 asks for twelve million empty cells), so it is refused, and so is a workbook past ten million cells.
+  const col = (ref) => {
+    const n = [...ref.replace(/\d+/g, '')].reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0) - 1;
+    if (n >= 16384) throw new Error(`cell ${ref} is past the last column a sheet can have (XFD)`);
+    return n;
+  };
+  let cells = 0;
   const csv = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   for (const s of sheets) {
     const xml = await dec(s.file);
@@ -175,6 +184,7 @@ async function xlsx(entries) {
         if (t === 'b') val = val === '1' ? 'TRUE' : 'FALSE';
         row[ref ? col(ref) : row.length] = val;
       }
+      if ((cells += row.length) > 10_000_000) throw new Error('the workbook has more than ten million cells');
       rows.push(Array.from(row, (x) => csv(x ?? '')).join(','));
     }
     sections.push(`--- Sheet: ${s.name} ---\n${rows.join('\n')}`);
