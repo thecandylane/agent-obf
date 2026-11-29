@@ -205,6 +205,18 @@ first, and agent-obf's own folder (the keys) and `.agent-obf.json` are never rea
 add words and detectors but never turn a category off. An agent can still reach files other ways, such as a
 script it writes and runs. For a hard boundary, also deny the folder in your agent's permission settings.
 
+Credential files are covered everywhere, with no `.agent-obf.json` needed. These are `.env` files, `.npmrc`,
+`.netrc`, `.git-credentials`, `*.pem`, `*.key`, `id_rsa`, `kubeconfig`, `*.tfvars`, `*.tfstate` and `secrets.yaml`.
+The agent reads them with every key, token, password and internal host name hidden, so it can still work on the
+config around them. A shell command that names one asks first.
+
+Secrets agent-obf recognises include:
+- cloud and AI provider keys: AWS, Azure, GCP, OpenAI, Anthropic, OpenRouter, Hugging Face;
+- code hosting and package tokens: GitHub, GitLab, npm, PyPI;
+- service tokens: Slack, Stripe, SendGrid, Shopify, DigitalOcean, Supabase, New Relic and Mailgun;
+- other credentials: JWTs, private keys, password hashes, passwords inside URLs, `curl -u`, wallet recovery phrases,
+  and `name = value` lines whose name says password, secret, token or key.
+
 ## How it decides
 
 1. **Shapes:** emails, phones, SSNs and tax IDs, card numbers (checksum or card-shaped), IBANs (mod-97), routing

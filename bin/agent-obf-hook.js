@@ -10,6 +10,8 @@
 // Bash:  a command run inside a protected folder, or naming a protected file or the key store, goes to the
 //        permission prompt.
 // The key store (~/.cache/agent-obf, all but the scrubbed copies) and .agent-obf.json are never read.
+// Credential files (dotenv files, *.pem, id_rsa, .npmrc and the like) are read anywhere with their secrets hidden,
+// and a shell command that names one asks first.
 // Anything that fails while scrubbing refuses the read; nothing is ever let through unscrubbed.
 // Restore an answer with: agent-obf restore answer.md --key ~/.cache/agent-obf/sessions/<session id>/key.json
 import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
@@ -32,11 +34,17 @@ const store = real(resolve(home()));
 const inStore = (p) => p === store || p.startsWith(store + '/');
 const isCopy = (p) => p.startsWith(join(store, 'sessions') + '/') && /^[^/]+\/files\/[^/]+$/.test(p.slice(join(store, 'sessions').length + 1));
 
+// Files that hold credentials, anywhere (no .agent-obf.json needed): read with their secrets and internal hosts
+// hidden, nothing else changed. A cloud agent never needs a key's value to work with the file around it.
+const SECRET_FILE = /(?:^|\/)(?:\.env(?:\.[\w.-]+)?|\.envrc|\.dev\.vars|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.pgpass|\.htpasswd|credentials(?:\.json)?|kubeconfig|id_(?:rsa|dsa|ecdsa|ed25519)|[\w.-]+\.(?:pem|key|p12|pfx|tfvars|tfstate)|secrets?\.(?:ya?ml|json|toml|env))$/i;
+const secretsOnly = async () => { const { CATEGORIES } = await import('../src/patterns.js'); return Object.fromEntries(Object.keys(CATEGORIES).map((c) => [c, c === 'secrets' || c === 'network'])); };
+
 try {
   if (ev.tool_name === 'Read' && input.file_path) {
     const file = abs(input.file_path);
     if (inStore(file) && !isCopy(file)) deny('agent-obf: that file holds the real values behind the placeholders; it is never read by an agent.');
-    const guard = protectedBy(file);
+    let guard = protectedBy(file);
+    if (!guard && SECRET_FILE.test(file)) guard = { config: { categories: await secretsOnly() } };
     if (!guard || !existsSync(file)) process.exit(0);
     if (file.endsWith('/' + CONFIG)) deny(`agent-obf: ${file} holds the protected words; it is not read by an agent.`);
     const { scrub } = await import('../src/node.js');
@@ -71,6 +79,8 @@ try {
     // every command asks; elsewhere, a command that names a protected file or agent-obf's own folder asks.
     if (protectedBy(abs(cwd))) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command runs inside a protected folder; its output would not be scrubbed` });
     if (/agent-obf\/sessions|AGENT_OBF_HOME/.test(input.command) || input.command.includes(store)) out({ permissionDecision: 'ask', permissionDecisionReason: 'agent-obf: this command names the folder that holds the real values' });
+    const secretFile = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).find((t) => SECRET_FILE.test(t) && existsSync(abs(t)));
+    if (secretFile) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command reads ${secretFile}, which holds credentials; its output would not be scrubbed` });
     const hit = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).map(abs).find((p) => existsSync(p) && (protectedBy(p) || (inStore(p) && !isCopy(p))));
     if (hit) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command touches ${hit}, in a protected folder; its output would not be scrubbed` });
   }
