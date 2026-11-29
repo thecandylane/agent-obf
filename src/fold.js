@@ -66,22 +66,42 @@ export function foldChar(ch) {
  * The text folded, and for each UTF-16 unit of it, where in the original its character starts (`from`, one longer
  * than `folded`, ending at text.length). A match [a, b) in `folded` is the original span [from[a], end(b)).
  */
+// Escapes a reader decodes without thinking, read as the character they stand for: &#64; &#x40; &commat; \u0040 \x40
+// %40. One escape is enough: maria&#64;egret-energy.example is an address.
+const ESCAPE = /&#[xX]([0-9a-fA-F]{1,6});|&#(\d{1,7});|&(commat|period|hyphen|dash|lowbar|num|plus|amp|lt|gt|quot|apos|nbsp|colon|sol|bsol);|\\u\{?([0-9a-fA-F]{4,6})\}?|\\x([0-9a-fA-F]{2})|%([2-7][0-9a-fA-F])/y;
+const NAMED = { commat: '@', period: '.', hyphen: '-', dash: '-', lowbar: '_', num: '#', plus: '+', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', colon: ':', sol: '/', bsol: '\\' };
+function unescape(text, i) {
+  const c = text.charCodeAt(i);
+  if (c !== 38 && c !== 92 && c !== 37) return null; // & \ %
+  ESCAPE.lastIndex = i;
+  const m = ESCAPE.exec(text);
+  if (!m) return null;
+  const hex = m[1] ?? m[4] ?? m[5] ?? m[6];
+  const cp = hex ? parseInt(hex, 16) : m[2] ? +m[2] : null;
+  const ch = m[3] ? NAMED[m[3]] : cp != null && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : null;
+  return ch == null ? null : [ch, m[0].length];
+}
+
 export function fold(text) {
   const parts = [];
   const from = [];
-  let at = 0;
-  for (const ch of text) {
+  const to = []; // where each folded unit's source ends in the original (an escape is several characters)
+  for (let at = 0; at < text.length;) {
+    const esc = unescape(text, at);
+    const ch = esc ? esc[0] : String.fromCodePoint(text.codePointAt(at));
+    const len = esc ? esc[1] : ch.length;
     const f = foldChar(ch);
-    for (let k = 0; k < f.length; k++) from.push(at);
+    for (let k = 0; k < f.length; k++) { from.push(at); to.push(at + len); }
     parts.push(f);
-    at += ch.length;
+    at += len;
   }
   from.push(text.length);
-  return { folded: parts.join(''), from, text };
+  return { folded: parts.join(''), from, to, text };
 }
 
 /** The original span for a match [a, b) in a fold: it starts where folded unit a came from and ends after unit b - 1's character. */
 export function span(f, a, b) {
+  if (f.to) return [f.from[a], f.to[b - 1]];
   const last = f.from[b - 1];
   return [f.from[a], last + (f.text.codePointAt(last) > 0xffff ? 2 : 1)];
 }

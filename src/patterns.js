@@ -99,7 +99,15 @@ export const DETECTORS = [
 
   // contact
   ['EMAIL', 'contact', R(String.raw`(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]{1,64}@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,24}${E}`)],
-  ['EMAIL', 'contact', R(String.raw`${B}[\p{L}\p{N}._%+-]{1,64}\s*(?:\[at\]|\(at\)|\{at\}|<at>|\s+at\s+)\s*(?:[\p{L}\p{N}-]+\s*(?:\[dot\]|\(dot\)|\{dot\}|<dot>|\s+dot\s+|\.)\s*)+(?:com|org|net|edu|gov|io|ai|co|us|biz|info|me|uk|ca)${E}`, 'i')],
+  // an address spelled out: "maria at egret-energy dot example", "maria[at]egret-energy[dot]law". Any ending; a plain
+  // " at " needs a local part that is not an ordinary word ("look at example.com" is not an address)
+  ['EMAIL', 'contact', R(String.raw`${B}(?<local>[\p{L}\p{N}._%+-]{1,64})\s*(?<at>\[at\]|\(at\)|\{at\}|<at>|\s+at\s+)\s*(?:[\p{L}\p{N}-]+\s*(?:\[dot\]|\(dot\)|\{dot\}|<dot>|\s+dot\s+|\.)\s*)+\p{L}{2,24}${E}`, 'i'),
+    (m) => {
+      if (!/^\s+at\s+$/i.test(m.groups.at)) return true; // [at], (at): written to hide an address
+      const rest = m[0].slice(m.groups.local.length).replace(/^\s+at\s+/i, '');
+      const tld = rest.match(/\p{L}+$/u)[0].toLowerCase();
+      return /\bdot\b/i.test(rest) || /[-\d]/.test(rest) || /[._\d]/.test(m.groups.local) || SPELLED_TLD.has(tld);
+    }],
   ['PHONE', 'contact', R(String.raw`(?<![\p{L}\p{N}_+-])(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}(?:\s*(?:x|ext\.?|extension)\s*\d{1,6})?(?![\p{L}\p{N}_-]|\.\d)`, 'i')],
   ['PHONE', 'contact', R(String.raw`(?<![\p{L}\p{N}_+])\+\d{1,3}(?:[\s.-]?\(?\d{1,5}\)?){2,6}(?![\p{L}\p{N}_])`), (m) => { const n = digits(m[0]).length; return n >= 8 && n <= 15; }],
   ['PHONE', 'contact', R(String.raw`(?:phone|tel|telephone|mobile|cell|fax|call|text|whatsapp|contact)\b[^\n\d+]{0,12}(?<v>\+?\(?\d[\d\s().-]{6,20}\d)`, 'i'), (m) => { const n = digits(m.groups.v).length; return n >= 7 && n <= 15; }],
@@ -202,6 +210,7 @@ const CAPWORDS = new Set(`a an the this that these those our your his her their 
   findings recommendation recommendations analysis discussion appendix table figure section page date time name value details
   information data report statement policy account number type status level amount description comments remarks other none`.split(/\s+/));
 // Lowercase words that follow "password" or "user name" in a sentence without being one
+const SPELLED_TLD = new Set('com org net edu gov io ai co us biz info me uk ca'.split(' ')); // a plain "x at y.tld" counts for these
 const COMMON = new Set(`is was for the and or to of in on at by with from as be been being are were will would should could can may
   must used use using reset field fields policy policies change changes changed update updated expired expires required requirement
   requirements protected protection manager management recovery hint hints provided below above associated entered enter your their his

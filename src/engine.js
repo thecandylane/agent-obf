@@ -62,8 +62,10 @@ function merge(spans) {
  */
 function partOwners(items) {
   const claims = new Map(); // part → Map(entity → longest span)
+  const byPart = new Map(); // part → the items that have it, so the "inside a longer name" test looks only there
+  for (const it of items) for (const p of new Set(it.parts)) { if (!byPart.has(p)) byPart.set(p, []); byPart.get(p).push(it); }
   for (const it of items) {
-    const sub = items.some((o) => o.parts.length > it.parts.length && it.parts.every((p) => o.parts.includes(p)));
+    const sub = it.parts.length > 0 && (byPart.get(it.parts[0]) ?? []).some((o) => o.parts.length > it.parts.length && it.parts.every((p) => o.parts.includes(p)));
     if (sub || !it.parts.length) continue;
     for (const p of it.parts) {
       if (!claims.has(p)) claims.set(p, new Map());
@@ -125,8 +127,10 @@ function aliasesOf(spans, text) {
 /** Spans for a list of { word, type, entity, capsOnly }: capsOnly ones count only where the text writes them capitalized. */
 function findWords(f, list) {
   const out = termMatcher(list, fold)(f, span);
+  const items = new Map(); // word and entity → its item (a find per hit was quadratic on long documents)
+  for (const x of list) { const k = `${x.word}\u0000${x.entity}`; if (!items.has(k)) items.set(k, x); }
   return out.filter((h) => {
-    const item = list.find((x) => x.word === h.word && x.entity === h.entity);
+    const item = items.get(`${h.word}\u0000${h.entity}`);
     const raw = f.text.slice(h.start, h.end);
     if (item?.exact) return raw === item.word;
     if ((item?.type === 'PERSON' || item?.source === 'alias') && beforePlace(f.text, h.end)) return false;
@@ -201,11 +205,11 @@ export function scrub(text, opts = {}) {
   for (const e of opts.session?.entities ?? []) if (WORDY.has(e.type)) {
     for (const p of new Set(e.values.flatMap((v) => nameParts(v)))) sessionParts.set(p, sessionParts.has(p) ? null : e);
   }
-  spans.push(...findWords(f, [...sessionParts].filter(([, e]) => e).map(([p, e]) => ({ word: p, type: e.type, entity: e.key, source: 'session', capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' }))));
+  spans = spans.concat(findWords(f, [...sessionParts].filter(([, e]) => e).map(([p, e]) => ({ word: p, type: e.type, entity: e.key, source: 'session', capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' }))));
 
   // aliases: the parts of every name, the name in every email address and domain, acronyms
   const aliases = aliasesOf(spans, text);
-  spans.push(...findWords(f, aliases));
+  spans = spans.concat(findWords(f, aliases)); // concat, not push(...): a big document has more spans than a call takes arguments
 
   spans = merge(spans);
   linkMentions(spans, text);
@@ -242,7 +246,7 @@ export function scrub(text, opts = {}) {
   for (let round = 0; round < 3; round++) {
     const fixed = leakPass(out, entities, aliases, keep);
     if (!fixed.hits.length) break;
-    gate.push(...fixed.hits);
+    for (const h of fixed.hits) gate.push(h);
     out = fixed.text;
   }
 
@@ -293,6 +297,9 @@ function leakPass(out, entities, aliases, keep) {
     if (!NUMERIC.has(e.type) && e.type !== 'DOB' && e.type !== 'ADDRESS') continue;
     for (const v of e.values) { const d = digitsOf(v); if (d.length >= 6) nums.push([d, e]); }
   }
+  // looked up by digits at each position and length: a scan per value was quadratic on long documents
+  const byDigits = new Map(nums.map(([d, e]) => [d, e]));
+  const numLengths = [...new Set(nums.map(([d]) => d.length))].sort((a, b) => a - b);
   if (nums.length) {
     for (const m of digitFold(f.folded).matchAll(/\d(?:[\s.()\/-]{0,2}\d)*/g)) {
       const at = []; // folded offset of each digit in the run
@@ -300,10 +307,13 @@ function leakPass(out, entities, aliases, keep) {
       const run = m[0].replace(/\D/g, '');
       // a value may start or end inside a run only where a separator sits (the digits must stand on their own)
       const edge = (k) => k === 0 || k === at.length || at[k] - at[k - 1] > 1;
-      for (const [d, e] of nums) {
-        for (let k = run.indexOf(d); k !== -1; k = run.indexOf(d, k + 1)) {
-          if (!edge(k) || !edge(k + d.length)) continue;
-          const [start, end] = span(f, at[k], at[k + d.length - 1] + 1);
+      for (let k = 0; k < run.length; k++) {
+        if (!edge(k)) continue;
+        for (const n of numLengths) {
+          if (k + n > run.length) break;
+          const e = byDigits.get(run.slice(k, k + n));
+          if (!e || !edge(k + n)) continue;
+          const [start, end] = span(f, at[k], at[k + n - 1] + 1);
           hits.push({ start, end, type: e.type, entity: e.key });
         }
       }
@@ -340,14 +350,19 @@ const LINK_ZONES = [
   /\b(?:https?|ftp|wss?|data|javascript):[^\s<>"'`]+/gi, // bare addresses
 ];
 
+/** The link and address zones of text, as [start, end) offsets into text (`before` is the raw text preceding it). */
+export function linkZones(text, before = '') {
+  const whole = before + text;
+  return LINK_ZONES.flatMap((re) => [...whole.matchAll(re)].map((m) => [m.index - before.length, m.index + m[0].length - before.length]));
+}
+
 // `before`: the raw text just before this piece, when an answer is restored as it streams, so a link opened in an
 // earlier piece still counts.
 export function restore(answer, keyObj, { links = false, before = '' } = {}) {
   const map = keyObj?.map ?? keyObj ?? {};
   const ids = new Set(Object.keys(map));
   const text = String(answer);
-  const whole = before + text;
-  const zones = links ? [] : LINK_ZONES.flatMap((re) => [...whole.matchAll(re)].map((m) => [m.index - before.length, m.index + m[0].length - before.length]));
+  const zones = links ? [] : linkZones(text, before);
   return text.replace(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g, (m, type, n, at) => {
     const id = `${type.toUpperCase()}_${n}`;
     if (!ids.has(id) || zones.some(([a, b]) => at >= a && at < b)) return m;

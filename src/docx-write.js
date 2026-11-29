@@ -177,7 +177,8 @@ export async function scrubDocx(bytes, result) {
     if (!isXml(name)) continue;
     const nodes = [];
     eachValue(dec.decode(await read()), (t) => (nodes.push(t), t), (v) => (seen.push(v), v));
-    seen.push(...nodes, nodes.join(''));
+    for (const n of nodes) seen.push(n);
+    seen.push(nodes.join(''));
   }
   const left = needles.filter(([re]) => seen.some((s) => (re.lastIndex = 0, re.test(s))));
   if (left.length) throw new Error(`the edited copy still held ${left.length} value(s), so it was not written`);

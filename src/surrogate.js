@@ -3,7 +3,7 @@
 // restores. Models write more natural text about people with names, and the output doubles as demo or test data.
 // Stand-ins never repeat a word of any real value in the document, and the same key always gives the same ones.
 import { nameLists } from './names.js';
-import { restore } from './engine.js';
+import { restore, linkZones } from './engine.js';
 
 const ORG_TAIL = /(?:\s+(?:&\s+)?(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|group|partners|holdings|associates|consulting|capital|bank|trust|fund|foundation|energy|marine|services|solutions|technologies|systems|industries|international|shipyards?|fabrication|offshore)\.?)+$/i;
 
@@ -64,8 +64,13 @@ export function surrogates(result, { seed = '' } = {}) {
 }
 
 /** Put the real values back in an answer that uses the stand-ins (and any placeholders that were kept). */
-export function restoreSurrogates(answer, pairs, key) {
-  let out = String(answer);
-  for (const [fake, real] of pairs) out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${fake.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu'), real);
-  return key ? restore(out, key) : out;
+export function restoreSurrogates(answer, pairs, key, { links = false } = {}) {
+  const text = String(answer);
+  if (!pairs.length) return key ? restore(text, key, { links }) : text;
+  // one pass, longest stand-in first; inside a link or address the stand-in stays (see restore in engine.js)
+  const real = new Map(pairs);
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...real.keys()].sort((a, b) => b.length - a.length).map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'gu');
+  const zones = links ? [] : linkZones(text);
+  const out = text.replace(re, (m, at) => (zones.some(([a, b]) => at >= a && at < b) ? m : real.get(m)));
+  return key ? restore(out, key, { links }) : out;
 }

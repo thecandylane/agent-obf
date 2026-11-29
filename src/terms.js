@@ -45,6 +45,10 @@ export function termMatcher(list, fold) {
     longest = Math.max(longest, k.length);
   }
   const inner = [...map.keys()].filter((k) => k.length >= INNER_MIN);
+  // the lengths the glued search tries at each position: a Map lookup per (position, length), not a scan per term,
+  // so thousands of terms (a long document's names) stay cheap
+  const innerSet = new Set(inner);
+  const innerLengths = [...new Set(inner.map((k) => k.length))].sort((a, b) => a - b);
 
   return function find(f, spanOf) {
     if (!map.size) return [];
@@ -71,8 +75,13 @@ export function termMatcher(list, fold) {
     if (inner.length) {
       for (const m of f.folded.matchAll(/[\p{L}\p{N}]+/gu)) {
         const low = m[0].toLowerCase();
-        for (const k of inner) {
-          for (let at = low.indexOf(k); at !== -1; at = low.indexOf(k, at + 1)) hit(map.get(k), m.index + at, m.index + at + k.length);
+        if (low.length < INNER_MIN) continue;
+        for (let at = 0; at + INNER_MIN <= low.length; at++) {
+          for (const n of innerLengths) {
+            if (at + n > low.length) break;
+            const k = low.slice(at, at + n);
+            if (innerSet.has(k)) hit(map.get(k), m.index + at, m.index + at + n);
+          }
         }
       }
     }
