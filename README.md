@@ -56,7 +56,7 @@ agent-obf scrub memo.docx --redact --out r.docx  # for good: [PERSON], no number
 tail -f app.log | agent-obf scrub - --stream --key log.key.json   # line by line, one key for the whole stream
 agent-obf scrub-dir ./client --out ./client-safe --jsonl corpus.jsonl   # a folder, one key; a corpus for fine-tuning
 agent-obf table survey.csv --k 5 --out survey-safe.csv --report report.json
-agent-obf scan . --sarif agent-obf.sarif       # personal data in a repository; exit 1 if any (pre-commit hook included)
+agent-obf scan . --sarif agent-obf.sarif       # personal data in a repository; exit 1 if any, 2 if a file could not be read (pre-commit hook included)
 agent-obf scrub meeting.m4a --language en      # a recording, transcribed here with whisper-base, then scrubbed
 agent-obf scrub contract.pdf --redact --out redacted.pdf   # PDF redaction for good: images only, no text left
 agent-obf daemon                               # keep the model detectors loaded between runs

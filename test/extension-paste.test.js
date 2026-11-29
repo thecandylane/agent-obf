@@ -7,10 +7,9 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8');
 
-function paste(flavours) {
+function paste(flavours, box = { isContentEditable: true, tagName: 'DIV' }) {
   let handler;
   const sent = [];
-  const box = { isContentEditable: true, tagName: 'DIV' };
   const ctx = {
     addEventListener: (type, fn) => { if (type === 'paste') handler = fn; },
     getSelection: () => ({ rangeCount: 0 }),
@@ -33,4 +32,15 @@ test('a blank plain-text flavour does not let the HTML flavour through unscrubbe
 test('plain text is scrubbed as before; an empty clipboard is left alone', () => {
   assert.equal(paste({ 'text/plain': 'Maria' }).sent[0].text, 'Maria');
   assert.equal(paste({ 'text/plain': ' ' }).stopped, false);
+});
+
+// #8 (second pentest): every field the browser pastes into is guarded, and a target the guard cannot recognise
+// (a closed shadow root's host, a custom editor) has its paste stopped and scrubbed all the same
+test('a paste into any field, or one the guard cannot see into, is stopped and scrubbed', () => {
+  for (const el of [{ tagName: 'INPUT', type: 'search' }, { tagName: 'INPUT', type: 'email' }, { tagName: 'INPUT', type: 'url' },
+    { tagName: 'DIV', getAttribute: (a) => (a === 'role' ? 'textbox' : null) }, { tagName: 'CHAT-COMPOSER' }]) {
+    const r = paste({ 'text/plain': 'Maria Thibodeaux, SSN 123-45-6789' }, el);
+    assert.equal(r.stopped, true, JSON.stringify(el));
+    assert.equal(r.sent[0]?.text, 'Maria Thibodeaux, SSN 123-45-6789');
+  }
 });

@@ -5,8 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MODELS, hasModel, modelsDir } from './detect/models.js';
+import { MODELS, checkPins, hasModel, modelsDir } from './detect/models.js';
 
+const MAX_SECONDS = 4 * 3600;
 export const AUDIO = /\.(?:wav|mp3|m4a|aac|aiff?|flac|ogg|opus|webm|mp4|mov|caf)$/i;
 
 /** 16 kHz mono samples from a WAV file (PCM 16 or 24 bit, or 32-bit float), mixed down and resampled. */
@@ -20,11 +21,16 @@ export function decodeWav(buf) {
     o += 8 + size + (size & 1);
   }
   if (!fmt || !data) throw new Error('a WAV file without format or data');
+  // The header is not trusted: the output is sized from it, so a 1 Hz rate would ask for 16,000 samples a second of
+  // input. Rates outside 8-384 kHz, channel counts past 32 and recordings over four hours are refused.
+  if (fmt.rate < 8000 || fmt.rate > 384000) throw new Error(`a WAV file at ${fmt.rate} Hz is not a sample rate this reader resamples; convert it to 16 kHz first`);
+  if (fmt.channels < 1 || fmt.channels > 32) throw new Error(`a WAV file with ${fmt.channels} channels is not one this reader takes`);
   // WAVE_FORMAT_EXTENSIBLE (0xfffe) is read as integer PCM; ffmpeg and afconvert write plain PCM, so it is rare here
   const float = fmt.format === 3;
   const bytes = fmt.bits / 8, frames = Math.floor(data.length / (bytes * fmt.channels));
   const read = float ? (o) => data.readFloatLE(o) : fmt.bits === 16 ? (o) => data.readInt16LE(o) / 32768 : fmt.bits === 24 ? (o) => data.readIntLE(o, 3) / 8388608 : null;
   if (!read || ![1, 3, 0xfffe].includes(fmt.format)) throw new Error(`a WAV file this reader does not know (format ${fmt.format}, ${fmt.bits} bit)`);
+  if (frames / fmt.rate > MAX_SECONDS) throw new Error(`a recording over ${MAX_SECONDS / 3600} hours is not transcribed here; split it first`);
   const mono = new Float32Array(frames);
   for (let i = 0; i < frames; i++) { let s = 0; for (let c = 0; c < fmt.channels; c++) s += read((i * fmt.channels + c) * bytes); mono[i] = s / fmt.channels; }
   if (fmt.rate === 16000) return mono;
@@ -55,6 +61,7 @@ const stamp = (s) => { const t = Math.max(0, s ?? 0); return `${String(Math.floo
 export async function transcribe(path, { language = null, dir = modelsDir() } = {}) {
   const spec = MODELS['whisper-base'];
   if (!hasModel('whisper-base', dir)) throw new Error(`whisper-base is not in ${dir}; run: agent-obf models pull whisper-base`);
+  await checkPins('whisper-base', dir);
   const audio = readAudio(path);
   const { pipeline, env } = await import('@huggingface/transformers');
   Object.assign(env, { allowRemoteModels: false, allowLocalModels: true, localModelPath: `${dir}/`, useFSCache: false });

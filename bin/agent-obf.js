@@ -19,7 +19,9 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
                              every file, one key: the same person keeps one placeholder across the folder
   agent-obf table <data.csv> [--k 5] [--quasi a,b] [--direct c,d] [--keep-ids] [--out file] [--report file]
                              microdata: direct identifiers dropped, quasi-identifiers coarsened to k-anonymity
-  agent-obf scan <path...> [--sarif file]  personal data in a repository or folder; exit 1 if any is found
+  agent-obf scan <path...> [--sarif file] [--skip-unreadable]
+                             personal data in a repository or folder; exit 1 if any is found, 2 if a file
+                             could not be read (--skip-unreadable: report it, but do not fail on it)
   agent-obf check <file|->   what would be replaced, as a list; writes nothing
   agent-obf models list|pull <name>|verify <name>
   agent-obf feedback "what happened" [--kind bug|missed|wrong|idea|other] [--contact email] [--no-diag] [--yes]
@@ -52,7 +54,7 @@ The key holds the real values: keep it, never send it with the scrubbed text.`;
 const argv = process.argv.slice(2);
 const cmd = argv.shift();
 const opts = { on: [], off: [], keep: [] };
-const FLAGS = ['--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages', '--allow-partial'];
+const FLAGS = ['--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages', '--allow-partial', '--skip-unreadable'];
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -180,10 +182,11 @@ const TEXTY = /\.(?:txt|md|csv|tsv|json|jsonl|eml|html?|xml|ya?ml|log|vtt|srt|do
 
 if (cmd === 'scan') {
   const files = pos.flatMap((p) => (statSync(p).isDirectory() ? walk(p) : [p])).filter((f) => TEXTY.test(f) && !f.endsWith('.key.json'));
-  const results = [];
+  const results = [], unread = [];
   for (const f of files) {
     let text;
-    try { text = (await extract(readFileSync(f), basename(f))).text; } catch { continue; }
+    // a file the gate did not read is never a pass: it is named, and fails the scan unless --skip-unreadable
+    try { text = (await extract(readFileSync(f), basename(f))).text; } catch (e) { unread.push(f); process.stderr.write(`could not read ${f}: ${e.message}\n`); continue; }
     const r = scrub(text, { terms: termsText() });
     const lineStarts = [0]; for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
     const at = (o) => { let lo = 0, hi = lineStarts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (lineStarts[m] <= o) lo = m; else hi = m - 1; } return [lo + 1, o - lineStarts[lo] + 1]; };
@@ -201,8 +204,8 @@ if (cmd === 'scan') {
       results: results.map((x) => ({ ruleId: x.type, level: 'warning', message: { text: `${x.type.toLowerCase()} found (${x.hint})` }, locations: [{ physicalLocation: { artifactLocation: { uri: x.file }, region: { startLine: x.line, startColumn: x.col } } }] })),
     }] }, null, 2));
   }
-  process.stderr.write(`${results.length} finding(s) in ${new Set(results.map((x) => x.file)).size} of ${files.length} file(s)\n`);
-  process.exit(results.length ? 1 : 0);
+  process.stderr.write(`${results.length} finding(s) in ${new Set(results.map((x) => x.file)).size} of ${files.length} file(s)${unread.length ? `; ${unread.length} could not be read` : ''}\n`);
+  process.exit(results.length ? 1 : unread.length && !opts['skip-unreadable'] ? 2 : 0);
 }
 
 if (cmd === 'scrub-dir') {

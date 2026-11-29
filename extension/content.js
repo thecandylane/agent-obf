@@ -1,7 +1,11 @@
 // Runs on the chat sites. It catches a paste into the message box before the page sees it, asks the extension to
 // scrub it, and types the scrubbed text in instead. It never holds the key and never writes a real value into the
 // page: restored answers appear only in the extension's own panel, where the site's scripts can't read them.
-const editable = (el) => el && (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && el.type === 'text'));
+// Every field the browser pastes text into. A paste whose target is none of these (a closed shadow root's host, a
+// custom editor) is still stopped and scrubbed: the guard fails closed, and the text is typed where the focus is.
+const NOT_TEXT = /^(?:button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/;
+const editable = (el) => el && (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !NOT_TEXT.test(el.type))
+  || el.getAttribute?.('role') === 'textbox');
 
 function toast(text, kind) {
   const host = document.createElement('div');
@@ -16,6 +20,11 @@ function toast(text, kind) {
 }
 
 function insert(target, text, range) {
+  // no field the guard knows (a closed shadow root, an email or number input): type through the focused editor
+  if (!target || (!target.isContentEditable && typeof target.selectionStart !== 'number')) {
+    if (!document.execCommand('insertText', false, text)) toast('agent-obf scrubbed this paste but could not type it into this field. Open the agent-obf panel.', 'warn');
+    return;
+  }
   target.focus();
   if (target.isContentEditable) {
     // put the caret back where the paste happened, then type through the editor's own input handling
@@ -37,8 +46,7 @@ function insert(target, text, range) {
 
 addEventListener('paste', (e) => {
   if (!e.isTrusted) return; // a page's own synthetic paste: not the person's clipboard
-  const target = e.composedPath().find(editable);
-  if (!target) return;
+  const target = e.composedPath().find(editable) ?? null;
   // a copy from some apps carries only HTML: its text is scrubbed the same way, and pasted as plain text
   const html = e.clipboardData?.getData('text/html');
   // a blank plain flavour (one space) must not hide text the HTML flavour would paste
