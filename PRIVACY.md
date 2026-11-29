@@ -1,7 +1,8 @@
 # Privacy
 
-agent-obf is software you run yourself. Its authors collect nothing: no accounts, no telemetry, no analytics, no
-crash reports, and no servers that receive your text.
+agent-obf is software you run yourself. Its authors collect nothing on their own: no accounts, no background
+telemetry, no analytics, no crash reports, and no servers that receive your documents or what you paste. The one
+exception is feedback you choose to send (below).
 
 ## What each part does with your text
 
@@ -23,6 +24,21 @@ crash reports, and no servers that receive your text.
   using your own API keys, and restores the answer. It stores no keys. Its audit log holds counts, timings and
   outcomes, never values. Requests held for review stay in its memory for up to 30 minutes, and reviewers' decisions
   are written to a file on your servers.
+
+## Feedback you choose to send
+
+The command line (`agent-obf feedback`), the extension's panel and the Word pane can send a note to agent-obf's
+maker. Nothing is sent until you press Send, or answer yes, after seeing the exact report.
+
+- **Your note** is scrubbed by agent-obf on your machine before it leaves. Scrubbing misses some values, so leave
+  real names out where you can.
+- **Diagnostics**, which you can untick, are versions, settings and counts. Examples: the browser, the policy, and
+  how many values are hidden in the tab. They never include what you pasted, your document or a found value.
+- **An email address** is sent only if you type one for a reply.
+- **Where it goes:** reports go to `https://schliewesystems.com/api/agent-obf/feedback` and are stored in a
+  Cloudflare D1 database. Each report keeps the country Cloudflare saw it come from. Your IP address and browser
+  details are not stored.
+- **Firms:** a firm can hide the extension's form with the managed setting `feedback: false`.
 
 ## What leaves your control
 
