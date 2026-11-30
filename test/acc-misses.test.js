@@ -50,6 +50,13 @@ test('a nickname is the same person: one placeholder, and found again on its own
   for (const t of ['Kendall Square (Cambridge) is near.', 'Sam Okafor (Sportswear) agreed.']) assert.match(scrub(t).text, /\((?:Cambridge|Sportswear)\)/);
 });
 
+test('a message that opens or closes with names alone', () => {
+  for (const [t, gone] of [['Ray,\n\nI reviewed the memo.', 'Ray'], ['Ray and Greg,\n\nThank you both.', 'Greg'],
+    ['Hi Hannah, Priya, and Kate —\n\nI locked it.', 'Priya'], ['Thanks for moving quickly.\n\nRay', 'Ray'], ['Two items.\n\n—Ben', 'Ben']])
+    assert.ok(!scrub(t).text.includes(gone), `${gone} survived: ${t}`);
+  for (const t of ['Report follows.\n\nConfidential', 'Note,\nthis is it.', 'hi team,\n\nnotes below']) assert.equal(scrub(t).text, t);
+});
+
 test('a name part inside a longer value keeps that value its own: a Slack id is not the person named elsewhere', () => {
   const r = scrub('followed up with Dave Reinhardt today. also <@U02DAVE_OKAFOR> asked about it');
   const ids = r.spans.map((s) => s.id);

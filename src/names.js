@@ -265,6 +265,27 @@ export function detectNames(f, on, spanOf) {
       out.push({ start, end, type, category: type === 'ORG' ? 'orgs' : 'names', source: 'label' });
     }
   }
+  // a message that opens or closes with names alone: "Ray,\n\n", "Ray and Greg,", "Cam — one-pager attached", and a
+  // last line "—Ben" or "Grace". Each must be a known first name or surname.
+  if (on.names) {
+    const known = (w) => isFirst(w) || isLast(w) || /^\p{Lu}$/u.test(w);
+    const NAME = String.raw`\p{Lu}[\p{Ll}'’-]*`;
+    const lists = [
+      new RegExp(String.raw`^[ \t]*(?:(?:hi|hey|hello|dear)[ \t]+)?(?<v>${NAME}(?:(?:,[ \t]*|,?[ \t]+and[ \t]+)${NAME}){0,4})[ \t]*(?:,[ \t]*(?=\n)|[—–][ \t])`, 'dgiu'),
+      new RegExp(String.raw`\n[ \t]*\n[ \t]*[—–-]?[ \t]*(?<v>${NAME}(?:[ \t]+${NAME})?)[ \t]*$`, 'dgu'),
+    ];
+    for (const re of lists) {
+      const m = re.exec(f.folded);
+      if (!m) continue;
+      const [a] = m.indices.groups.v;
+      for (const w of m.groups.v.matchAll(new RegExp(NAME, 'gu'))) {
+        if (!/^\p{Lu}/u.test(w[0]) || !known(w[0]) || NOT_FIRST.has(bare(w[0])) || HONORIFIC.has(bare(w[0]))) continue;
+        const [start, end] = spanOf(f, a + w.index, a + w.index + w[0].length);
+        out.push({ start, end, type: 'PERSON', category: 'names', source: 'label' });
+      }
+    }
+  }
+
   // VistaWave, CreditChirp, LuminAd: a CamelCase word in prose is nearly always a company or product name. Surnames
   // (LeBlanc, McDonald) are left to the name rules, and a few products everyone names stay.
   if (on.orgs) {
