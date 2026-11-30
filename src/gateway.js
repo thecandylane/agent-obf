@@ -62,6 +62,7 @@ const ATTACHMENTS = new Set(['image', 'image_url', 'input_image', 'input_audio',
 // the only paths sent on: anything else under /v1/messages (batches) or /v1/chat/completions carries text elsewhere
 const ROUTES = { '/v1/chat/completions': 'openai', '/v1/messages': 'anthropic', '/v1/messages/count_tokens': 'anthropic' };
 const MAX_BODY = 32 * 1024 * 1024; // Anthropic's own request limit
+const BIG_BODY = 256 * 1024; // a body that holds a scrub worker for a second or more
 const MAX_HELD = 1000;
 const MAX_HELD_VALUES = 200; // values in one held request: more than a reviewer can decide is refused
 const MAX_HELD_TOTAL = 10_000; // values held across all requests
@@ -265,12 +266,22 @@ export async function scrubBody(api, bytes, opts, find = null) {
  * Model detectors stay in the main thread's pool (src/detect/pool.js, each model loaded once): a worker asks for them
  * by message. A job waits in a bounded queue; past its time (waiting included) its worker is ended and replaced. Both
  * answer { busy }. Workers start on demand and are unref'd, so an idle gateway's process can still end.
+ * One client (its address) scrubs large bodies on all workers but one at most (on the only one, if there is one) and
+ * holds a quarter of the queue at most, so a burst of large requests from it cannot starve everyone else; past that it
+ * hears { limited }. Small bodies take any free worker. ponytail: behind a proxy every client is one address and
+ * shares that; many addresses at once meet only the pool's own bounds
  */
 export function scrubPool({ size, queue: maxQueue, timeout, find }) {
   const idle = [], waiting = [];
   let live = 0;
+  const big = new Map(), mine = new Map(); // per client: large jobs on a worker, and all its jobs
+  const share = Math.max(1, size - 1), most = share + Math.max(1, maxQueue >> 2);
+  const count = (m, c, d) => { const n = (m.get(c) ?? 0) + d; if (n) m.set(c, n); else m.delete(c); };
   const dispatch = () => {
-    while (waiting.length && (idle.length || live < size)) {
+    while (idle.length || live < size) {
+      const k = waiting.findIndex((j) => !j.big || (big.get(j.client) ?? 0) < share);
+      if (k < 0) return;
+      const [job] = waiting.splice(k, 1);
       let w = idle.pop();
       if (!w) {
         const x = w = new Worker(new URL('./gateway-worker.js', import.meta.url), { execArgv: workerArgv() });
@@ -278,7 +289,8 @@ export function scrubPool({ size, queue: maxQueue, timeout, find }) {
         // an error ends the worker; its job (if any) hears of it below, and a new worker takes the next one
         x.on('error', () => {}).on('exit', () => { live--; if (idle.includes(x)) idle.splice(idle.indexOf(x), 1); dispatch(); });
       }
-      start(waiting.shift(), w);
+      if (job.big) count(big, job.client, 1);
+      start(job, w);
     }
   };
   const start = (job, w) => {
@@ -291,6 +303,8 @@ export function scrubPool({ size, queue: maxQueue, timeout, find }) {
     job.w = w;
     job.finish = (r, dead) => {
       job.done = true; clearTimeout(job.timer); w.off('message', msg); w.off('error', err);
+      if (job.big) count(big, job.client, -1);
+      count(mine, job.client, -1);
       if (!dead) idle.push(w);
       job.resolve(r); dispatch();
     };
@@ -298,12 +312,14 @@ export function scrubPool({ size, queue: maxQueue, timeout, find }) {
     w.postMessage({ api: job.api, bytes: job.bytes, opts: job.opts, find: !!find });
   };
   return {
-    scrub: (api, bytes, opts) => new Promise((resolve) => {
+    scrub: (api, bytes, opts, client = '') => new Promise((resolve) => {
+      if ((mine.get(client) ?? 0) >= most) return resolve({ limited: `${most} of this client's requests are being scrubbed already` });
       if (!idle.length && live >= size && waiting.length >= maxQueue) return resolve({ busy: 'too many requests are waiting to be scrubbed' });
-      const job = { api, bytes, opts, resolve };
+      const job = { api, bytes, opts, client, big: bytes.length > BIG_BODY, resolve };
+      count(mine, client, 1);
       job.timer = setTimeout(() => {
         const busy = { busy: `the scrub took longer than ${timeout} ms` };
-        if (!job.w) { waiting.splice(waiting.indexOf(job), 1); return resolve(busy); }
+        if (!job.w) { waiting.splice(waiting.indexOf(job), 1); count(mine, client, -1); return resolve(busy); }
         job.w.terminate(); job.finish(busy, true);
       }, timeout);
       waiting.push(job); dispatch();
@@ -569,7 +585,8 @@ export function createGateway(config = {}) {
       for await (const c of req) { if ((n += c.length) > (config.maxBody ?? MAX_BODY)) return fail(res, 413, 'the request is too large'); chunks.push(c); }
       bytes = Buffer.concat(chunks);
     } catch { return fail(res, 400, 'the request body is not JSON'); }
-    const s = await pool.scrub(api, bytes, opts());
+    const s = await pool.scrub(api, bytes, opts(), req.socket.remoteAddress);
+    if (s.limited) { audit({ api, outcome: 'limited' }); return fail(res, 429, `too many requests from this client at once (${s.limited}), so the request was not sent; try again once they are done`); }
     if (s.busy) { audit({ api, outcome: 'busy' }); return fail(res, 503, `the gateway is busy (${s.busy}), so the request was not sent; try again shortly`); }
     if (s.notJson) return fail(res, 400, 'the request body is not a JSON object');
     if (s.error) { audit({ api, outcome: 'error' }); return fail(res, 500, `could not scrub the request, so it was not sent: ${s.error}`); }
