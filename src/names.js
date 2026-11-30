@@ -3,7 +3,7 @@
 // miss names they have no clue for (a surname alone, a name from outside the lists); the user's own word list and a
 // local model (llm.js) close that gap, and every rule leans toward replacing too much rather than too little.
 
-import { NAME_WORDS, MORE_FIRST } from './name-words.js';
+import { NAME_WORDS, MORE_FIRST, ORG_ENDS } from './name-words.js';
 
 let LISTS = null;
 /** Give the name lists: { first: [...], last: [...] } (data/names.json). Node loads them itself; a browser passes them in. */
@@ -38,7 +38,8 @@ const ORG_SUFFIX = words(`inc incorporated llc l.l.c lp llp lllp pllc pc p.c pa 
   industries enterprises international global gmbh ag sa plc nv bv oy ab as srl spa kk realty properties insurance assurance mutual
   financial securities investments management media communications networks energy logistics manufacturing pharmaceuticals
   therapeutics biosciences analytics society association federation union church ministries shipyard shipyards offshore
-  marine construction contractors builders fabrication engineering transport transportation trucking freight farms`);
+  marine construction contractors builders fabrication engineering transport transportation trucking freight farms
+  ${ORG_ENDS}`);
 const PRODUCTS = words(`javascript typescript powerpoint onedrive sharepoint linkedin youtube github gitlab paypal wordpress
   quickbooks fedex docusign hubspot mailchimp whatsapp facetime phd macos playstation openai chatgpt deepseek`);
 const CONNECT = words('& and of the for de du la le von van der den da di y');

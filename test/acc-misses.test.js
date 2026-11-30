@@ -79,6 +79,13 @@ test('street addresses with the other USPS suffixes, capitalized', () => {
   for (const t of ['Call +1-301-555-0168\nJordan Mills joined.', 'We saw 3 Points of view.']) assert.doesNotMatch(scrub(t).text, /ADDRESS/);
 });
 
+test('the words company names most often end in: Motors, Brewery, Airlines', () => {
+  for (const [t, gone] of [['A recall from Cocodrie Motors, issued today.', 'Cocodrie'], ['Teche Brewery shipped it.', 'Teche']])
+    assert.ok(!scrub(t).text.includes(gone), `${gone} survived: ${scrub(t).text}`);
+  assert.match(scrub('Jordan Mills called.').text, /\[PERSON_1\]/);
+  for (const t of ['The Data Center opens.', 'Read the Market Research today.']) assert.equal(scrub(t).text, t);
+});
+
 test('a name part inside a longer value keeps that value its own: a Slack id is not the person named elsewhere', () => {
   const r = scrub('followed up with Dave Reinhardt today. also <@U02DAVE_OKAFOR> asked about it');
   const ids = r.spans.map((s) => s.id);
