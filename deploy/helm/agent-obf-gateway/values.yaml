@@ -45,6 +45,8 @@ resources:
   requests: { cpu: 250m, memory: 256Mi }
   limits: { memory: 1Gi }     # about 2Gi with gliner-pii; privacy-filter needs much more
 
+# The gateway's API only. The review page is never on this Service: it has its own, always ClusterIP
+# (<release>-agent-obf-gateway-review), which the OIDC proxy points at, or kubectl port-forward reaches.
 service:
   type: ClusterIP
   port: 8787

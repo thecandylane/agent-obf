@@ -8,6 +8,18 @@ spec:
   selector: {{- include "gw.labels" . | nindent 4 }}
   ports:
     - { name: http, port: {{ .Values.service.port }}, targetPort: http }
-    {{- if eq .Values.config.policy "review" }}
+{{- if eq .Values.config.policy "review" }}
+---
+# The review page has a Service of its own, always ClusterIP: service.type may be LoadBalancer or NodePort to reach the
+# gateway, and the page (real values, plain HTTP) must not ride along. Reach it through the OIDC proxy, or port-forward.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gw.name" . }}-review
+  labels: {{- include "gw.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "gw.labels" . | nindent 4 }}
+  ports:
     - { name: review, port: {{ .Values.review.port }}, targetPort: review }
-    {{- end }}
+{{- end }}
