@@ -3,6 +3,8 @@
 // miss names they have no clue for (a surname alone, a name from outside the lists); the user's own word list and a
 // local model (llm.js) close that gap, and every rule leans toward replacing too much rather than too little.
 
+import { NAME_WORDS } from './name-words.js';
+
 let LISTS = null;
 /** Give the name lists: { first: [...], last: [...] } (data/names.json). Node loads them itself; a browser passes them in. */
 export function setNameLists(data) {
@@ -23,7 +25,9 @@ const AMBIGUOUS = words(`will may june april august march mark bill grant rose h
   tuesday wednesday thursday friday saturday january february september october november december christmas easter god lord jesus
   allah buddha mercy grace golden silver green brown white black gray grey red blue gold rich early late best happy merry star
   sunny stormy windy rain snow storm lucky bliss bless blessing eden zion heaven angel angels saint ace an the in on of to dear
-  sir madam lady gentleman sterling noble so said see do don ben al ed jo bo`);
+  sir madam lady gentleman sterling noble so said see do don ben al ed jo bo alia nan`);
+// Names that are also ordinary English words (SCOWL): in lower case they are words
+const WORDISH = words(NAME_WORDS);
 const PLACE_WORD = words('city county parish township borough beach springs heights falls island islands harbor harbour valley hills creek village junction station');
 const PLACE_ABBREV = /^(?:st|mt|ft|ste|bros)$/; // St. Louis, Mt. Hood, Warner Bros. Discovery
 const ORG_ABBREV = /^(?:inc|co|corp|ltd|llc|llp|lp|plc|pc|pa|intl|assn|mfg)$/; // joins only another suffix: Co. Ltd
@@ -72,6 +76,8 @@ export function detectNames(f, on, spanOf) {
   const loud = shouting(toks);
   const isFirst = (t) => LISTS.first.has(bare(t));
   const isLast = (t) => LISTS.last.has(bare(t)) || (/-/.test(t) && bare(t).split('-').some((p) => LISTS.last.has(p)));
+  // a first name in lower case: letters only (a possessive allowed), not a word, not part of an address or a path
+  const lowerName = (t) => /^\p{Ll}+(?:['’]s)?$/u.test(t) && t.length > 2 && LISTS.first.has(bare(t)) && !WORDISH.has(bare(t)) && !AMBIGUOUS.has(bare(t));
   const capish = (t) => isCap(t) && !NOT_FIRST.has(bare(t));
   const push = (type, i, j, rule) => {
     const [start, end] = spanOf(f, toks[i].a, toks[j].b - (/[.]$/.test(toks[j].t) && !initial(toks[j].t) ? 1 : 0));
@@ -115,6 +121,15 @@ export function detectNames(f, on, spanOf) {
       continue;
     }
 
+    // chat is often all lower case: "greg said", "loop in sam and marcus". A known first name that is not also a word
+    // counts there, with a known surname right after it ("kate russo").
+    if (lowerName(t)) {
+      const n = toks[i + 1];
+      const j = n && joined(i, i + 1) && /^\p{Ll}+$/u.test(n.t) && LISTS.last.has(n.t) && !WORDISH.has(n.t) && !AMBIGUOUS.has(n.t) ? i + 1 : i;
+      push('PERSON', i, j, 'first-name');
+      i = j;
+      continue;
+    }
     if (!isCap(t) || NOT_FIRST.has(lc)) continue;
 
     // Morgan City, Lafayette Parish: a place, not a person

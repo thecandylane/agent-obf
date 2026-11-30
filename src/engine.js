@@ -47,7 +47,9 @@ function merge(spans) {
       // same strength: what the user listed, then what an earlier document of the session found, wins over a rule
       // a name inside a company's own name is the company's (Johnson & Johnson Inc., Ernst & Young LLP)
       const inOrg = cur.source === 'org-suffix' && s.end <= cur.end && s.type === 'PERSON';
-      if (!inOrg && (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0)))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
+      // a name part found inside a longer value is that value's: "dave" in @U02DAVE_OKAFOR is not Dave Reinhardt
+      const inside = s.source === 'alias' && cur.source !== 'alias' && s.end <= cur.end && s.end - s.start < cur.end - cur.start;
+      if (!inOrg && !inside && (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0)))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
       cur.sources.add(s.source);
     } else out.push({ ...s, sources: new Set([s.source]) });
   }
