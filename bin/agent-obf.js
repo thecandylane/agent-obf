@@ -152,10 +152,9 @@ if (cmd === 'restore') {
   if (!opts.key) die('restore needs --key <file>');
   const key = JSON.parse(readFileSync(opts.key, 'utf8'));
   const { text } = pos[0] && pos[0] !== '-' ? { text: readFileSync(pos[0], 'utf8') } : { text: readFileSync(0, 'utf8') };
-  if (key.surrogates) {
-    const { restoreSurrogates } = await import('../src/surrogate.js');
-    write(opts.out, restoreSurrogates(text, key.surrogates, key));
-  } else write(opts.out, restore(text, key));
+  const out = key.surrogates ? (await import('../src/surrogate.js')).restoreSurrogates(text, key.surrogates, key) : restore(text, key);
+  // the restored answer holds the real values: written as the key is, readable only by its owner
+  if (opts.out) writeKey(opts.out, out); else write(null, out);
   process.exit(0);
 }
 
