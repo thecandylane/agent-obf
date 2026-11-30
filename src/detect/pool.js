@@ -6,10 +6,18 @@ export async function createPool(names, options = {}) {
   const workers = await Promise.all(names.map((name) => new Promise((resolve, reject) => {
     const w = new Worker(new URL('./worker.js', import.meta.url), { workerData: { name, options }, execArgv: process.execArgv.some((a) => a.startsWith('--input-type')) ? [] : undefined });
     const pending = new Map();
-    let next = 0;
-    w.once('error', reject);
+    let next = 0, dead = null;
+    // a thread that ends answers nothing: every call waiting on it, and every later one, fails instead of hanging
+    const fail = (why) => { dead ??= why; for (const res of pending.values()) res({ error: dead }); pending.clear(); reject(new Error(`${name}: ${dead}`)); };
+    w.on('error', (e) => fail(String(e?.message ?? e)));
+    w.on('exit', (code) => fail(`the detector thread exited (${code})`));
     w.on('message', (m) => {
-      if (m.ready) return resolve({ name, w, pending, call: (text) => new Promise((res) => { const id = next++; pending.set(id, res); w.postMessage({ id, text }); }) });
+      if (m.ready) return resolve({ name, w, pending, call: (text) => new Promise((res) => {
+        if (dead) return res({ error: dead });
+        const id = next++;
+        pending.set(id, res);
+        w.postMessage({ id, text });
+      }) });
       pending.get(m.id)?.(m);
       pending.delete(m.id);
     });
