@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { scrub, restore, weakIds, parseTermList } from './node.js';
+import { fold } from './fold.js';
 
 // Fields sent as written, because the API reads them exactly: ids, enums, numbers and switches. A tool's `name` stays
 // too. Such a string must look like one (ROLES, SHAPE) and hold nothing the rules find, or the request is refused; an
@@ -42,6 +43,14 @@ const MAX_BODY = 32 * 1024 * 1024; // Anthropic's own request limit
 const MAX_HELD = 1000;
 const MAX_HELD_VALUES = 200; // values in one held request: more than a reviewer can decide is refused
 const MAX_HELD_TOTAL = 10_000; // values held across all requests
+// held requests per client (a hash of its API key, or its address without one), so one client cannot fill the queue.
+// ponytail: keys are not checked until the provider sees them, so a client inventing keys still meets only MAX_HELD
+const MAX_HELD_CLIENT = 50;
+// the only query parameters sent on: Anthropic's SDKs mark beta calls with ?beta=true; Azure OpenAI needs api-version
+const QUERY = { beta: /^true$/, 'api-version': /^\d{4}-\d{2}-\d{2}(?:-preview)?$/ };
+// headers sent on as written, each in the form of what it carries; anything else in them is refused
+const HEADERS = { 'anthropic-version': /^\d{4}-\d{2}-\d{2}$/, 'anthropic-beta': /^[a-z0-9.-]+(?:\s*,\s*[a-z0-9.-]+)*$/,
+  'openai-organization': /^[\w-]{1,128}$/, 'openai-project': /^[\w-]{1,128}$/ };
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
 const SPLIT_WINDOW = 300; // ponytail: a split value reaching further than this either side of the join is not seen
 const RAW_TAIL = 2000; // streamed text kept unrestored, so restore can tell a placeholder inside a link
@@ -53,12 +62,17 @@ const MODEL_WORDS = new Set(['gpt', 'chatgpt', 'claude', 'gemini', 'sonnet', 'op
 const auditModel = (m) => m == null ? undefined : typeof m === 'string' && m.length <= 64 && m.split(/[-.:/]/).every((w) => MODEL_WORDS.has(w) || /^[a-z]{0,2}\d[\da-z]{0,7}$/.test(w))
   ? m : `sha256:${createHash('sha256').update(JSON.stringify(m)).digest('hex').slice(0, 12)}`;
 
+// does the rules' scrub find a value in t? Not a secret token, which every id looks like; strong: only a value backed by
+// more than thin evidence, since a random id has CamelCase runs
+const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => s.type !== 'SECRET' && !thin.includes(s.id)); };
+
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
   let session, key = { version: 1, map: {} }, gate = 0;
   const texts = [];
   const seq = []; // every string sent but numbers ("10" + "Dr. ..." is an address), in order, [text, is it one of the texts]
   const weak = new Set(), counts = {};
+  const asWritten = new Set(); // thin ids in fields sent as written: held or refused like any thin value, sent under flag
   // quick: an object key or a number, scrubbed by the rules only (no model) and not one of the texts
   const one = async (t, quick = false, number = false) => {
     if (typeof t !== 'string' || !t.trim()) return t;
@@ -88,24 +102,38 @@ export async function scrubRequest(api, body, opts, find = null) {
     }
     return Object.fromEntries(o);
   };
-  // does the rules' scrub find a value in t? Not a secret token, which every id looks like; strong: only a value backed
-  // by more than thin evidence, since a random id has CamelCase runs
-  const holds = (t, strong) => { const r = scrub(t, { ...opts, session }); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => s.type !== 'SECRET' && !thin.includes(s.id)); };
-  // a field the API reads as written: sent as is only if it has the expected shape and holds no value
+  const holds = (t, strong) => holdsValue(t, { ...opts, session }, strong);
+  // a field the API reads as written: sent as is only if it has the expected shape and holds no value. A value found
+  // there on thin evidence joins the request's thin values, so the policy decides it like any other
   const exact = async (k, v) => {
     if (typeof v !== 'string') return v && typeof v === 'object' ? walk(v) : v;
     if (k === 'role' ? !ROLES.has(v) : !SHAPE.test(v)) throw new Error(`a "${k}" field is not in the form the API expects, so the request was not sent`);
     if (k === 'signature') cipher('signature', v);
-    else if (holds(v, true)) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
+    else {
+      const r = scrub(v, { ...opts, session });
+      const thin = weakIds(r), found = r.spans.filter((s) => s.type !== 'SECRET');
+      if (found.some((s) => !thin.includes(s.id))) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
+      if (found.length) {
+        session = r.session; key = r.key;
+        for (const s of found) { weak.add(s.id); asWritten.add(s.id); counts[s.type] = (counts[s.type] ?? 0) + 1; }
+        // the reviewer sees where it was
+        texts.push(`a "${k}" field, sent as written: ${found.map((s) => `[${s.id}]`).join(' ')}`);
+      }
+    }
     if (!API_WORD.test(v)) seq.push([v, false]);
     return v;
   };
   // ciphertext from the provider (redacted thinking, a thinking signature). A client can put anything there: it must
-  // be base64, and base64 that decodes to text is text, refused if it holds a value. Real ciphertext is not UTF-8.
+  // be base64, and base64 that decodes to text is text, refused if it holds a value. Read as UTF-8 and as UTF-16 both
+  // ways: UTF-16 of plain text is valid UTF-8 too, with a NUL between letters. Real ciphertext holds no value in any.
+  // ponytail: a client's own transform (xor, gzip) before base64 is not undone; only checking provenance would catch it
   const cipher = (what, v) => {
     if (typeof v !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(v)) throw new Error(`a ${what} is not base64, so the request was not sent`);
-    let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(v, 'base64')); } catch { return; }
-    if (holds(t, false)) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
+    const bytes = Buffer.from(v, 'base64');
+    for (const enc of ['utf-8', 'utf-16le', 'utf-16be']) {
+      let t; try { t = new TextDecoder(enc, { fatal: true }).decode(bytes); } catch { continue; }
+      if (holds(t, false)) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
+    }
   };
   const args = async (s) => { let j; try { j = JSON.parse(s); } catch { return one(s); } return JSON.stringify(await walk(j, true)); };
   // Every part that carries text is scrubbed, every key of it; a part that cannot be (an image, a PDF) stops the
@@ -134,7 +162,7 @@ export async function scrubRequest(api, body, opts, find = null) {
   const message = (m) => m && typeof m === 'object' && !Array.isArray(m) ? fields(m, { content, name: (v) => walk(v) }) : walk(m);
   const messages = async (ms) => { if (!Array.isArray(ms)) return walk(ms); const o = []; for (const m of ms) o.push(await message(m)); return o; };
   const out = await fields(body, { system: content, messages });
-  return { body: out, key, weak: [...weak], counts, gate, texts, split: splits(seq, { ...opts, session }) };
+  return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, texts, split: splits(seq, { ...opts, session }) };
 }
 
 /**
@@ -165,11 +193,13 @@ function splits(seq, opts) {
 
 /** Is any real value still in what goes out? The last check before a request leaves; true means refuse. */
 export function leaks(body, key) {
-  // other whitespace is the same value: any run of it (escaped \n, \t, \r in the JSON too) is one space on both sides
-  const s = JSON.stringify(body).replace(/(?:\s|\\[nrtf])+/g, ' ');
+  // compared folded, as the scrub reads: an invisible character, a look-alike letter or an escape is the same value.
+  // Other whitespace is too: any run of it (escaped \n, \t, \r in the JSON too) is one space on both sides
+  const s = fold(JSON.stringify(body)).folded.replace(/(?:\s|\\[nrtf])+/g, ' ');
   const bare = s.replace(/ /g, '').toLowerCase();
   const esc = (v) => JSON.stringify(v).slice(1, -1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return Object.values(key.map).some((v) => {
+  return Object.values(key.map).some((raw) => {
+    const v = fold(raw).folded;
     const spaced = v.replace(/\s+/g, ' '), none = JSON.stringify(v.replace(/\s+/g, '')).slice(1, -1).toLowerCase();
     // whole words only: "Ann" must not trip on "annual", "Li" not on "link"; a longer value also with no spaces at all
     return (spaced.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}])${esc(spaced)}(?![\\p{L}\\p{N}])`, 'iu').test(s)) || (none.length >= 6 && bare.includes(none));
@@ -288,6 +318,17 @@ export function createGateway(config = {}) {
     try { url = new URL(req.url, 'http://x'); } catch { return fail(res, 400, 'the request target is not a valid address'); }
     const api = Object.hasOwn(ROUTES, url.pathname) ? ROUTES[url.pathname] : null;
     if (req.method !== 'POST' || !api) return fail(res, 404, 'agent-obf gateway: POST /v1/chat/completions (OpenAI) or /v1/messages (Anthropic)');
+    // the query and the headers are not scrubbed: only known parameters and ids in their own form go on
+    for (const [k, v] of url.searchParams) if (!Object.hasOwn(QUERY, k) || !QUERY[k].test(v)) return fail(res, 400, `the query parameter "${k.slice(0, 40)}" is not one the gateway sends on`);
+    const headers = { 'content-type': 'application/json' };
+    for (const h of ['authorization', 'x-api-key', ...Object.keys(HEADERS)]) {
+      const v = req.headers[h];
+      if (!v) continue;
+      // a beta's date reads as an account number to the rules: the words before it are what is checked
+      const words = h === 'anthropic-beta' ? v.replace(/\d{4}-\d{2}-\d{2}/g, ' ') : v;
+      if (HEADERS[h] && (!HEADERS[h].test(v) || holdsValue(words, opts(), true))) return fail(res, 400, `the ${h} header is not in the form the API expects, so the request was not sent`);
+      headers[h] = v;
+    }
     let body;
     try {
       const chunks = []; let n = 0;
@@ -310,7 +351,9 @@ export function createGateway(config = {}) {
         return fail(res, 422, `too many values were found on thin evidence to review (${s.weak.length}, at most ${MAX_HELD_VALUES}); add them to the word list or send less at once`);
       }
       const total = [...held.values()].reduce((n, h) => n + h.items.length, 0);
-      if (held.size >= MAX_HELD || total + s.weak.length > MAX_HELD_TOTAL) return fail(res, 429, 'too many requests are waiting for review; try again once some are decided');
+      const client = createHash('sha256').update(String(req.headers['x-api-key'] ?? req.headers.authorization ?? req.socket.remoteAddress)).digest('hex');
+      const mine = [...held.values()].filter((h) => h.client === client).length;
+      if (held.size >= MAX_HELD || mine >= MAX_HELD_CLIENT || total + s.weak.length > MAX_HELD_TOTAL) return fail(res, 429, 'too many requests are waiting for review; try again once some are decided');
       const id = randomBytes(6).toString('hex');
       // the reviewer sees each value with the scrubbed text around its first mention
       const items = s.weak.map((w) => {
@@ -318,16 +361,15 @@ export function createGateway(config = {}) {
         const at = t.indexOf(`[${w}]`);
         return { id: w, type: w.replace(/_\d+$/, ''), value: s.key.map[w], context: at < 0 ? '' : t.slice(Math.max(0, at - 90), at + w.length + 92) };
       });
-      held.set(id, { at: Date.now(), api, model: body.model, items });
+      held.set(id, { at: Date.now(), api, model: body.model, items, client });
       setTimeout(() => held.delete(id), (config.holdMinutes ?? 30) * 60_000).unref();
       audit({ api, model: auditModel(body.model), outcome: 'held-for-review', review: id, counts: s.counts, weak: s.weak.length });
       res.writeHead(422, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ error: { type: 'agent_obf_held', review_id: id, message: `held for review (${id}): ${s.weak.length} value(s) were found on thin evidence. Send it again once a reviewer has cleared it.` } }));
     }
-    if (leaks(s.body, s.key)) { audit({ api, outcome: 'refused-leak' }); return fail(res, 500, 'a known value was still in the scrubbed request, so it was not sent'); }
-    const headers = {};
-    for (const h of ['authorization', 'x-api-key', 'anthropic-version', 'anthropic-beta', 'openai-organization', 'openai-project', 'content-type']) if (req.headers[h]) headers[h] = req.headers[h];
-    headers['content-type'] ??= 'application/json';
+    // a thin value in a field sent as written reaches here only under flag, which sends it as written
+    const check = { map: Object.fromEntries(Object.entries(s.key.map).filter(([id]) => !s.asWritten.includes(id))) };
+    if (leaks(s.body, check)) { audit({ api, outcome: 'refused-leak' }); return fail(res, 500, 'a known value was still in the scrubbed request, so it was not sent'); }
     let upstream;
     // never followed: a redirect would carry the client's key (x-api-key survives one) and the body to another host
     try { upstream = await fetch(up[api] + url.pathname + url.search, { method: 'POST', headers, body: JSON.stringify(s.body), redirect: 'manual' }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
@@ -359,6 +401,6 @@ export function createGateway(config = {}) {
     const n = Object.values(values);
     audit({ outcome: 'reviewed', review: id, reviewer, hide: n.filter((x) => x === 'hide').length, keep: n.filter((x) => x === 'keep').length });
   };
-  server.held = () => [...held].map(([id, h]) => ({ id, ...h }));
+  server.held = () => [...held].map(([id, { client, ...h }]) => ({ id, ...h })); // the client's hash stays here
   return server;
 }
