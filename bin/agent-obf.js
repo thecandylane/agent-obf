@@ -131,7 +131,7 @@ if (cmd === 'models') {
     for (const [n, m] of Object.entries(MODELS)) console.log(`${n.padEnd(16)} ${m.repo}@${m.revision.slice(0, 10)}  ${m.license}  ${hasModel(n) ? 'present' : 'not pulled'}`);
     console.log(`folder: ${modelsDir()} (AGENT_OBF_MODELS to change it)`);
   } else if (!MODELS[name]) die(`models ${sub} <name>: one of ${Object.keys(MODELS).join(', ')}`);
-  else if (sub === 'pull') await pullModel(name);
+  else if (sub === 'pull') { try { await pullModel(name); } catch (e) { die(e.message); } }
   else if (sub === 'verify') {
     const bad = await verifyModel(name);
     if (bad.length) die(`${name}: missing or changed: ${bad.join(', ')}`);

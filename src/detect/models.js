@@ -24,6 +24,7 @@ async function sha256(path) {
 /** Download a model's pinned files into the models folder, keeping each only if its SHA-256 matches. */
 export async function pullModel(name, { dir = modelsDir(), log = console.error } = {}) {
   const spec = MODELS[name];
+  if (spec?.local) throw new Error(`${name} is local only: it is not published, so it cannot be pulled. ${howToGet(name)}`);
   for (const [file, want] of Object.entries(spec.files)) {
     const path = `${dir}/${spec.repo}/${file}`;
     if (existsSync(path) && (want === null || (await sha256(path)) === want)) continue;
@@ -39,6 +40,9 @@ export async function pullModel(name, { dir = modelsDir(), log = console.error }
     renameSync(`${path}.part`, path);
   }
 }
+
+// what to run when a model is missing or does not match: pull a published one, build a local one
+const howToGet = (name) => MODELS[name]?.local ? `Build it with ${MODELS[name].local}` : `run: agent-obf models pull ${name}`;
 
 /** Every pinned file present with its pinned size? (A full hash check is pullModel's or verifyModel's job.) */
 export function hasModel(name, dir = modelsDir()) {
@@ -69,7 +73,7 @@ export async function checkPins(name, dir = modelsDir()) {
     const path = `${dir}/${spec.repo}/${file}`;
     if (!want || (await sha256(path)) !== want) bad.push(file);
   }
-  if (bad.length) throw new Error(`${name}: ${bad.join(', ')} in ${dir} do not match the pinned SHA-256; run: agent-obf models pull ${name}`);
+  if (bad.length) throw new Error(`${name}: ${bad.join(', ')} in ${dir} do not match the pinned SHA-256; ${howToGet(name)}`);
 }
 
 /** Load one model detector from the models folder. Returns async (text) => found. */
@@ -78,7 +82,7 @@ export async function loadDetector(name, { dir = modelsDir(), minScore } = {}) {
   minScore ??= spec?.minScore ?? 0.5;
   if (!spec) throw new Error(`unknown model detector ${name}; known: ${Object.keys(MODELS).join(', ')}`);
   if (spec.kind === 'asr') throw new Error(`${name} turns speech into text; it is not a detector`);
-  if (!hasModel(name, dir)) throw new Error(`${name} is not in ${dir}; run: agent-obf models pull ${name}`);
+  if (!hasModel(name, dir)) throw new Error(`${name} is not in ${dir}; ${howToGet(name)}`);
   await checkPins(name, dir);
   if (spec.kind === 'gliner') {
     const { loadGliner } = await import('./gliner.js');
