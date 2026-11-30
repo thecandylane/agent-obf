@@ -71,8 +71,9 @@ export function foldChar(ch) {
  * than `folded`, ending at text.length). A match [a, b) in `folded` is the original span [from[a], end(b)).
  */
 // Escapes a reader decodes without thinking, read as the character they stand for: &#64; &#x40; &commat; \u0040 \x40
-// %40. One escape is enough: maria&#64;egret-energy.example is an address.
-const ESCAPE = /&#[xX]([0-9a-fA-F]{1,6});|&#(\d{1,7});|&(commat|period|hyphen|dash|lowbar|num|plus|amp|lt|gt|quot|apos|nbsp|colon|sol|bsol);|\\u\{?([0-9a-fA-F]{4,6})\}?|\\x([0-9a-fA-F]{2})|%([2-7][0-9a-fA-F])/y;
+// %40. One escape is enough: maria&#64;egret-energy.example is an address. \uXXXX is four digits exactly and \u{...} one
+// to six, as JavaScript and JSON read them: \u0069a is "ia".
+const ESCAPE = /&#[xX]([0-9a-fA-F]{1,6});|&#(\d{1,7});|&(commat|period|hyphen|dash|lowbar|num|plus|amp|lt|gt|quot|apos|nbsp|colon|sol|bsol);|\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|%([2-7][0-9a-fA-F])/y;
 const NAMED = { commat: '@', period: '.', hyphen: '-', dash: '-', lowbar: '_', num: '#', plus: '+', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', colon: ':', sol: '/', bsol: '\\' };
 function unescape(text, i) {
   const c = text.charCodeAt(i);
@@ -80,7 +81,7 @@ function unescape(text, i) {
   ESCAPE.lastIndex = i;
   const m = ESCAPE.exec(text);
   if (!m) return null;
-  const hex = m[1] ?? m[4] ?? m[5] ?? m[6];
+  const hex = m[1] ?? m[4] ?? m[5] ?? m[6] ?? m[7];
   const cp = hex ? parseInt(hex, 16) : m[2] ? +m[2] : null;
   const ch = m[3] ? NAMED[m[3]] : cp != null && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : null;
   return ch == null ? null : [ch, m[0].length];
