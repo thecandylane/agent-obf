@@ -100,3 +100,12 @@ test('r6 #2 slide alt text and screen tips are read', async () => {
   const { text } = await extract(await zip([['ppt/presentation.xml', enc.encode('<p:presentation xmlns:p="p"/>')], ['ppt/slides/slide1.xml', enc.encode(slide)]]), 'a.pptx');
   assert.ok(text.includes('Maria Thibodeaux at the signing') && text.includes('maria@egret-energy.example'), text);
 });
+
+test('r6 #2 reading attributes stays linear on parts built from one open tag or quote over and over', async () => {
+  const N = 200_000, rep = (s) => s.repeat(Math.ceil(N / s.length));
+  for (const unit of ['<w:x a="', "<w:alias w:val='", '<w:fldSimple w:instr="a>b" ', ' descr="']) {
+    const bytes = await zip([['word/document.xml', enc.encode(`<w:document ${W}><w:body>${rep(unit)}</w:body></w:document>`)]]);
+    const t = Date.now(); await extract(bytes, 'a.docx').catch(() => {});
+    assert.ok(Date.now() - t < 4000, `${JSON.stringify(unit)} took ${Date.now() - t} ms`);
+  }
+});
