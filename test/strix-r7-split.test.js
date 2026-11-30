@@ -73,3 +73,22 @@ test('r7 #14 the gateway answers 429 to the client over its share, and sends not
   assert.match((await res.find((r) => r.status === 429).json()).error.message, /this client/);
   assert.equal(seen.length, n + 2);
 });
+
+// many short messages after one long one: each string's checks cost its own text, not every value found before it
+const many = (n) => msgs(Array.from({ length: n }, (_, i) => `337-555-${String(i).padStart(4, '0')}`).join(', '),
+  ...Array.from({ length: n }, (_, i) => `item ${i} costs 1${i}`));
+test('r7 split: the check stays linear in the number of messages and values', async () => {
+  const time = async (n) => { const t0 = Date.now(); await scrubRequest('openai', many(n), {}); return Date.now() - t0; };
+  await time(20); // warm up
+  const small = await time(150), large = await time(600);
+  // relative, not a fixed number: four times the request may take about four times as long, never sixteen
+  assert.ok(large < 8 * Math.max(small, 50), `150 messages took ${small} ms, 600 took ${large} ms`);
+});
+
+test('r7 split: a number ending one message and an ordinary word starting the next are not one value', async () => {
+  for (const m of [['We met in 2024', 'Thanks for that.'], ['Room 1204', 'next please'], ['see you then', '2024 plans attached']])
+    assert.deepEqual(await split(...m), [], JSON.stringify(m));
+  assert.deepEqual((await scrubRequest('openai', many(250), {})).split, []);
+  // an id cut between its letters and digits still is
+  for (const m of [['ID A7B9', 'C2D4 please'], ['ref AB12', 'CD34']]) assert.notDeepEqual(await split(...m), [], JSON.stringify(m));
+});

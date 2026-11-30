@@ -23,6 +23,7 @@ import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } fr
 import { randomBytes } from 'node:crypto';
 import { scrub, restore, weakIds, parseTermList } from './node.js';
 import { fold } from './fold.js';
+import { isOrdinaryWord } from './names.js';
 
 // Fields sent as written, because the API reads them exactly: ids, enums, numbers and switches. A tool's `name` stays
 // too. Such a string must look like one (ROLES, SHAPE) and hold nothing the rules find, or the request is refused; an
@@ -337,12 +338,19 @@ export function scrubPool({ size, queue: maxQueue, timeout, find }) {
  * between them is short ("maria@" + "ok" + "egret-energy.example"). A line break inside one string is a join too. The
  * texts are already scrubbed: a value wholly on one side is a placeholder by now, so it is not found again.
  */
+// a number at the end of one string and an ordinary word at the start of the other ("in 2024" + "Thanks"), or the other
+// way round, are two words: glued, they read as an id ("2024Thanks"), and that is not a value cut in two
+const twoWords = (x, y) => {
+  const l = /[\p{L}\p{N}]+$/u.exec(x)?.[0] ?? '', r = /^[\p{L}\p{N}]+/u.exec(y)?.[0] ?? '';
+  const word = (w) => /^\p{L}+$/u.test(w) && isOrdinaryWord(w.toLowerCase());
+  return (/^\d+$/.test(l) && word(r)) || (word(l) && /^\d+$/.test(r));
+};
 function splits(seq, opts, key) {
   const out = new Set();
   // token: one side is an id or key, which glued to a word always looks like a secret token; that is not a split
   const seam = (a, b, token) => {
     const A = a.replace(/[\s,|;]+$/, ''), B = b.replace(/^[\s,|;]+/, '');
-    for (const [x, y] of A === a && B === b ? [[a, b]] : [[a, b], [A, B]]) for (const sep of ['', ' '])
+    for (const [x, y] of A === a && B === b ? [[a, b]] : [[a, b], [A, B]]) for (const sep of twoWords(x, y) ? [' '] : ['', ' '])
       for (const s of scrub(x + sep + y, opts).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
   };
   // a value broken by a line break ("maria@egret-\nenergy.example", "123-45-\n6789"): the lines are joined where a break
