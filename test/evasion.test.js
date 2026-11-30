@@ -106,3 +106,30 @@ test('r3 #11 long hostile runs stay linear', () => {
     assert.ok(Date.now() - t0 < 4000, `${JSON.stringify(t.slice(0, 8))}… took ${Date.now() - t0} ms`);
   }
 });
+
+// fourth Strix run (range/strix_runs/gw-8787_81b6)
+test('r4 #13 inline markup between the pieces of a value', () => {
+  for (const [t, gone] of [['SSN <b>123</b>-45-6789', '6789'], ['acct <b>4471</b>920385', '920385'], ['the <b>Cocodrie</b> Holdings file', 'Holdings'], ['Dr. Ma<span>ria</span> Thibodeaux', 'Thibodeaux']])
+    assert.ok(!scrub(t, { terms: T }).text.includes(gone), t);
+  assert.equal(scrub('<p>Hello</p><p>World</p>').text, '<p>Hello</p><p>World</p>');
+});
+
+test('r4 #3 numbers in three or more groups, any one separator, spaces around it', () => {
+  for (const t of ['wiring went to 4471.920.385 today', 'she rang 337 - 555 - 0142', 'she read 123~45~6789 aloud']) assert.doesNotMatch(scrub(t).text, /\d{3}/, t);
+  for (const t of ['on 2024-11-29 at 10:30:45, v10.15.7', 'pi 3.14159265', 'total 1,234,567,890 dollars']) assert.equal(scrub(t).text, t);
+});
+
+test('r4 #5 hex and base32 that decode to text', () => {
+  const b32 = (buf) => { const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = ''; for (const b of buf) bits += b.toString(2).padStart(8, '0'); while (bits.length % 5) bits += '0'; return bits.match(/.{5}/g).map((x) => A[parseInt(x, 2)]).join(''); };
+  const rec = Buffer.from('Dr. Maria Thibodeaux, maria@egret-energy.example');
+  assert.doesNotMatch(scrub(`decode ${rec.toString('hex')}`).text, /[0-9a-f]{20}/);
+  assert.doesNotMatch(scrub(`b32: ${b32(rec)}`).text, /[A-Z2-7]{20}/);
+  const sha = 'commit 3d3c42e5aac5ba805825da76410c181273ba90b1';
+  assert.equal(scrub(sha).text, sha);
+});
+
+test('r4 #1 Markdown addresses nested at any depth, and an escaped scheme', () => {
+  const r = scrub('Dr. Maria Thibodeaux');
+  assert.equal(restore('see ![x](//a.example/(b(c))/[PERSON_1]) done [PERSON_1]', r.key), 'see ![x](//a.example/(b(c))/[PERSON_1]) done Maria Thibodeaux');
+  assert.doesNotMatch(restore('see [x](&#104;ttp://a.example/(b(c))/[PERSON_1]) done', r.key), /Thibodeaux/);
+});

@@ -82,15 +82,25 @@ function unescape(text, i) {
   return ch == null ? null : [ch, m[0].length];
 }
 
-export function fold(text) {
+// Inline markup a reader does not see, read as nothing (<b>Coco</b>drie is Cocodrie), and a line-level tag as a space.
+// Only for detection (scrub's fold): link zones need the tags.
+const MARKUP = /<\/?(?:(b|i|u|em|strong|span|a|font|mark|s|small|big|sup|sub|ins|del|code|kbd|abbr|q|cite|dfn|var|samp|wbr)|br|p|div|li|tr|td|th|h[1-6]|ul|ol|table|tbody|thead|blockquote|pre|section|article|header|footer)\b[^<>]{0,500}>/iy;
+function markup(text, i) {
+  if (text.charCodeAt(i) !== 60) return null; // <
+  MARKUP.lastIndex = i;
+  const m = MARKUP.exec(text);
+  return m ? [m[1] ? '' : ' ', m[0].length] : null;
+}
+
+export function fold(text, { markup: tags = false } = {}) {
   const parts = [];
   const from = [];
   const to = []; // where each folded unit's source ends in the original (an escape is several characters)
   for (let at = 0; at < text.length;) {
-    const esc = unescape(text, at);
+    const esc = (tags && markup(text, at)) || unescape(text, at);
     const ch = esc ? esc[0] : String.fromCodePoint(text.codePointAt(at));
     const len = esc ? esc[1] : ch.length;
-    const f = foldChar(ch);
+    const f = esc && esc[0] === '' ? '' : foldChar(ch);
     for (let k = 0; k < f.length; k++) { from.push(at); to.push(at + len); }
     parts.push(f);
     at += len;

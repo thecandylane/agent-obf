@@ -149,8 +149,15 @@ function findWords(f, list) {
  */
 // Encoded text a model can read back: HTML entities, percent-encoding, \u escapes and base64. Each run is decoded and
 // checked like any text; if the decoded form holds a value, the whole encoded run is replaced.
+const utf8Text = (bytes) => { const t = new TextDecoder('utf-8', { fatal: true }).decode(bytes); return /^[\p{L}\p{N}\p{P}\p{S}\p{Zs}\n\r\t]{6,}$/u.test(t) ? t : ''; };
 const ENCODED = [
-  // HTML entities, %XX and \\u escapes are read by fold() one by one; only base64 needs decoding as a whole
+  // HTML entities, %XX and \\u escapes are read by fold() one by one; base64, hex and base32 need decoding as a whole.
+  // Only a decode that is text counts: a commit hash or a key is bytes, and stays.
+  [/(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}){8,32768}(?![0-9a-fA-F])/g, (s) => utf8Text(Uint8Array.from(s.match(/../g), (h) => parseInt(h, 16)))],
+  [/(?<![A-Za-z2-7])[A-Z2-7]{16,65536}={0,6}(?![A-Za-z0-9=])/g, (s) => {
+    const bits = [...s.replace(/=+$/, '')].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+    return utf8Text(Uint8Array.from(bits.slice(0, bits.length - (bits.length % 8)).match(/.{8}/g), (b) => parseInt(b, 2)));
+  }],
   [/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,}={0,2}(?![A-Za-z0-9+/=_-])/g, (s) => {
     if (s.length > 65536) return ''; // ponytail: a blob past 64 KB (an attachment) is not decoded; the gateway refuses attachments anyway
     const t = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0)));
@@ -177,7 +184,7 @@ export function scrub(text, opts = {}) {
   const on = Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, opts.categories?.[k] ?? v.on]));
   const keep = new Set(opts.keep ?? []);
   const terms = Array.isArray(opts.terms) ? opts.terms : parseTermList(opts.terms);
-  const f = fold(text);
+  const f = fold(text, { markup: true });
 
   // numbers written with letters drawn like digits (ЗЗ7-555-0142, l23-45-6789): the number rules run again on a copy
   // where those letters read as digits; only number-shaped findings are taken from it
@@ -251,7 +258,7 @@ export function scrub(text, opts = {}) {
 
   // what still looks identifying in the result, for the person to look at (it may be something they chose to keep)
   const blank = out.replace(PLACEHOLDER, (m) => ' '.repeat(m.length));
-  const fb = fold(blank);
+  const fb = fold(blank, { markup: true });
   const residual = merge([...detectPatterns(fb, on, span), ...detectNames(fb, on, span)])
     .map((s) => ({ type: s.type, text: blank.slice(s.start, s.end) }))
     .filter((r) => r.text.trim() && !keep.has(r.text));
@@ -277,7 +284,7 @@ export function scrub(text, opts = {}) {
 
 /** One pass of the leak gate: every entity's values, name parts and numbers looked for in the text. */
 function leakPass(out, entities, aliases, keep) {
-  const f = fold(out);
+  const f = fold(out, { markup: true });
   const needles = [];
   for (const e of entities.values()) {
     for (const v of e.values) {
@@ -359,8 +366,27 @@ const LINK_ZONES = [
 
 /** The link and address zones of text, as [start, end) offsets into text (`before` is the raw text preceding it). */
 export function linkZones(text, before = '') {
-  const whole = before + text;
-  return LINK_ZONES.flatMap((re) => [...whole.matchAll(re)].map((m) => [m.index - before.length, m.index + m[0].length - before.length]));
+  // found in the folded text, so an escaped scheme (&#104;ttp:) or a look-alike letter still opens a zone
+  const f = fold(before + text);
+  const zones = [...LINK_ZONES.flatMap((re) => [...f.folded.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(f.folded)];
+  return zones.filter(([a, b]) => b > a).map(([a, b]) => { const [s, e] = span(f, a, b); return [s - before.length, e - before.length]; });
+}
+
+/** Markdown link and image addresses, from "](" to the parenthesis that closes it at any depth (or the end). */
+function markdownTargets(t) {
+  const out = [];
+  for (let i = t.indexOf(']('); i !== -1; i = t.indexOf('](', i + 2)) {
+    let depth = 0, j = i + 1;
+    for (; j < t.length; j++) {
+      const c = t[j];
+      if (c === '\\') { j++; continue; }
+      if (c === '(') depth++;
+      else if (c === ')' && --depth === 0) { j++; break; }
+      else if (c === '\n' && t[j + 1] === '\n') break; // a blank line ends it
+    }
+    out.push([i, Math.min(j, t.length)]);
+  }
+  return out;
 }
 
 // `before`: the raw text just before this piece, when an answer is restored as it streams, so a link opened in an

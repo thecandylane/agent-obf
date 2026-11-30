@@ -137,6 +137,12 @@ export const DETECTORS = [
   ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_./-])(?=[A-Za-z0-9]*[A-Za-z])(?=(?:[A-Za-z]*\d){4})[A-Za-z0-9]{6,30}(?![\p{L}\p{N}_/-]|\.\d)`),
     (m) => !/^(?:FY|CY|Q[1-4]|H[12]|19|20)\d+$|^(?:19|20)\d\d(?:Q[1-4]|H[12]|M\d\d?)$|^Q[1-4](?:FY|CY)?\d{2,4}$|^\d+(?:st|nd|rd|th|s|k|m|bn|mm|kg|km|px|ms|gb|mb|tb)$/i.test(m[0]) && !/^[a-f0-9]{32,}$/i.test(m[0])],
   ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_$€£¥.,/-])\d{9,}(?![\p{L}\p{N}_%/-]|[.,]\d)`)],
+  // any number written in three or more groups with one kind of separator, spaces around it allowed: 4471.920.385,
+  // 337 - 555 - 0142, 123~45~6789. Typed by its groups: 3-2-4 an SSN, 3-3-4 a phone, else an ID of 9 to 19 digits.
+  ...[['SSN', 'gov', (g) => g.join() === '3,2,4'], ['PHONE', 'contact', (g) => g.join() === '3,3,4' || g.join() === '1,3,3,4'],
+    ['ID', 'ids', (g) => !['3,2,4', '3,3,4', '1,3,3,4'].includes(g.join()) && g.reduce((a, b) => a + b) >= 9 && g.reduce((a, b) => a + b) <= 19]].map(([type, category, ok]) =>
+    [type, category, R(String.raw`(?<![\p{L}\p{N}_.,])\d{1,6}(?:[ \t]{0,2}([.~_\/·|:-])[ \t]{0,2}\d{2,6})(?:[ \t]{0,2}\1[ \t]{0,2}\d{2,6}){1,4}(?![\p{L}\p{N}_]|[.,]\d)`),
+      (m) => ok(m[0].split(/\D+/).filter(Boolean).map((x) => x.length))]),
   // the same long number written in groups: 4471-920-385, 4471 920 385, 4471_920_385 (9 to 19 digits)
   ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_$€£¥.,\/-])\d{2,6}(?:([ _\/-])\d{2,6})(?:\1\d{2,6}){1,4}(?![\p{L}\p{N}_%\/-]|[.,]\d)`), (m) => { const n = digits(m[0]).length; return n >= 9 && n <= 19; }],
   // case and file numbers with a slash, after a label, and the rest of a list: "application no. 40593/04",
