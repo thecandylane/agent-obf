@@ -37,7 +37,7 @@ export const MODELS = {
     kind: 'gliner',
     local: 'scripts/finetune-gliner.py, then scripts/export-gliner-onnx.py (see README)',
     repo: 'local/gliner-pii-ft',
-    minScore: 0.3,
+    minScore: 0.02, // chosen on dev like the stock one: its scores run lower; leaks kept falling down to 0.02 while wrong cuts stayed under the stock model's
     revision: 'local',
     license: 'Apache-2.0', // the base model's; the training data's attribution is in its NOTICE
     files: {
