@@ -100,9 +100,12 @@ const around = (t, spans, i) => {
   return { context: context + t.slice(cur, Math.max(cur, b)), at };
 };
 
-// does the rules' scrub find a value in t? Not a secret token, which every id looks like; strong: only a value backed by
-// more than thin evidence, since a random id has CamelCase runs
-const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => s.type !== 'SECRET' && !thin.includes(s.id)); };
+// a span that is a value. Not a secret token, which every id looks like, unless the rules read a value out of it: base64
+// of an email is a secret token by its shape, and takes that type when the two spans merge
+const isValue = (s) => s.type !== 'SECRET' || s.sources.includes('encoded');
+// does the rules' scrub find a value in t? strong: only a value backed by more than thin evidence, since a random id
+// has CamelCase runs
+const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => isValue(s) && !thin.includes(s.id)); };
 
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
@@ -157,7 +160,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     else {
       if (NUMBER_IN_ID.test(v)) throw new Error(`a "${k}" field holds a number, so the request was not sent`);
       const r = scrub(v, { ...opts, session });
-      const thin = weakIds(r), found = r.spans.filter((s) => s.type !== 'SECRET');
+      const thin = weakIds(r), found = r.spans.filter(isValue);
       if (found.some((s) => !thin.includes(s.id))) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
       if (found.length) {
         session = r.session; key = r.key;
