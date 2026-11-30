@@ -98,7 +98,9 @@ export const DETECTORS = [
   ...SECRETS.map((re) => ['SECRET', 'secrets', re]),
 
   // contact
-  ['EMAIL', 'contact', R(String.raw`(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]{1,64}@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,24}${E}`)],
+  // no length cap on the local part: a cap let a longer one hide the whole address, since the look-behind gives the
+  // match no other place to start (and with it a run has one start, so the match stays linear)
+  ['EMAIL', 'contact', R(String.raw`(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,24}${E}`)],
   // an address spelled out: "maria at egret-energy dot example", "maria[at]egret-energy[dot]law". Any ending; a plain
   // " at " needs a local part that is not an ordinary word ("look at example.com" is not an address)
   ['EMAIL', 'contact', R(String.raw`${B}(?<local>[\p{L}\p{N}._%+-]{1,64})\s*(?<at>\[at\]|\(at\)|\{at\}|<at>|\s+at\s+)\s*(?:[\p{L}\p{N}-]+\s*(?:\[dot\]|\(dot\)|\{dot\}|<dot>|\s+dot\s+|\.)\s*)+\p{L}{2,24}${E}`, 'i'),
