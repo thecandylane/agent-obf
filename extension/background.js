@@ -16,7 +16,7 @@ if (chrome.sidebarAction) chrome.action.onClicked.addListener(() => chrome.sideb
 // refuses the paste until the read answers.
 let managedRead = null;
 chrome.storage.onChanged.addListener((_, area) => { if (area === 'managed') managedRead = null; });
-const UNKNOWN = { unknown: true, locked: true, policy: 'block', feedback: false };
+const UNKNOWN = { unknown: true, locked: true, policy: 'block', feedback: false, strict: true };
 settings();
 async function settings(wait = 500) {
   managedRead ??= chrome.storage.managed.get(null).then((m) => m ?? {}, () => ({}));

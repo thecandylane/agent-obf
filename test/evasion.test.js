@@ -142,3 +142,9 @@ test('r5 one word repeated with dots or underscores stays fast', () => {
   }
   for (const t of ['moved to -Lafayette Parish today', 'lives in Baton Rouge, LA 70801']) assert.doesNotMatch(scrub(t).text, /Lafayette|Baton/);
 });
+
+test('r6 a long run of spaces between two words stays fast (the spelled-out email rule)', () => {
+  const t0 = Date.now(); scrub(`a${' '.repeat(200000)}b`);
+  assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+  assert.doesNotMatch(scrub('maria (at) egret-energy . example').text, /egret/);
+});

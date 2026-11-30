@@ -108,7 +108,7 @@ export const DETECTORS = [
   ['EMAIL', 'contact', R(String.raw`(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,24}${E}`)],
   // an address spelled out: "maria at egret-energy dot example", "maria[at]egret-energy[dot]law". Any ending; a plain
   // " at " needs a local part that is not an ordinary word ("look at example.com" is not an address)
-  ['EMAIL', 'contact', R(String.raw`${B}(?<local>[\p{L}\p{N}._%+-]{1,64})\s*(?<at>\[at\]|\(at\)|\{at\}|<at>|\s+at\s+)\s*(?:[\p{L}\p{N}-]+\s*(?:\[dot\]|\(dot\)|\{dot\}|<dot>|\s+dot\s+|\.)\s*)+\p{L}{2,24}${E}`, 'i'),
+  ['EMAIL', 'contact', R(String.raw`${B}(?<local>[\p{L}\p{N}._%+-]{1,64})(?<at>\s*(?:\[at\]|\(at\)|\{at\}|<at>)\s*|\s+at\s+)(?:[\p{L}\p{N}-]+(?:\s*(?:\[dot\]|\(dot\)|\{dot\}|<dot>|\.)\s*|\s+dot\s+))+\p{L}{2,24}${E}`, 'i'),
     (m) => {
       if (!/^\s+at\s+$/i.test(m.groups.at)) return true; // [at], (at): written to hide an address
       const rest = m[0].slice(m.groups.local.length).replace(/^\s+at\s+/i, '');
