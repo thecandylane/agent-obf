@@ -31,6 +31,15 @@ with sync_playwright() as p:
     assert pg.locator('#ta').input_value() == '[PERSON_1] wants [ORG_1] numbers; call [PHONE_1].'
     assert not any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']), 'a real value is in the page'
     print('real values anywhere in the page DOM?', any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']))
+    # r5 #10 (fifth pentest): text dragged in and dropped is scrubbed like a paste; the page never sees the drop
+    pg.evaluate("() => { document.querySelector('#box').innerHTML = ''; window.pageSaw = []; }")
+    at = pg.evaluate("() => { const b = document.querySelector('#box').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }")
+    cdp = ctx.new_cdp_session(pg)
+    drag = {'items': [{'mimeType': 'text/plain', 'data': 'Memo for Dr. Maria Thibodeaux, acct 4471920385'}], 'dragOperationsMask': 1}
+    for t in ('dragEnter', 'dragOver', 'drop'): cdp.send('Input.dispatchDragEvent', {'type': t, **at, 'data': drag})
+    pg.wait_for_function("document.querySelector('#box').innerText.length > 0", timeout=30000)
+    print('dropped text:', pg.locator('#box').inner_text())
+    assert pg.locator('#box').inner_text() == 'Memo for Dr. [PERSON_1], acct [ACCOUNT_1]' and not pg.evaluate('window.pageSaw'), pg.evaluate('window.pageSaw')
     # #9 (fourth pentest): HTML whose only value is in an attribute is stopped; its scrubbed text goes in, never the HTML
     pg.evaluate("() => { document.querySelector('#box').innerHTML = ''; window.pageSaw = []; }")
     pg.evaluate("""() => navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob(['<img alt="Dr. Maria Thibodeaux" src="x.gif">'], { type: 'text/html' }),

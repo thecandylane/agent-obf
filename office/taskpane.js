@@ -10,19 +10,38 @@ import names from '../data/names.json';
 setNameLists(names);
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-let TEXT = '', result = null;
+let TEXT = '', TERMS = '', result = null;
 const keep = new Set(); // values left as written: for the document last checked only, cleared by every check
 const annotationEntity = new Map(); // annotation id → entity id
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const status = (t) => { $('status').textContent = t; };
 
-function run() { result = scrub(TEXT, { keep: [...keep] }); }
+function run() { result = scrub(TEXT, { keep: [...keep], terms: TERMS }); }
+
+// The firm's own words, as the extension and the CLI take them (one a line, 'Teche Partners = ORG' allowed): a list
+// the firm serves beside this pane (terms.txt), and the person's own list from the field, kept in this pane's browser
+// storage. Never in the document's settings: those travel with the file.
+async function loadFirmTerms() {
+  const r = await fetch('terms.txt', { cache: 'no-store' }).catch(() => null);
+  if (r?.status === 404) return '';
+  // a list that is there but cannot be read stops the check: a check without it would miss the firm's words
+  if (!r?.ok) throw new Error('the firm\'s word list (terms.txt) did not load, so nothing was checked');
+  // a server that answers every address with a page has no list
+  return /^text\/plain\b/.test(r.headers.get('content-type') ?? '') ? r.text() : '';
+}
+const firmReady = loadFirmTerms();
+firmReady.catch(() => {}); // reported by the check that needs it
+let firmTerms = '';
+const termsKey = () => `${Office.context.partitionKey ?? ''}agent-obf-terms`;
+const allTerms = () => [firmTerms, $('terms').value].filter((t) => t?.trim()).join('\n');
 
 async function check() {
   status('Reading the document…');
   // the whole document, as the CLI reads the .docx: body, headers, footers, footnotes, comments and properties.
   // body.text is the main story only, and the copy covers every part, so a value only in a header would pass.
   TEXT = (await extract(await fileBytes(), 'document.docx')).text;
+  firmTerms = await firmReady;
+  TERMS = allTerms();
   keep.clear(); // one pane serves every document in the window: a choice made about another file is not this one's
   run();
   render();
@@ -33,7 +52,7 @@ async function check() {
 function render() {
   const list = $('list'); list.replaceChildren();
   const weak = new Set(weakIds(result));
-  const full = scrub(TEXT); // everything found, so a value the user kept can be ticked again
+  const full = scrub(TEXT, { terms: TERMS }); // everything found, so a value the user kept can be ticked again
   for (const e of full.entities) {
     const now = result.entities.find((x) => x.key === e.key);
     const li = el('li'); li.dataset.id = now?.id ?? '';
@@ -44,7 +63,7 @@ function render() {
     list.append(li);
   }
   $('n').textContent = `(${result.entities.length})`;
-  status(`${result.entities.length} value(s) to hide${weak.size ? `, ${weak.size} on thin evidence` : ''}.`);
+  status(`${result.entities.length} value(s) to hide${weak.size ? `, ${weak.size} on thin evidence` : ''}.${TERMS ? '' : ' No word list is set, so your firm\'s own words (matters, code names) were not looked for.'}`);
 }
 
 /** Green annotations on every mention, paragraph by paragraph (WordApi 1.7). Older Word: the list is the review. */
@@ -108,9 +127,9 @@ async function scrubbedCopy() {
   try {
     const bytes = await fileBytes();
     // the review (and what was kept) is for the text that was checked: a document changed since then is checked again
-    if ((await extract(bytes, 'document.docx')).text !== TEXT) {
+    if ((await extract(bytes, 'document.docx')).text !== TEXT || allTerms() !== TERMS) {
       await check();
-      status('The document changed since it was checked, so no copy was made. Look over the list again, then make the copy.');
+      status('The document or the word list changed since it was checked, so no copy was made. Look over the list again, then make the copy.');
       return;
     }
     const out = await scrubDocx(bytes, result);
@@ -125,6 +144,8 @@ Office.onReady(() => {
   $('clear').onclick = () => clearMarks().catch(() => {});
   $('copydoc').onclick = scrubbedCopy;
   $('copytext').onclick = async () => { try { await navigator.clipboard.writeText(result.text); status('Copied the scrubbed text.'); } catch { status('This Word blocks the clipboard here; use Open a scrubbed copy.'); } };
+  try { $('terms').value = localStorage.getItem(termsKey()) ?? ''; } catch {}
+  $('terms').oninput = () => { try { localStorage.setItem(termsKey(), $('terms').value); } catch {} };
   $('answer').oninput = () => { $('restored').textContent = result ? restore($('answer').value, result.key) : ''; };
   // hovering a green mark points at its line in the list
   try {
@@ -139,10 +160,10 @@ Office.onReady(() => {
 let fbReport = null;
 const fbBuild = () => feedbackReport({ surface: 'word', version: VERSION, kind: $('fbkind').value, message: $('fbmsg').value, contact: $('fbcontact').value,
   diag: $('fbdiag').checked ? { host: globalThis.Office?.context?.diagnostics?.platform ?? 'unknown', word: globalThis.Office?.context?.diagnostics?.version ?? 'unknown', found: document.querySelectorAll('#list li').length } : null },
-  (t) => scrub(t).text);
+  (t) => scrub(t, { terms: allTerms() }).text);
 for (const id of ['fbkind', 'fbmsg', 'fbcontact', 'fbdiag']) $(id).addEventListener('input', () => { $('fbsend').disabled = true; });
-$('fbpreview').onclick = () => {
-  try { fbReport = fbBuild(); $('fbout').textContent = `This is exactly what will be sent:\n${JSON.stringify(fbReport, null, 2)}`; $('fbsend').disabled = false; }
+$('fbpreview').onclick = async () => {
+  try { firmTerms = await firmReady; fbReport = fbBuild(); $('fbout').textContent = `This is exactly what will be sent:\n${JSON.stringify(fbReport, null, 2)}`; $('fbsend').disabled = false; }
   catch (e) { $('fbout').textContent = e.message; }
 };
 $('fbsend').onclick = async () => {

@@ -6,7 +6,12 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chrome); pg = b.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e)))
     pg.route('https://appsforoffice.microsoft.com/**', lambda r: r.fulfill(body=open(stub).read(), content_type='text/javascript'))
-    pg.route('https://addin.test/**', lambda r: r.fulfill(path=os.path.join(dist, r.request.url.split('/')[-1])))
+    firm = {}  # terms.txt as the firm serves it beside the pane; none: 404
+    def serve(r):
+        name = r.request.url.split('/')[-1]
+        if name == 'terms.txt': return r.fulfill(body=firm['terms'], content_type='text/plain') if 'terms' in firm else r.fulfill(status=404)
+        r.fulfill(path=os.path.join(dist, name))
+    pg.route('https://addin.test/**', serve)
     pg.goto('https://addin.test/taskpane.html')
     pg.evaluate('(b) => { window.__docx = Uint8Array.from(atob(b), c => c.charCodeAt(0)); }', base64.b64encode(open(docx, 'rb').read()).decode())
     pg.locator('#check').click(); pg.wait_for_selector('#list li')
@@ -46,4 +51,28 @@ with sync_playwright() as p:
     print('after the document changed:', pg.locator('#status').inner_text())
     assert pg.evaluate('window.__doc.created') is None and 'changed' in pg.locator('#status').inner_text()
     assert pg.locator('#list li input').first.is_checked(), 'the kept value outlived the document it was kept in'
+    # r5 #28 (fifth pentest): the firm's words. With none set the pane says so; a word typed into the field is found,
+    # kept for the next time the pane opens, and gone from the copy; a terms.txt served beside the pane counts too
+    pg.evaluate('(b) => { window.__docx = Uint8Array.from(atob(b), c => c.charCodeAt(0)); window.__doc.created = null; }', base64.b64encode(open(docx, 'rb').read()).decode())
+    pg.locator('#check').click(); pg.wait_for_timeout(300)
+    assert 'No word list is set' in pg.locator('#status').inner_text(), pg.locator('#status').inner_text()
+    pg.locator('summary').click(); pg.locator('#terms').fill('Lafourche = ORG')
+    pg.locator('#copydoc').click(); pg.wait_for_timeout(500)
+    assert pg.evaluate('window.__doc.created') is None and 'word list changed' in pg.locator('#status').inner_text(), 'a copy was made from a check without the new word list'
+    assert 'Lafourche' in pg.locator('#list').inner_text() and 'No word list' not in pg.locator('#status').inner_text()
+    pg.locator('#copydoc').click()
+    for _ in range(50):
+        if pg.evaluate('() => !!window.__doc.created'): break
+        pg.wait_for_timeout(100)
+    parts = zipfile.ZipFile(io.BytesIO(base64.b64decode(pg.evaluate('window.__doc.created'))))
+    assert not any(b'Lafourche' in parts.read(n) for n in parts.namelist()), 'a word on the list reached the copy'
+    pg.locator('#fbmsg').fill('It missed Lafourche.'); pg.locator('#fbpreview').click(); pg.wait_for_timeout(200)
+    assert 'Lafourche' not in pg.locator('#fbout').inner_text(), pg.locator('#fbout').inner_text()
+    pg.reload(); pg.locator('summary').click()
+    assert pg.locator('#terms').input_value() == 'Lafourche = ORG', 'the word list was not kept'
+    pg.evaluate('localStorage.clear()'); firm['terms'] = 'Lafourche = ORG\n'; pg.reload()
+    pg.evaluate('(b) => { window.__docx = Uint8Array.from(atob(b), c => c.charCodeAt(0)); }', base64.b64encode(open(docx, 'rb').read()).decode())
+    pg.locator('#check').click(); pg.wait_for_selector('#list li')
+    assert 'Lafourche' in pg.locator('#list').inner_text(), 'the firm\'s terms.txt was not used'
+    print('firm words:', pg.locator('#status').inner_text())
     assert not errs, errs; b.close()

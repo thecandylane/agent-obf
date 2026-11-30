@@ -28,7 +28,10 @@ textarea { width: 100%; box-sizing: border-box; min-height: 80px; font: 12px/1.5
 <body>
 <div class="card"><h1>agent-obf</h1><p>Finds what identifies a person, company or account in this document. Your document never leaves this pane.</p>
   <div class="row"><button class="primary" id="check">Check this document</button><button id="clear" hidden>Clear marks</button></div>
-  <p id="status" role="status"></p></div>
+  <p id="status" role="status"></p>
+  <details><summary>Your firm's words</summary>
+    <p>Matters, code names and clients the checks would not know, one a line ("Teche Partners = ORG" sets the kind). Kept in this pane on this computer, never in the document. A list your firm sets up is added to these.</p>
+    <textarea id="terms" aria-label="Your firm's words" spellcheck="false"></textarea></details></div>
 <div class="card" id="found" hidden><h2>Found <span id="n"></span></h2><ul id="list"></ul>
   <p>Untick one to leave it as written. Every mention follows.</p></div>
 <div class="card" id="send" hidden><h2>Give it to the AI</h2>
