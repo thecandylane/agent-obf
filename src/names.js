@@ -1,5 +1,6 @@
-// People and organizations by rule: honorifics, known first names and surnames (US public data, data/names.json),
-// label lines ("Prepared by:", "Client:"), greetings and sign-offs, LAST, FIRST, and organization suffixes. Rules
+// People and organizations by rule: honorifics, known first names and surnames (US public data, data/names.json, and
+// Wikidata's given names, name-words.js), names in lower case, nicknames, label lines ("Prepared by:", "Client:"),
+// greetings and sign-offs, LAST, FIRST, and organization suffixes and the words company names end in. Rules
 // miss names they have no clue for (a surname alone, a name from outside the lists); the user's own word list and a
 // local model (llm.js) close that gap, and every rule leans toward replacing too much rather than too little.
 
