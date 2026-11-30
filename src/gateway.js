@@ -81,6 +81,17 @@ const SPLIT_BACK = 4; // strings before one that it is joined with, while the st
 // what a line break inside one string can cut: a number or an address, which a hard wrap breaks at a connector or a digit
 const WRAPPED = new Set(['EMAIL', 'PHONE', 'SSN', 'CARD', 'IBAN', 'ROUTING', 'ACCOUNT', 'TAX_ID', 'PASSPORT', 'LICENSE']);
 const GLUE = /[-@._/+]/;
+// a line's own markup, not part of a value: a quote's ">" (nested too), a list's "-", "*", "+", "1." or "1)", a table's
+// "|". A marker is followed by a space or the line's end, so the "-" of "-0142" stays
+const MARKER = /^\s*(?:(?:>+|[-*+\u2022|]|\d{1,9}[.)])(?=\s|$)\s*)+/;
+// the line without its markup on either side; the table's closing "|" is taken off by hand, a regular expression
+// ending in $ would be quadratic on a long run
+const unmark = (line) => {
+  const p = line.replace(MARKER, '');
+  let e = p.length;
+  while (e && (p[e - 1] === '|' || /\s/.test(p[e - 1]))) e--;
+  return p.slice(0, e).trimStart();
+};
 const RAW_TAIL = 2000; // streamed text kept unrestored, so restore can tell a placeholder inside a link
 const RAW_CAP = 16 * 1024; // a link still open after this much: the rest of the answer is not restored
 // the audit keeps a model name only when every part of it is a known word or a short version; otherwise its hash
@@ -255,7 +266,7 @@ export async function scrubBody(api, bytes, opts, find = null) {
  * by message. A job waits in a bounded queue; past its time (waiting included) its worker is ended and replaced. Both
  * answer { busy }. Workers start on demand and are unref'd, so an idle gateway's process can still end.
  */
-function scrubPool({ size, queue: maxQueue, timeout, find }) {
+export function scrubPool({ size, queue: maxQueue, timeout, find }) {
   const idle = [], waiting = [];
   let live = 0;
   const dispatch = () => {
@@ -319,13 +330,14 @@ function splits(seq, opts) {
       for (const s of scrub(x + sep + y, opts).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
   };
   // a value broken by a line break ("maria@egret-\nenergy.example", "123-45-\n6789"): the lines are joined where a break
-  // sits at a connector or between two digits, and the string scrubbed once more. ponytail: a value wrapped between two
+  // sits at a connector or between two digits, and the string scrubbed once more. Each line's quote, list or table
+  // markup is taken off first: "> 337-555-\n> 0142" is the same number. ponytail: a value wrapped between two
   // letters is not seen; joining at every break refuses numbered lists ("License\n2. Copy") and tables
   const wrapped = (t) => {
     let joined = '';
     const breaks = [];
     for (const line of t.split('\n')) {
-      const p = line.trim(), c = joined.at(-1) ?? '', d = p[0] ?? '';
+      const p = unmark(line), c = joined.at(-1) ?? '', d = p[0] ?? '';
       if (joined && (GLUE.test(c) || GLUE.test(d) || (/\d/.test(c) && /\d/.test(d)))) breaks.push(joined.length);
       else if (joined) joined += '\n';
       joined += p;
