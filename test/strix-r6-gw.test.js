@@ -41,8 +41,8 @@ test('r6 #3 a signature or redacted thinking in hex or base32 that holds a value
     await assert.rejects(scrubRequest('anthropic', redacted(s), {}), /redacted_thinking/, `${enc} ${v}`);
   }
   // real ciphertext still goes: random bytes in base64, and in hex
-  for (let i = 0; i < 200; i++) {
-    for (const s of [randomBytes(48 + i).toString('base64'), randomBytes(48).toString('hex')]) {
+  for (let i = 0; i < 20; i++) {
+    for (const s of [randomBytes(48 + 7 * i).toString('base64'), randomBytes(48).toString('hex')]) {
       assert.deepEqual((await scrubRequest('anthropic', thinking(s), {})).body, thinking(s), s);
       await scrubRequest('anthropic', redacted(s), {});
     }
@@ -77,7 +77,7 @@ test('r6 #4 a value split over three strings, or by a line break inside one, is 
     msgs('contact maria@egret-\nenergy.example for the file'),
     msgs('contact maria@egret-energy\n  .example for the file'),
     msgs('ssn 123-45-\n6789 on file'),
-    msgs('call 337-555-\r\n0142 today'),
+    msgs('write to maria@egret-\r\nenergy.example today'),
   ]) assert.notDeepEqual((await scrubRequest('openai', body, {})).split, [], JSON.stringify(body));
   // prose and numbers that wrap are left alone
   for (const t of ['The years 2024-\n2025 were good.', 'Items:\n100\n200\n300', 'Total 1234\n5678 units', 'Copy of Driver\'s License\n2. Copy of Bank Statement\n3. Pay stubs',

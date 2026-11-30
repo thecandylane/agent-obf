@@ -77,6 +77,10 @@ const HEADERS = { 'anthropic-version': /^\d{4}-\d{2}-\d{2}$/, 'anthropic-beta': 
   'openai-organization': /^[\w-]{1,128}$/, 'openai-project': /^[\w-]{1,128}$/ };
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
 const SPLIT_WINDOW = 300; // ponytail: a split value reaching further than this either side of the join is not seen
+const SPLIT_BACK = 8; // strings before one that it is joined with, while the strings between them are short
+// what a line break inside one string can cut: a number or an address, which a hard wrap breaks at a connector or a digit
+const WRAPPED = new Set(['EMAIL', 'PHONE', 'SSN', 'CARD', 'IBAN', 'ROUTING', 'ACCOUNT', 'TAX_ID', 'PASSPORT', 'LICENSE']);
+const GLUE = /[-@._/+]/;
 const RAW_TAIL = 2000; // streamed text kept unrestored, so restore can tell a placeholder inside a link
 const RAW_CAP = 16 * 1024; // a link still open after this much: the rest of the answer is not restored
 // the audit keeps a model name only when every part of it is a known word or a short version; otherwise its hash
@@ -302,8 +306,9 @@ function scrubPool({ size, queue: maxQueue, timeout, find }) {
  * neighbouring strings joined, with and without a space, as written and with the whitespace, commas, pipes and
  * semicolons at the join taken out, and return the types found across the join. The strings are the texts plus
  * every key and field sent as written (not numbers or API words); one of those sits between two texts without
- * cutting them apart, so each string also meets the last text before it. The texts are already scrubbed: a value wholly on one side is a
- * placeholder by now, so it is not found again.
+ * cutting them apart, so each string also meets the last text before it, and the strings before it while what sits
+ * between them is short ("maria@" + "ok" + "egret-energy.example"). A line break inside one string is a join too. The
+ * texts are already scrubbed: a value wholly on one side is a placeholder by now, so it is not found again.
  */
 function splits(seq, opts) {
   const out = new Set();
@@ -313,11 +318,33 @@ function splits(seq, opts) {
     for (const [x, y] of A === a && B === b ? [[a, b]] : [[a, b], [A, B]]) for (const sep of ['', ' '])
       for (const s of scrub(x + sep + y, opts).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
   };
+  // a value broken by a line break ("maria@egret-\nenergy.example", "123-45-\n6789"): the lines are joined where a break
+  // sits at a connector or between two digits, and the string scrubbed once more. ponytail: a value wrapped between two
+  // letters is not seen; joining at every break refuses numbered lists ("License\n2. Copy") and tables
+  const wrapped = (t) => {
+    let joined = '';
+    const breaks = [];
+    for (const line of t.split('\n')) {
+      const p = line.trim(), c = joined.at(-1) ?? '', d = p[0] ?? '';
+      if (joined && (GLUE.test(c) || GLUE.test(d) || (/\d/.test(c) && /\d/.test(d)))) breaks.push(joined.length);
+      else if (joined) joined += '\n';
+      joined += p;
+    }
+    if (!breaks.length) return;
+    let k = 0;
+    for (const s of scrub(joined, opts).spans) {
+      while (k < breaks.length && breaks[k] <= s.start) k++;
+      if (WRAPPED.has(s.type) && k < breaks.length && breaks[k] < s.end) out.add(s.type);
+    }
+  };
   let text = -1;
   for (let i = 0; i < seq.length; i++) {
     const b = seq[i][0].slice(0, SPLIT_WINDOW);
-    if (i > 0) seam(seq[i - 1][0].slice(-SPLIT_WINDOW), b, !seq[i - 1][1] || !seq[i][1]);
-    if (text >= 0 && text < i - 1) seam(seq[text][0].slice(-SPLIT_WINDOW), b, !seq[i][1]);
+    let j = i - 1;
+    for (let between = 0; j >= 0 && i - j <= SPLIT_BACK && between < SPLIT_WINDOW; between += seq[j--][0].length)
+      seam(seq[j][0].slice(-SPLIT_WINDOW), b, !seq[j][1] || !seq[i][1]);
+    if (text >= 0 && text <= j) seam(seq[text][0].slice(-SPLIT_WINDOW), b, !seq[i][1]);
+    if (seq[i][0].includes('\n')) wrapped(seq[i][0]);
     if (seq[i][1]) text = i;
   }
   return [...out];
