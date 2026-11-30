@@ -111,8 +111,10 @@ function aliasesOf(spans, text) {
   for (const s of spans) {
     const v = text.slice(s.start, s.end);
     if (WORDY.has(s.type) || s.source === 'model') {
-      // a part two entities share is still found everywhere, but as its own entity
-      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: s.type !== 'PRIVATE' });
+      // a part two entities share is still found everywhere, but as its own entity. A person the text names in lower
+      // case ("mike donnelly") is found in lower case too ("ask mike").
+      const caps = s.type !== 'PRIVATE' && !(s.source === 'first-name' && /^\p{Ll}/u.test(v));
+      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps });
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
       if (ac) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });

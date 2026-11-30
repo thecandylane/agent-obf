@@ -19,6 +19,19 @@ test('chat in lower case: a known first name that is not also a word, with a kno
     assert.equal(scrub(t).text, t);
 });
 
+test('lower case names that are also words, by what is around them', () => {
+  for (const [t, gone] of [
+    ['did you see the email from mike donnelly about it', 'donnelly'],
+    ['did you see the email from mike donnelly about it? ask mike', 'mike'],
+    ['mike said around 2pm', 'mike'],
+    ['my name is maria thibodeaux and i work here', 'thibodeaux'],
+    ['hi maria, can you send it', 'maria'],
+    ['cc: remy', 'remy'],
+  ]) assert.ok(!scrub(t).text.includes(gone), `${gone} survived: ${t}`);
+  assert.match(scrub('my name is maria thibodeaux and i work here').text, /\] and i work here$/);
+  for (const t of ['hey team, quick q', 'hi there, any news?', 'check the mike before the call']) assert.equal(scrub(t).text, t);
+});
+
 test('a name part inside a longer value keeps that value its own: a Slack id is not the person named elsewhere', () => {
   const r = scrub('followed up with Dave Reinhardt today. also <@U02DAVE_OKAFOR> asked about it');
   const ids = r.spans.map((s) => s.id);

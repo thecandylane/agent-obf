@@ -51,6 +51,10 @@ const NOT_FIRST = words(`new north south east west united saint st fort port lak
   send reply forward attach attached regarding re fw fwd subject cc bcc`);
 const LABEL = String.raw`(?:name|full name|legal name|from|to|cc|bcc|attn|attention|contact|signed|signature|prepared by|prepared for|reviewed by|approved by|submitted by|written by|author|owner|employee|customer|client|client name|patient|recipient|sender|beneficiary|account holder|accountholder|cardholder|applicant|borrower|lender|guarantor|witness|tenant|landlord|insured|policyholder|payee|payer|buyer|seller|vendor|counterparty|plaintiff|defendant|respondent|petitioner|interviewee|respondent name|participant|member|spouse|parent|guardian|emergency contact|manager|supervisor|analyst|economist|consultant|partner|principal|director|officer|agent|broker|representative|rep)`;
 
+// what a person does in a sentence: "Thibodeaux said", "mike asked"
+const SAID_WORDS = 'said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted';
+const SAID = new RegExp(`^(?:${SAID_WORDS})$`);
+
 const TOKEN = /[\p{L}][\p{L}'’.-]*/gu;
 const isCap = (t) => /^\p{Lu}/u.test(t);
 const bare = (t) => t.replace(/['’]s$/i, '').replace(/[.'’-]+$/, '').toLowerCase();
@@ -76,8 +80,6 @@ export function detectNames(f, on, spanOf) {
   const loud = shouting(toks);
   const isFirst = (t) => LISTS.first.has(bare(t));
   const isLast = (t) => LISTS.last.has(bare(t)) || (/-/.test(t) && bare(t).split('-').some((p) => LISTS.last.has(p)));
-  // a first name in lower case: letters only (a possessive allowed), not a word, not part of an address or a path
-  const lowerName = (t) => /^\p{Ll}+(?:['’]s)?$/u.test(t) && t.length > 2 && LISTS.first.has(bare(t)) && !WORDISH.has(bare(t)) && !AMBIGUOUS.has(bare(t));
   const capish = (t) => isCap(t) && !NOT_FIRST.has(bare(t));
   const push = (type, i, j, rule) => {
     const [start, end] = spanOf(f, toks[i].a, toks[j].b - (/[.]$/.test(toks[j].t) && !initial(toks[j].t) ? 1 : 0));
@@ -121,14 +123,19 @@ export function detectNames(f, on, spanOf) {
       continue;
     }
 
-    // chat is often all lower case: "greg said", "loop in sam and marcus". A known first name that is not also a word
-    // counts there, with a known surname right after it ("kate russo").
-    if (lowerName(t)) {
+    // chat is often all lower case: "greg said", "loop in sam and marcus". There a known first name counts when it is
+    // not also a word. One that is a word ("mike", "jordan") counts before a known surname that is not ("mike
+    // donnelly") or before "said" and the like ("mike said"). A known surname right after joins it ("kate russo").
+    if (/^\p{Ll}+(?:['’]s)?$/u.test(t) && lc.length > 2 && LISTS.first.has(lc)) {
       const n = toks[i + 1];
-      const j = n && joined(i, i + 1) && /^\p{Ll}+$/u.test(n.t) && LISTS.last.has(n.t) && !WORDISH.has(n.t) && !AMBIGUOUS.has(n.t) ? i + 1 : i;
-      push('PERSON', i, j, 'first-name');
-      i = j;
-      continue;
+      const close = n && joined(i, i + 1) && !/['’]s$/.test(t);
+      const surname = close && /^\p{Ll}+$/u.test(n.t) && LISTS.last.has(n.t) && !WORDISH.has(n.t) && !AMBIGUOUS.has(n.t);
+      const plain = !WORDISH.has(lc) && !AMBIGUOUS.has(lc);
+      if (plain || surname || (close && SAID.test(n.t) && !AMBIGUOUS.has(lc))) {
+        push('PERSON', i, surname ? i + 1 : i, 'first-name');
+        if (surname) i++;
+        continue;
+      }
     }
     if (!isCap(t) || NOT_FIRST.has(lc)) continue;
 
@@ -204,8 +211,10 @@ export function detectNames(f, on, spanOf) {
     new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})`, 'dgiu'),
     /(?:^|[\n.!?]\s*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
     // "Thibodeaux said": a known surname alone, as the one who said or did something (Mr. and Ms. are caught above)
-    /(?<![\p{L}'’.-])(?<v>[\p{Lu}][\p{Ll}'’][\p{L}'’-]*)(?=[ \t]+(?:said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted)\b)/dgu,
+    new RegExp(String.raw`(?<![\p{L}'’.-])(?<v>[\p{Lu}][\p{Ll}'’][\p{L}'’-]*)(?=[ \t]+(?:${SAID_WORDS})\b)`, 'dgu'),
     /(?:sincerely|regards|best|best regards|kind regards|warm regards|warmly|thanks|thank you|cheers|respectfully|yours truly|cordially)[ \t]*,?[ \t]*\n+[ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+[\p{Lu}][\p{L}'’.-]*){0,3})[ \t]*(?=\n|$)/dgiu,
+    // "my name is Maria Thibodeaux", "a client named Remy"
+    /(?<![\p{L}])(?:[Nn]ame[ \t]+is|[Nn]ame['’]s)[ \t]+(?<v>\p{L}[\p{L}'’-]+(?:[ \t]+\p{L}[\p{L}'’-]+){0,2})/dgu,
   ];
   for (const re of after) {
     for (const m of f.folded.matchAll(re)) {
@@ -216,6 +225,17 @@ export function detectNames(f, on, spanOf) {
       if (title && HONORIFIC.has(title[1].toLowerCase())) [a, v] = [a + title[0].length, v.slice(title[0].length)];
       if (!v.trim() || HONORIFIC.has(v.trim().replace(/\.$/, '').toLowerCase())) continue; // a title alone names no one
       if (NOT_FIRST.has(bare(v.split(/\s+/)[0]))) continue;
+      if (re === after[4] && /^\p{Lu}/u.test(v)) { v = v.match(/^\p{Lu}[\p{L}'’-]*(?:[ \t]+\p{Lu}[\p{L}'’-]*)*/u)[0]; b = a + v.length; }
+      // in lower case ("hi team", "hey there") only a known name counts: "hi maria", "cc: remy"; the words after it
+      // count while they are surnames and not words ("my name is maria thibodeaux and i ...")
+      if (/^\p{Ll}/u.test(v)) {
+        const ws = v.split(/([ \t]+)/);
+        if (!isFirst(ws[0]) && !isLast(ws[0])) continue;
+        let k = 2;
+        while (k < ws.length && /^\p{Ll}/u.test(ws[k]) && isLast(ws[k]) && !WORDISH.has(bare(ws[k])) && !AMBIGUOUS.has(bare(ws[k]))) k += 2;
+        v = ws.slice(0, k - 1).join('');
+        b = a + v.length;
+      }
       if (re === after[2] && !isLast(v)) continue; // the "said" rule needs a known surname
       const last = bare(v.split(/\s+/).pop());
       const type = ORG_SUFFIX.has(last) ? 'ORG' : 'PERSON';

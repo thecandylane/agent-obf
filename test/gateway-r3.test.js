@@ -54,7 +54,8 @@ test('#6 the last check folds invisible and look-alike characters before compari
   assert.equal(leaks({ m: 'Later [PERSON_1] emailed.' }, key), false);
   const { url } = await serve({});
   const n = seen.length;
-  const r = await post(url, '/v1/chat/completions', { model: 'm', messages: [{ role: 'user', content: 'Maria Thibodeaux called about the invoice. Later maria​ thibodeaux emailed.' }] });
+  // split over a line, which the name rules do not join, so only the last check can find it
+  const r = await post(url, '/v1/chat/completions', { model: 'm', messages: [{ role: 'user', content: 'Maria Thibodeaux called about the invoice. Later maria​\nthibodeaux emailed.' }] });
   assert.equal(r.status, 500);
   assert.equal(seen.length, n);
 });
