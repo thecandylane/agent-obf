@@ -53,6 +53,10 @@ with sync_playwright() as p:
     assert [g['type'] for g in got] == ['agent-obf:ready', 'agent-obf:scrubbed'] and not any('Thibodeaux' in json.dumps(g) for g in got)
     assert fr.locator('#policy').is_disabled() and fr.locator('#policy').input_value() == 'block'
     print('host received:', [g['type'] for g in got], '| key leaked to host?', any('Thibodeaux' in json.dumps(g) for g in got))
+    # r7 #13: the host gets the file name scrubbed like the text, with its extension
+    sent_name = [g for g in got if g['type'] == 'agent-obf:scrubbed'][0]['name']
+    assert sent_name == '[PERSON_1] memo.txt', sent_name
+    print('r7 #13 name posted to the host:', sent_name)
     print('scrubbed text:', [g for g in got if g['type'] == 'agent-obf:scrubbed'][0]['text'][:90])
     print('embed requests outside the two origins:', [u for u in reqs if '127.0.0.1:41' not in u])
     # 3. a page that is not on the build's list of hosts frames it and names itself: no channel either way

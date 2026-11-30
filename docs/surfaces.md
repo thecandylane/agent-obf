@@ -146,6 +146,6 @@ The review page runs as a sandboxed iframe in a host app.
   it), so no other site can frame it at all.
 - **Inbound** (`postMessage`): `agent-obf:load` (text) and `agent-obf:answer`. `?policy=block&lock=1` fixes
   the policy.
-- **Outbound:** `agent-obf:ready` and `agent-obf:scrubbed` (the scrubbed text). Restored text is shown in the frame
+- **Outbound:** `agent-obf:ready` and `agent-obf:scrubbed` (the scrubbed text, and the file name scrubbed the same way). Restored text is shown in the frame
   and never posted out.
 - The key stays in the frame's memory and is never posted out.

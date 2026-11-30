@@ -425,7 +425,8 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   };
   $('copy').onclick = async () => {
     const b = $('copy'); const was = b.textContent;
-    post({ type: 'agent-obf:scrubbed', name: NAME, text: sent.text, counts: sent.counts });
+    // the host gets the name scrubbed like the text; a short extension (.txt, .docx) is kept so it can still type the file
+    post({ type: 'agent-obf:scrubbed', name: base() + (NAME.match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? ''), text: sent.text, counts: sent.counts });
     try { await navigator.clipboard.writeText(sent.text); b.textContent = 'Copied'; }
     catch { b.textContent = parent ? 'Sent to the app' : 'Copy blocked here'; }
     setTimeout(() => { b.textContent = was; }, 1600);
