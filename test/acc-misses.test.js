@@ -107,5 +107,9 @@ test('the lower case name rule stays linear', () => {
   fast('Camille Dubois Camille Dubois (Cam'.repeat(6000));
   fast('a | b | 1\n'.repeat(20000));
   fast('1 Aa Bb Cc '.repeat(20000));
+  // blank lines were quadratic in the greeting rule before this branch
+  fast('\n\n'.repeat(100000));
+  fast('\n \n Ray Ray'.repeat(20000));
+  for (const t of ['name is '.repeat(25000), 'Hi Aa, Bb, '.repeat(18000), "x. mike's ".repeat(20000), 'Aa A. '.repeat(30000)]) fast(t);
   fast('a | Employee ID |' + ' x |'.repeat(50000));
 });
