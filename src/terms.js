@@ -42,22 +42,30 @@ const keyOf = (s, fold) => pieces(fold(s)).map((p) => p.w).join('');
  */
 export function termMatcher(list, fold, { anySep = false } = {}) {
   const loose = /^[^\p{L}\p{N}]{0,3}$/u, strict = /^[\s._'’&/-]{0,3}$/u;
-  const gap = anySep || list.some((t) => t.anySep) ? loose : strict;
+  let gap = anySep ? loose : strict;
   const map = new Map(); // key → the item
   let longest = 0;
-  for (const item of list) {
-    const k = keyOf(item.word, fold);
-    if (k.length < 2) continue;
-    if (!map.has(k) || (item.anySep && !map.get(k).anySep)) map.set(k, item);
-    longest = Math.max(longest, k.length);
-  }
-  const inner = [...map.keys()].filter((k) => k.length >= INNER_MIN);
   // the lengths the glued search tries at each position: a Map lookup per (position, length), not a scan per term,
   // so thousands of terms (a long document's names) stay cheap
-  const innerSet = new Set(inner);
-  const innerLengths = [...new Set(inner.map((k) => k.length))].sort((a, b) => a - b);
+  const innerSet = new Set();
+  let innerLengths = [];
+  // more words, as if they had been at the end of the list: a session's matcher grows with it instead of being built again
+  const add = (more) => {
+    for (const item of more) {
+      if (item.anySep) gap = loose;
+      const k = keyOf(item.word, fold);
+      if (k.length < 2) continue;
+      if (!map.has(k) || (item.anySep && !map.get(k).anySep)) map.set(k, item);
+      longest = Math.max(longest, k.length);
+      if (k.length >= INNER_MIN && !innerSet.has(k)) {
+        innerSet.add(k);
+        if (!innerLengths.includes(k.length)) innerLengths = [...innerLengths, k.length].sort((a, b) => a - b);
+      }
+    }
+  };
+  add(list);
 
-  return function find(f, spanOf) {
+  function find(f, spanOf) {
     if (!map.size) return [];
     const ps = pieces(f);
     const out = [];
@@ -83,7 +91,7 @@ export function termMatcher(list, fold, { anySep = false } = {}) {
       }
     }
     // glued inside a longer run of letters and digits: techeconsulting.example, MyTecheReport
-    if (inner.length) {
+    if (innerSet.size) {
       for (const m of f.folded.matchAll(/[\p{L}\p{N}]+/gu)) {
         const low = m[0].toLowerCase();
         if (low.length < INNER_MIN) continue;
@@ -97,7 +105,8 @@ export function termMatcher(list, fold, { anySep = false } = {}) {
       }
     }
     return out;
-  };
+  }
+  return Object.assign(find, { add, has: (word) => map.has(keyOf(word, fold)) });
 }
 
 /** The user's word list from text: one a line, `# comment`, and an optional type after `=` ("Teche Consulting = ORG"). */

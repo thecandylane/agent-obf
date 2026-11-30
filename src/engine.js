@@ -142,20 +142,116 @@ function aliasesOf(spans, text) {
 }
 
 /** Spans for a list of { word, type, entity, capsOnly }: capsOnly ones count only where the text writes them capitalized. */
-function findWords(f, list, opts) {
-  const out = termMatcher(list, fold, opts)(f, span);
+const findWords = (f, list, opts) => words(list, opts).find(f);
+// the same as a matcher that can grow: add(more) puts more words in, find(f) finds every word added so far
+function words(list, opts) {
+  const m = termMatcher([], fold, opts);
   // word → entity → its item (a find per hit was quadratic on long documents). Nested, not one joined key: an entity
   // can be a whole long value, and a joined key copies and hashes it again for every hit.
   const items = new Map();
-  for (const x of list) { let m = items.get(x.word); if (!m) items.set(x.word, (m = new Map())); if (!m.has(x.entity)) m.set(x.entity, x); }
-  return out.filter((h) => {
-    const item = items.get(h.word)?.get(h.entity);
-    const raw = f.text.slice(h.start, h.end);
-    if (item?.exact) return raw === item.word;
-    if ((item?.type === 'PERSON' || item?.source === 'alias') && beforePlace(f.text, h.end)) return false;
-    return !item?.capsOnly || /^\p{Lu}/u.test(raw);
-  });
+  const add = (more) => {
+    m.add(more);
+    for (const x of more) { let e = items.get(x.word); if (!e) items.set(x.word, (e = new Map())); if (!e.has(x.entity)) e.set(x.entity, x); }
+  };
+  add(list);
+  return { add, has: m.has, find: (f) => m(f, span).filter((h) => wordHit(f, h, items.get(h.word)?.get(h.entity))) };
 }
+const wordHit = (f, h, item) => {
+  const raw = f.text.slice(h.start, h.end);
+  if (item?.exact) return raw === item.word;
+  if ((item?.type === 'PERSON' || item?.source === 'alias') && beforePlace(f.text, h.end)) return false;
+  return !item?.capsOnly || /^\p{Lu}/u.test(raw);
+};
+
+// A session's entities and what is found with them (its names, the parts of its names, the leak gate's words and
+// numbers), kept on the session object a scrub returns. The next scrub of that session grows them by what it finds,
+// so a scrub costs its own text, not the whole session again; any older session's are built again from its list.
+const STATE = Symbol('session state'), SEQ = Symbol('session seq');
+function stateOf(session) {
+  const old = session?.[STATE];
+  if (old && session[SEQ] === old.seq) return old;
+  const st = { seq: 0, ents: new Map(), byId: new Map(), counter: {}, names: termMatcher([], fold), parts: new Map(),
+    partWords: termMatcher([], fold), multi: new Set(), gate: null };
+  for (const e of session?.entities ?? []) { const x = st.ents.get(e.key) ?? entity(st, e.key, e.type, e.id); for (const v of e.values) value(st, x, v); }
+  mark(session, st);
+  return st;
+}
+const mark = (session, st) => {
+  if (!session || typeof session !== 'object' || !Object.isExtensible(session)) return;
+  Object.defineProperty(session, STATE, { value: st, writable: true, configurable: true });
+  Object.defineProperty(session, SEQ, { value: st.seq, writable: true, configurable: true });
+};
+function entity(st, key, type, id) {
+  const e = { id, type, key, values: new Map(), seq: ++st.seq }; // values: value → when it was added
+  st.ents.set(key, e); st.byId.set(id, e);
+  const n = /_(\d+)$/.exec(id);
+  if (n) st.counter[type] = Math.max(st.counter[type] ?? 0, +n[1]);
+  st.gate?.ids.add(id);
+  return e;
+}
+function value(st, e, v) {
+  if (e.values.has(v)) return;
+  e.values.set(v, ++st.seq);
+  if (WORDY.has(e.type)) {
+    if (v.trim().length >= 2) st.names.add([{ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }]);
+    if (wordCount(v) >= 2) st.multi.add(e);
+    // a part is the entity's while no other entity has it
+    for (const p of nameParts(v)) {
+      if (!st.parts.has(p)) { st.parts.set(p, e); st.partWords.add([{ word: p, entity: p }]); } else if (st.parts.get(p) !== e) st.parts.set(p, null);
+    }
+  }
+  if (st.gate) gateAdd(st.gate, e, v);
+}
+// the parts of a session's earlier names ("Maria", "Thibodeaux"), each only if one earlier entity has it
+function sessionParts(f, st) {
+  const out = [];
+  for (const h of st.partWords(f, span)) {
+    const e = st.parts.get(h.word);
+    if (!e) continue;
+    const item = { word: h.word, type: e.type, capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !(st.multi.has(e) && !isOrdinaryWord(h.word)) };
+    if (wordHit(f, h, item)) out.push({ ...h, type: e.type, entity: e.key, source: 'session' });
+  }
+  return out;
+}
+// what the leak gate looks for: every value but those kept, its name parts and forms, and its digits
+function gateOf(st, keep, keepRef) {
+  if (st.gate && st.gate.keepRef === keepRef) return st.gate;
+  const g = st.gate = { keepRef, keep, words: words([], { anySep: true }), byDigits: new Map(), lengths: [], ids: new Set() };
+  for (const e of st.ents.values()) { g.ids.add(e.id); for (const v of e.values.keys()) gateAdd(g, e, v); }
+  return g;
+}
+function gateAdd(g, e, v) {
+  if (!g.keep.has(v)) {
+    // a word only counts where it is written capitalized, unless the user listed it or it is a username. A value of
+    // two or more words counts in any case and with any separator (maria-thibodeaux.docx, cocodrie_holdings), as do
+    // its forms: without its legal form, and first and last name either way round. One word still needs its
+    // capital: it may be a common word.
+    const parts = WORDY.has(e.type) ? nameParts(v) : [];
+    const bare = v.replace(LEGAL_FORM, '');
+    const multi = bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean).length >= 2;
+    const needles = [{ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !multi }];
+    for (const p of parts) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' && !(multi && !isOrdinaryWord(p)) });
+    if (multi && WORDY.has(e.type)) {
+      const forms = parts.length >= 2 ? [bare, parts.join(' '), `${parts[0]} ${parts.at(-1)}`, `${parts.at(-1)} ${parts[0]}`] : [bare];
+      for (const w of forms) needles.push({ word: w, type: e.type, entity: e.key, capsOnly: false });
+    }
+    g.words.add(needles);
+  }
+  if (!NUMERIC.has(e.type) && e.type !== 'DOB' && e.type !== 'ADDRESS') return;
+  const d = digitsOf(v);
+  if (d.length < 6) return;
+  g.byDigits.set(d, e);
+  if (!g.lengths.includes(d.length)) g.lengths = [...g.lengths, d.length].sort((a, b) => a - b);
+}
+const snapshot = (st, at) => {
+  const list = [];
+  for (const e of st.ents.values()) if (e.seq <= at) {
+    const values = [];
+    for (const [v, s] of e.values) if (s <= at) values.push(v);
+    list.push({ id: e.id, type: e.type, key: e.key, values });
+  }
+  return list;
+};
 
 /**
  * Scrub a text. Options:
@@ -164,6 +260,7 @@ function findWords(f, list, opts) {
  *   found: more values to replace, [{ text, type }] (a local model's findings, llm.js)
  *   keep: canonical keys or exact values the user chose to leave in
  *   session: the `session` a previous scrub returned, so placeholders stay the same across a session's documents
+ *   spansOnly: only find the values; returns { spans } and leaves the session as it was
  *   strict: also hide every word that may be a name and is not an ordinary English word (names.js detectStrict):
  *     close to every name, at the cost of hiding more words that are not names
  * Returns { text, spans, entities, key, gate, residual, counts, session }.
@@ -233,6 +330,7 @@ function encodedSpans(text, opts) {
 export function scrub(text, opts = {}) {
   const on = Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, opts.categories?.[k] ?? v.on]));
   const keep = new Set(opts.keep ?? []);
+  const st = stateOf(opts.session);
   const terms = Array.isArray(opts.terms) ? opts.terms : parseTermList(opts.terms);
   const f = deepFold(text, { markup: true });
 
@@ -249,8 +347,7 @@ export function scrub(text, opts = {}) {
     ...termMatcher(terms.map((t) => ({ ...t, type: typeOf(t.type), source: 'term', category: 'terms' })), fold)(f, span),
     ...(on.names ? termMatcher(transcriptSpeakers(text).map((word) => ({ word, type: 'PERSON', source: 'speaker', category: 'names' })), fold)(f, span) : []),
     // a session's earlier documents: the same person or company keeps the same placeholder in every file
-    ...termMatcher((opts.session?.entities ?? []).filter((e) => WORDY.has(e.type)).flatMap((e) => e.values
-      .filter((v) => v.trim().length >= 2).map((v) => ({ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }))), fold)(f, span),
+    ...st.names(f, span),
     ...termMatcher((opts.found ?? []).filter((x) => x?.text && x.text.trim().length >= 2)
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
     ...encodedSpans(text, opts),
@@ -259,14 +356,7 @@ export function scrub(text, opts = {}) {
   ];
   for (const s of spans) s.entity ??= canonical(s.type, s.name ?? text.slice(s.start, s.end)); // a nickname's `name` is the full name
 
-  // the parts of a session's earlier names ("Maria", "Thibodeaux"), each only if one earlier entity has it
-  const sessionParts = new Map(), multi = new Set();
-  for (const e of opts.session?.entities ?? []) if (WORDY.has(e.type)) {
-    if (e.values.some((v) => wordCount(v) >= 2)) multi.add(e);
-    for (const p of new Set(e.values.flatMap((v) => nameParts(v)))) sessionParts.set(p, sessionParts.has(p) ? null : e);
-  }
-  spans = spans.concat(findWords(f, [...sessionParts].filter(([, e]) => e).map(([p, e]) => ({ word: p, type: e.type, entity: e.key, source: 'session',
-    capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !(multi.has(e) && !isOrdinaryWord(p)) }))));
+  spans = spans.concat(sessionParts(f, st));
 
   // aliases: the parts of every name, the name in every email address and domain, acronyms
   const aliases = aliasesOf(spans, text);
@@ -276,20 +366,15 @@ export function scrub(text, opts = {}) {
   linkMentions(spans, text);
   spans = spans.filter((s) => !keep.has(s.entity) && !keep.has(text.slice(s.start, s.end)));
 
-  const entities = new Map(); // canonical key → { id, type, values }
-  const counter = {};
-  for (const e of opts.session?.entities ?? []) {
-    entities.set(e.key, { id: e.id, type: e.type, key: e.key, values: new Set(e.values) });
-    counter[e.type] = Math.max(counter[e.type] ?? 0, +/_(\d+)$/.exec(e.id)[1]);
+  // spans only (a check that reads where values are and keeps nothing): the session is left as it was
+  if (opts.spansOnly) {
+    return { spans: spans.map(({ start, end, type, entity: k, sources, category }) => ({ start, end, type, id: st.ents.get(k)?.id ?? k,
+      text: text.slice(start, end), category, sources: [...sources] })) };
   }
+
   const idFor = (s) => {
-    let e = entities.get(s.entity);
-    if (!e) {
-      counter[s.type] = (counter[s.type] ?? 0) + 1;
-      e = { id: `${s.type}_${counter[s.type]}`, type: s.type, values: new Set(), key: s.entity };
-      entities.set(s.entity, e);
-    }
-    e.values.add(text.slice(s.start, s.end));
+    const e = st.ents.get(s.entity) ?? entity(st, s.entity, s.type, `${s.type}_${(st.counter[s.type] ?? 0) + 1}`);
+    value(st, e, text.slice(s.start, s.end));
     return e.id;
   };
   let out = '';
@@ -304,8 +389,9 @@ export function scrub(text, opts = {}) {
 
   // the leak gate: look for every value again in the output, through the same folding, and replace what survived
   const gate = [];
+  const g = gateOf(st, keep, opts.keep);
   for (let round = 0; round < 3; round++) {
-    const fixed = leakPass(out, entities, aliases, keep);
+    const fixed = leakPass(out, st, g, aliases);
     if (!fixed.hits.length) break;
     for (const h of fixed.hits) gate.push(h);
     out = fixed.text;
@@ -318,22 +404,29 @@ export function scrub(text, opts = {}) {
     .map((s) => ({ type: s.type, text: blank.slice(s.start, s.end) }))
     .filter((r) => r.text.trim() && !keep.has(r.text));
 
-  const list = [...entities.values()].map((e) => ({ id: e.id, type: e.type, key: e.key, values: [...e.values] }));
   const counts = {};
-  const here = new Set(spans.map((s) => s.id));
-  for (const e of list) if (here.has(e.id)) counts[e.type] = (counts[e.type] ?? 0) + 1;
+  for (const id of new Set(spans.map((s) => s.id))) { const t = st.byId.get(id).type; counts[t] = (counts[t] ?? 0) + 1; }
+  // the entities, the key and the session as of this scrub, built when read: a caller that scrubs many texts of one
+  // session reads them once, at the end
+  const seq = st.seq;
+  let list, map;
+  const now = () => (list ??= snapshot(st, seq));
+  const session = { get entities() { return now(); } };
+  mark(session, st);
   return {
     text: out,
     spans: spans.map(({ start, end, type, id, text: t, sources, category }) => ({ start, end, type, id, text: t, category, sources: [...sources] })),
-    entities: list,
+    get entities() { return now(); },
     // each placeholder restores to its fullest form: "Maria Thibodeaux", not "Maria's" or "Maria"; a sentence's
     // full stop stays with the sentence ("Egret Energy LLC." restores as "Egret Energy LLC")
-    key: { version: 1, map: Object.fromEntries(list.map((e) => [e.id, e.values.map((v) => v.replace(/['’]s$/, '').replace(/(?<=\w{2})\.$/, '')).sort((a, b) => b.length - a.length)[0]])) },
+    get key() {
+      return (map ??= { version: 1, map: Object.fromEntries(now().map((e) => [e.id, e.values.map((v) => v.replace(/['’]s$/, '').replace(/(?<=\w{2})\.$/, '')).sort((a, b) => b.length - a.length)[0]])) });
+    },
     gate,
     residual,
     counts,
     // pass this back as opts.session for the next document of the same session
-    session: { entities: list },
+    session,
   };
 }
 
@@ -341,43 +434,23 @@ export function scrub(text, opts = {}) {
  * What of a scrub's entities (result.entities) is still in a text, found as the leak gate finds it: folded, so another
  * case, width, look-alike letter, invisible mark or separator (TechePartners, TECHE PARTNERS) still counts.
  */
-export const leaksIn = (text, entities) => leakPass(text, new Map(entities.map((e, i) => [i, { ...e, key: i }])), [], new Set()).hits;
+export const leaksIn = (text, entities) => {
+  const st = stateOf({ entities: entities.map((e, i) => ({ ...e, key: i })) });
+  return leakPass(text, st, gateOf(st, new Set()), []).hits;
+};
 
 /** One pass of the leak gate: every entity's values, name parts and numbers looked for in the text. */
-function leakPass(out, entities, aliases, keep) {
+function leakPass(out, st, g, aliases) {
   const f = deepFold(out, { markup: true });
-  const needles = [];
-  for (const e of entities.values()) {
-    for (const v of e.values) {
-      if (keep.has(v)) continue;
-      // a word only counts where it is written capitalized, unless the user listed it or it is a username. A value of
-      // two or more words counts in any case and with any separator (maria-thibodeaux.docx, cocodrie_holdings), as do
-      // its forms: without its legal form, and first and last name either way round. One word still needs its
-      // capital: it may be a common word.
-      const parts = WORDY.has(e.type) ? nameParts(v) : [];
-      const bare = v.replace(LEGAL_FORM, '');
-      const multi = bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean).length >= 2;
-      needles.push({ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !multi });
-      for (const p of parts) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' && !(multi && !isOrdinaryWord(p)) });
-      if (multi && WORDY.has(e.type)) {
-        const forms = parts.length >= 2 ? [bare, parts.join(' '), `${parts[0]} ${parts.at(-1)}`, `${parts.at(-1)} ${parts[0]}`] : [bare];
-        for (const w of forms) needles.push({ word: w, type: e.type, entity: e.key, capsOnly: false });
-      }
-    }
-  }
-  for (const a of aliases) if (entities.has(a.entity)) needles.push(a);
-  let hits = findWords(f, needles, { anySep: true });
+  let hits = g.words.find(f);
+  // an alias whose word is already a value's is that value's, as one list of words would have it
+  const more = aliases.filter((a) => st.ents.has(a.entity) && !g.words.has(a.word));
+  if (more.length) hits = hits.concat(findWords(f, more, { anySep: true }));
   // numbers: the same digits with any spacing or punctuation between them. One scan of the text's digit runs, then
   // a substring search per value in each run, so the work stays linear in the text (a regex per value was not).
-  const nums = [];
-  for (const e of entities.values()) {
-    if (!NUMERIC.has(e.type) && e.type !== 'DOB' && e.type !== 'ADDRESS') continue;
-    for (const v of e.values) { const d = digitsOf(v); if (d.length >= 6) nums.push([d, e]); }
-  }
   // looked up by digits at each position and length: a scan per value was quadratic on long documents
-  const byDigits = new Map(nums.map(([d, e]) => [d, e]));
-  const numLengths = [...new Set(nums.map(([d]) => d.length))].sort((a, b) => a - b);
-  if (nums.length) {
+  const { byDigits, lengths: numLengths } = g;
+  if (byDigits.size) {
     const fd = digitFold(f); // its own maps: a look-alike outside the BMP is two units read as one digit
     // a run is digits with anything but letters between them: 4,471,920,385, 123;45;6789, [337] 555 0142
     for (const m of fd.folded.matchAll(/\d(?:[^\p{L}\p{N}]*\d)*/gu)) {
@@ -399,7 +472,7 @@ function leakPass(out, entities, aliases, keep) {
     }
   }
   // never inside a placeholder this scrub wrote. Text of the same shape the input brought ([X_4471920385]) is text
-  const ids = new Set([...entities.values()].map((e) => e.id));
+  const ids = g.ids;
   const holes = [...out.matchAll(PLACEHOLDER)].filter((m) => ids.has(`${m[1]}_${m[2]}`)).map((m) => [m.index, m.index + m[0].length]);
   hits = hits.filter((h) => !holes.some(([a, b]) => h.start < b && h.end > a));
   if (!hits.length) return { text: out, hits: [] };
@@ -407,7 +480,7 @@ function leakPass(out, entities, aliases, keep) {
   let text = '';
   let at = 0;
   for (const h of merged) {
-    const e = entities.get(h.entity);
+    const e = st.ents.get(h.entity);
     text += out.slice(at, h.start) + `[${e ? e.id : 'PRIVATE_0'}]`;
     at = h.end;
   }

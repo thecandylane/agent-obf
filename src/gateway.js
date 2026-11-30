@@ -122,13 +122,14 @@ const around = (t, spans, i) => {
 const isValue = (s) => s.type !== 'SECRET' || s.sources.includes('encoded');
 // does the rules' scrub find a value in t? strong: only a value backed by more than thin evidence, since a random id
 // has CamelCase runs
-const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => isValue(s) && !thin.includes(s.id)); };
+const holdsValue = (t, opts, strong) => { const r = scrub(t, { ...opts, spansOnly: true }); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => isValue(s) && !thin.includes(s.id)); };
 
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
   // the APIs take an object: anything else has no fields to walk, and a string's entries are its characters, one each
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('the request body is not a JSON object, so the request was not sent');
-  let session, key = { version: 1, map: {} }, gate = 0;
+  // last: the last scrub whose session goes on; its key is read once, at the end (reading it costs the whole session)
+  let session, last, gate = 0;
   const near = new Map(); // each thin value's first mention, for the reviewer: { context, at }
   const seq = []; // every string sent but numbers ("10" + "Dr. ..." is an address), in order, [text, is it one of the texts]
   const weak = new Set(), counts = {};
@@ -139,7 +140,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     const found = find && !quick ? await find(t) : [];
     if (found.failed?.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
     const r = scrub(t, { ...opts, session, found });
-    session = r.session; key = r.key; gate += r.gate.length;
+    session = r.session; last = r; gate += r.gate.length;
     if (!number && !(quick && API_WORD.test(r.text))) seq.push([r.text, !quick]);
     const fresh = new Set(weakIds(r).filter((id) => !weak.has(id)));
     for (const id of fresh) weak.add(id);
@@ -178,11 +179,13 @@ export async function scrubRequest(api, body, opts, find = null) {
     if (k === 'signature') cipher('signature', v);
     else {
       if (NUMBER_IN_ID.test(v)) throw new Error(`a "${k}" field holds a number, so the request was not sent`);
-      const r = scrub(v, { ...opts, session });
+      // looked at first without keeping anything: a scrub that keeps what it finds is only for a value that stays
+      let r = scrub(v, { ...opts, session, spansOnly: true });
+      if (r.spans.some(isValue)) r = scrub(v, { ...opts, session });
       const thin = weakIds(r), found = r.spans.filter(isValue);
       if (found.some((s) => !thin.includes(s.id))) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
       if (found.length) {
-        session = r.session; key = r.key;
+        session = r.session; last = r;
         for (const s of found) {
           weak.add(s.id); asWritten.add(s.id); counts[s.type] = (counts[s.type] ?? 0) + 1;
           // the reviewer sees where it was
@@ -203,7 +206,7 @@ export async function scrubRequest(api, body, opts, find = null) {
   const cipher = (what, v) => {
     if (typeof v !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(v)) throw new Error(`a ${what} is not base64, so the request was not sent`);
     // hex and base32 are base64 characters too, and read as base64 they are not text: the rules read every encoding
-    if (scrub(v, { ...opts, session }).spans.some((s) => s.sources.includes('encoded'))) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
+    if (scrub(v, { ...opts, session, spansOnly: true }).spans.some((s) => s.sources.includes('encoded'))) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
     const bytes = Buffer.from(v, 'base64');
     for (const enc of ['utf-8', 'utf-16le', 'utf-16be']) {
       let t; try { t = new TextDecoder(enc, { fatal: true }).decode(bytes); } catch { continue; }
@@ -242,6 +245,7 @@ export async function scrubRequest(api, body, opts, find = null) {
   const message = (m) => m && typeof m === 'object' && !Array.isArray(m) ? fields(m, { content, name: (v) => walk(v) }) : walk(m);
   const messages = async (ms) => { if (!Array.isArray(ms)) return walk(ms); const o = []; for (const m of ms) o.push(await message(m)); return o; };
   const out = await fields(body, { system: content, messages });
+  const key = last ? last.key : { version: 1, map: {} };
   return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, near, split: splits(seq, { ...opts, session }, key) };
 }
 
@@ -351,7 +355,7 @@ function splits(seq, opts, key) {
   const seam = (a, b, token) => {
     const A = a.replace(/[\s,|;]+$/, ''), B = b.replace(/^[\s,|;]+/, '');
     for (const [x, y] of A === a && B === b ? [[a, b]] : [[a, b], [A, B]]) for (const sep of twoWords(x, y) ? [' '] : ['', ' '])
-      for (const s of scrub(x + sep + y, opts).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
+      for (const s of scrub(x + sep + y, { ...opts, spansOnly: true }).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
   };
   // a value broken by a line break ("maria@egret-\nenergy.example", "123-45-\n6789"): the lines are joined where a break
   // sits at a connector or between two digits, and the string scrubbed once more. Each line's quote, list or table
@@ -368,7 +372,7 @@ function splits(seq, opts, key) {
     }
     if (!breaks.length) return;
     let k = 0;
-    for (const s of scrub(joined, opts).spans) {
+    for (const s of scrub(joined, { ...opts, spansOnly: true }).spans) {
       while (k < breaks.length && breaks[k] <= s.start) k++;
       if (WRAPPED.has(s.type) && k < breaks.length && breaks[k] < s.end) out.add(s.type);
     }
