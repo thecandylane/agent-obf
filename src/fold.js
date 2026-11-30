@@ -125,16 +125,34 @@ export function span(f, a, b) {
 export const key = (s) => fold(s).folded.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
 // In a number, letters drawn like digits read as those digits: ЗЗ7-555-0142, l23-45-6789, 447l92O385. Only a run
-// that is mostly digits already counts, so words are left alone. Same length as the fold, so spans map one to one.
+// that is mostly digits already counts, so words are left alone. Takes a fold and returns one: a look-alike outside the
+// BMP is two UTF-16 units read as one digit, so the maps are rebuilt with the text (spans from a shifted text missed
+// the end of the number).
 const ASCII_DIGIT_LIKE = { O: '0', o: '0', I: '1', l: '1', '|': '1', B: '8' };
 const UNIT = `[0-9OoIlB|${[...LOOKS_LIKE_DIGIT.keys()].map((c) => String.fromCodePoint(c).replace(/[\\\]^-]/g, '\\$&')).join('')}]`;
 const NUMBERISH = new RegExp(`(?<![\\p{L}\\p{N}])${UNIT}(?:[\\s.()\\/_-]{0,2}${UNIT}){5,}(?![\\p{L}\\p{N}])`, 'gu');
-export function digitFold(folded) {
-  return folded.replace(NUMBERISH, (run) => {
+export function digitFold(f) {
+  const from = [], to = [];
+  let last = 0;
+  const copy = (a, b) => { for (let i = a; i < b; i++) { from.push(f.from[i]); to.push(f.to[i]); } };
+  const folded = f.folded.replace(NUMBERISH, (run, at) => {
     const units = [...run.replace(/[\s.()\/_-]/g, '')];
     const real = units.filter((c) => c >= '0' && c <= '9').length;
     const like = (c) => ASCII_DIGIT_LIKE[c] ?? LOOKS_LIKE_DIGIT.get(c.codePointAt(0));
     if (real < 4 || real + units.filter(like).length !== units.length || real / units.length < 0.6) return run;
-    return [...run].map((c) => (c >= '0' && c <= '9' ? c : like(c) ?? c)).join('');
+    copy(last, at);
+    let out = '';
+    for (const c of run) {
+      const d = c >= '0' && c <= '9' ? c : like(c) ?? c;
+      for (let k = 0; k < d.length; k++) { from.push(f.from[at]); to.push(f.to[at]); }
+      out += d;
+      at += c.length;
+    }
+    last = at;
+    return out;
   });
+  if (folded === f.folded) return f;
+  copy(last, f.folded.length);
+  from.push(f.text.length);
+  return { ...f, folded, from, to };
 }

@@ -188,7 +188,7 @@ export function scrub(text, opts = {}) {
 
   // numbers written with letters drawn like digits (ЗЗ7-555-0142, l23-45-6789): the number rules run again on a copy
   // where those letters read as digits; only number-shaped findings are taken from it
-  const fd = { ...f, folded: digitFold(f.folded) };
+  const fd = digitFold(f);
   let spans = [
     ...detectPatterns(f, on, span),
     ...(fd.folded === f.folded ? [] : detectPatterns(fd, on, span).filter((s) => NUMERIC.has(s.type) || s.type === 'SECRET')),
@@ -307,7 +307,8 @@ function leakPass(out, entities, aliases, keep) {
   const byDigits = new Map(nums.map(([d, e]) => [d, e]));
   const numLengths = [...new Set(nums.map(([d]) => d.length))].sort((a, b) => a - b);
   if (nums.length) {
-    for (const m of digitFold(f.folded).matchAll(/\d(?:[\s.()\/-]{0,2}\d)*/g)) {
+    const fd = digitFold(f); // its own maps: a look-alike outside the BMP is two units read as one digit
+    for (const m of fd.folded.matchAll(/\d(?:[\s.()\/-]{0,2}\d)*/g)) {
       const at = []; // folded offset of each digit in the run
       for (let i = 0; i < m[0].length; i++) if (m[0][i] >= '0' && m[0][i] <= '9') at.push(m.index + i);
       const run = m[0].replace(/\D/g, '');
@@ -319,7 +320,7 @@ function leakPass(out, entities, aliases, keep) {
           if (k + n > run.length) break;
           const e = byDigits.get(run.slice(k, k + n));
           if (!e || !edge(k + n)) continue;
-          const [start, end] = span(f, at[k], at[k + n - 1] + 1);
+          const [start, end] = span(fd, at[k], at[k + n - 1] + 1);
           hits.push({ start, end, type: e.type, entity: e.key });
         }
       }
