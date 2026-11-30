@@ -105,3 +105,12 @@ test('#15 one client cannot fill the review queue for everyone', async () => {
   assert.equal(g.held().length, 51);
   assert.ok(!JSON.stringify(g.held()).includes('attacker-key'), 'the review page never sees the key');
 });
+
+test('a real-shaped thinking signature is never refused as a split value', async () => {
+  const { scrubRequest } = await import('../src/gateway.js');
+  for (let i = 0; i < 200; i++) {
+    const sig = Buffer.from(Array.from({ length: 300 }, () => Math.floor(Math.random() * 256))).toString('base64');
+    const body = { model: 'claude-x', messages: [{ role: 'user', content: 'Summarize the memo.' }, { role: 'assistant', content: [{ type: 'thinking', thinking: 'The user wants a summary.', signature: sig }, { type: 'text', text: 'Here it is.' }] }, { role: 'user', content: 'Thanks, Ellis wants it shorter.' }] };
+    assert.deepEqual((await scrubRequest('anthropic', body, {})).split, [], sig);
+  }
+});

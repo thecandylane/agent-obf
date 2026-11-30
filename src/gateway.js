@@ -32,6 +32,7 @@ const PASS = new Set(['model', 'role', 'type', 'id', 'tool_use_id', 'tool_call_i
   'start_char_index', 'end_char_index', 'start_page_number', 'end_page_number', 'start_block_index', 'end_block_index']);
 const ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool', 'function']);
 const SHAPE = /^[\w.:/+=-]+$/; // ids, enums, model and tool names: no spaces, no "@"
+const OPAQUE = /^[A-Za-z0-9+/=_-]{32,}$/; // base64 or an id, one unbroken token
 const API_WORD = /^[a-z_]+$/; // a key or enum ("text", "tool_result"): left out of the split check, where "lines." + "text" reads as a host
 // free-form data (tool inputs and arguments, JSON schemas, metadata): every key and value in it is scrubbed, none passes
 const DATA = new Set(['input', 'arguments', 'parameters', 'input_schema', 'schema', 'metadata']);
@@ -120,7 +121,9 @@ export async function scrubRequest(api, body, opts, find = null) {
         texts.push(`a "${k}" field, sent as written: ${found.map((s) => `[${s.id}]`).join(' ')}`);
       }
     }
-    if (!API_WORD.test(v)) seq.push([v, false]);
+    // ciphertext and long opaque ids (a thinking signature) stay out of the split check: glued to a word they read as a
+    // handle or token, and they were refused as split values. Their content is checked by cipher() instead.
+    if (!API_WORD.test(v) && !OPAQUE.test(v)) seq.push([v, false]);
     return v;
   };
   // ciphertext from the provider (redacted thinking, a thinking signature). A client can put anything there: it must
