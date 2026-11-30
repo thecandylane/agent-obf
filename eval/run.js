@@ -5,6 +5,10 @@
 //   node eval/run.js --model qwen3:8b --limit 50
 //   node eval/run.js --detectors privacy-filter   local model detectors, each in its own worker thread
 //   node eval/run.js --detectors gliner-pii --min-score 0.3   a different score cut-off (dev only, to calibrate)
+//   node eval/run.js --detectors gliner-pii,bert-base-ner --min-score bert-base-ner=0.8   one detector's cut-off
+//   node eval/run.js --detectors gliner-pii --cache DIR   keep each detector's finds per document in DIR/<name>.jsonl
+//                                         at a low cut-off, so calibrating and combining re-use one model pass. A
+//                                         file made elsewhere in the same shape ({ key, ms, found }) is read too.
 //   node eval/run.js --strict             strict mode (scrub's strict option): every word that may be a name
 //   node eval/run.js --save               write eval/baseline-dev.json from this run (rules only)
 //   node eval/run.js --check              fail if this run is worse than eval/baseline-dev.json
@@ -15,11 +19,12 @@
 // The headline is the leak rate: the share of documents that still hold at least one direct identifier after
 // scrubbing. Each rate carries a 95% Wilson interval.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { scrub, CATEGORIES } from '../src/node.js';
 import { findWithModel } from '../src/llm.js';
 import { createPool } from '../src/detect/pool.js';
+import { MODELS } from '../src/detect/registry.js';
 import { scoreDoc, summarize, wilson } from './score.js';
 
 const here = new URL('.', import.meta.url).pathname;
@@ -31,7 +36,8 @@ const only = opt('--set');
 const model = opt('--model');
 const detectors = opt('--detectors', '').split(',').filter(Boolean);
 const limit = +opt('--limit', 1e9);
-const minScore = opt('--min-score'); // a detector's score cut-off (default 0.5), for calibration on dev
+const minScore = opt('--min-score', ''); // score cut-offs, for calibration on dev: 0.3 for all, or name=0.3,name=0.6
+const cacheDir = opt('--cache');
 const showMisses = opt('--misses');
 const reason = opt('--reason');
 const jsonOut = opt('--json');
@@ -54,7 +60,25 @@ const dir = `${here}data/${split}/`;
 if (!existsSync(dir)) { console.error(`No ${dir}. Run: uv run --with pyarrow --with pandas python eval/fetch.py`); process.exit(2); }
 const files = readdirSync(dir).filter((f) => f.endsWith('.jsonl') && (!only || f.startsWith(only))).sort();
 
-const pool = detectors.length ? await createPool(detectors, minScore ? { minScore: +minScore } : {}) : null;
+// Every detector runs at the lowest cut-off asked for and is then cut at its own. That gives what a run at its own
+// cut-off gives: a span that a lower one lets in scores below every span kept at the higher one, so it never wins
+// an overlap against them.
+const cuts = Object.fromEntries(minScore.split(',').filter((s) => s.includes('=')).map((s) => s.split('=')).map(([k, v]) => [k, +v]));
+const cutOf = (name) => cuts[name] ?? (minScore && !minScore.includes('=') ? +minScore : MODELS[name]?.minScore ?? 0.5);
+const floor = cacheDir ? 0.01 : Math.min(...detectors.map(cutOf));
+const cached = Object.fromEntries(detectors.map((name) => [name, new Map()]));
+const keyOf = (text) => createHash('sha1').update(text).digest('hex');
+if (cacheDir) {
+  mkdirSync(cacheDir, { recursive: true });
+  for (const name of detectors) {
+    const path = `${cacheDir}/${name}.jsonl`;
+    if (existsSync(path)) for (const l of readFileSync(path, 'utf8').split('\n')) if (l) { const c = JSON.parse(l); cached[name].set(c.key, c); }
+  }
+}
+// a pool of the detectors that still lack a document; each document is sent only if it lacks one
+const texts = files.flatMap((f) => readFileSync(dir + f, 'utf8').trim().split('\n').slice(0, limit).map((l) => JSON.parse(l).text));
+const need = detectors.filter((name) => texts.some((t) => !cached[name].has(keyOf(t))));
+const pool = need.length ? await createPool(need, { minScore: floor }) : null;
 const categories = allOn ? Object.fromEntries(Object.keys(CATEGORIES).map((k) => [k, true])) : undefined;
 const results = {};
 const misses = [];
@@ -72,11 +96,19 @@ for (const file of files) {
     const t0 = performance.now();
     const found = model ? await findWithModel(row.text, { model }) : [];
     skipped += found.skipped ?? 0;
-    if (pool) {
+    const run = need.filter((name) => !cached[name].has(keyOf(row.text)));
+    if (run.length) {
+      const t1 = performance.now();
       const more = await pool.find(row.text);
       failed += more.failed.length;
-      found.push(...more);
+      if (cacheDir) for (const name of run) {
+        if (more.failed.some((f) => f.startsWith(`${name}:`))) continue;
+        const c = { key: keyOf(row.text), ms: performance.now() - t1, found: more.filter((f) => f.detector === name) };
+        cached[name].set(c.key, c);
+        appendFileSync(`${cacheDir}/${name}.jsonl`, JSON.stringify(c) + '\n');
+      } else found.push(...more.filter((f) => f.score >= cutOf(f.detector)));
     }
+    if (cacheDir) for (const name of detectors) found.push(...(cached[name].get(keyOf(row.text))?.found ?? []).filter((f) => f.score >= cutOf(name)));
     const r = scrub(row.text, { categories, found, strict });
     times.push(performance.now() - t0);
     const d = scoreDoc(row, r);
