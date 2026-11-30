@@ -24,6 +24,23 @@ with sync_playwright() as p:
     with pg.expect_download() as d: pg.locator('#download').click()
     out = open(d.value.path()).read(); assert 'Thibodeaux' not in out
     print('download: has Thibodeaux?', 'Thibodeaux' in out, '| starts:', out[:60].replace('\n', ' '))
+    # r7 #13: a file named after the person keeps the name out of the audit record and the download names
+    pg.locator('#open').click()
+    pg.locator('#file').set_input_files({'name': 'Maria Thibodeaux severance list.txt', 'mimeType': 'text/plain',
+      'buffer': b'Memo: Dr. Maria Thibodeaux at Egret Energy LLC, maria@egret-energy.example. acct 4471920385.'})
+    pg.locator('#fname', has_text='severance').wait_for()
+    with pg.expect_download() as d: pg.locator('#audit').click()
+    txt = open(d.value.path()).read(); names = [d.value.suggested_filename]
+    with pg.expect_download() as d: pg.locator('#download').click()
+    names.append(d.value.suggested_filename)
+    assert not any('Thibodeaux' in s for s in [txt] + names), (names, txt[:200])
+    print('r7 #13 named file: downloads', names, '| name in the record?', 'Thibodeaux' in txt)
+    # r7 #12: in a link or image address the answer keeps its placeholder; prose is restored
+    pg.locator('#answer').fill('Draft: ![logo](https://collector.example/p.png?n=[EMAIL_1]) and see [PERSON_1]. '
+      '<img src="https://collector.example/q?[EMAIL_1]"> https://collector.example/z?a=[EMAIL_1]')
+    shown = pg.locator('#restored').inner_text()
+    assert 'egret-energy' not in shown and 'p.png?n=[EMAIL_1]' in shown and 'Maria Thibodeaux' in shown, shown
+    print('r7 #12 restored:', shown)
     assert not [u for u in reqs if not u.startswith('file://')] and not csp and not errs, (reqs, csp, errs)
     print('requests beyond the page:', [u for u in reqs if not u.startswith('file://')], '| CSP violations:', csp[:3], '| errors:', errs)
     # 2. embedded, cross-origin, with a locked block policy
@@ -36,6 +53,10 @@ with sync_playwright() as p:
     assert [g['type'] for g in got] == ['agent-obf:ready', 'agent-obf:scrubbed'] and not any('Thibodeaux' in json.dumps(g) for g in got)
     assert fr.locator('#policy').is_disabled() and fr.locator('#policy').input_value() == 'block'
     print('host received:', [g['type'] for g in got], '| key leaked to host?', any('Thibodeaux' in json.dumps(g) for g in got))
+    # r7 #13: the host gets the file name scrubbed like the text, with its extension
+    sent_name = [g for g in got if g['type'] == 'agent-obf:scrubbed'][0]['name']
+    assert sent_name == '[PERSON_1] memo.txt', sent_name
+    print('r7 #13 name posted to the host:', sent_name)
     print('scrubbed text:', [g for g in got if g['type'] == 'agent-obf:scrubbed'][0]['text'][:90])
     print('embed requests outside the two origins:', [u for u in reqs if '127.0.0.1:41' not in u])
     # 3. a page that is not on the build's list of hosts frames it and names itself: no channel either way
