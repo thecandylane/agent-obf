@@ -2,14 +2,14 @@
 //
 // A folder is protected when it, or a folder above it, holds .agent-obf.json:
 //   { "detectors": ["gliner-pii"], "terms": "terms.txt", "categories": { "dates": false } }
-// (every field optional; terms is a file next to the config, or the terms as text). A terms file must be a regular
-// file of at most 4 MB inside the config's own folder, links resolved: a cloned repo's config cannot make the guard
-// open a file elsewhere, or a pipe that never ends.
+// (every field optional; terms is a file next to the config, or the terms as text). The config and a terms file must
+// each be a regular file of at most 4 MB inside the config's own folder, links resolved, opened without waiting: a
+// cloned repo cannot make the guard open a file elsewhere, or a pipe that never ends.
 // A session's state lives in ~/.cache/agent-obf/sessions/<id>/ (AGENT_OBF_HOME to move it), readable only by its
 // owner: state.json (the entities, so placeholders stay the same across files), key.json (for `agent-obf restore`),
 // and files/ (the scrubbed copies an agent reads instead of the originals).
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { decodeText } from './docs.js';
@@ -28,10 +28,13 @@ export function protectedBy(path) {
   const found = [];
   for (;;) {
     const file = join(dir, CONFIG);
-    if (existsSync(file)) {
+    if (lstatSync(file, { throwIfNoEntry: false })) {
+      const raw = readInside(dir, CONFIG, `${file} is not`).toString('utf8');
       let config = {};
-      try { config = JSON.parse(readFileSync(file, 'utf8') || '{}'); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
-      if (typeof config.terms === 'string' && !config.terms.includes('\n') && existsSync(join(dir, config.terms))) config.terms = readTerms(dir, config.terms, file);
+      try { config = JSON.parse(raw || '{}'); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
+      if (typeof config.terms === 'string' && !config.terms.includes('\n') && existsSync(join(dir, config.terms))) {
+        config.terms = decodeText(readInside(dir, config.terms, `${file} names terms ${config.terms}, which is not`)).text; // Notepad and PowerShell save UTF-16
+      }
       found.push({ dir, config });
     }
     const up = dirname(dir);
@@ -45,14 +48,16 @@ export function protectedBy(path) {
     detectors: [...new Set(found.flatMap((f) => f.config.detectors ?? []))] } };
 }
 
-const TERMS_MAX = 4 * 1024 * 1024;
-function readTerms(dir, name, config) {
+const MAX = 4 * 1024 * 1024;
+/** A regular file of at most 4 MB inside dir, links resolved. Opened without blocking, so a pipe is refused, not waited on. */
+function readInside(dir, name, what) {
   const path = realpathSync(join(dir, name));
-  const st = statSync(path);
-  if (!path.startsWith(realpathSync(dir) + sep) || !st.isFile() || st.size > TERMS_MAX) {
-    throw new Error(`${config} names terms ${name}, which is not a regular file of at most 4 MB inside its folder`);
-  }
-  return decodeText(readFileSync(path)).text; // Notepad and PowerShell save UTF-16
+  const fd = path.startsWith(realpathSync(dir) + sep) ? openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)) : null;
+  try {
+    const st = fd === null ? null : fstatSync(fd);
+    if (!st?.isFile() || st.size > MAX) throw new Error(`${what} a regular file of at most 4 MB inside its folder`);
+    return readFileSync(fd);
+  } finally { if (fd !== null) closeSync(fd); }
 }
 
 /**

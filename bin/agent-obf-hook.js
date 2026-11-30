@@ -8,7 +8,8 @@
 // Read:  the file is scrubbed into the session folder and the call is rewritten to read the copy (updatedInput).
 //        The original never reaches the tool, so it never reaches the model or telemetry. A file outside any
 //        protected folder that has a second name (a hard link) asks first.
-// Grep:  a search inside a protected folder, or above one, is refused; Grep would show original lines.
+// Grep:  a search inside a protected folder, or above one, is refused; Grep would show original lines. A file with a
+//        second name asks first, as for Read.
 // Bash, PowerShell, Monitor: a command run inside a protected folder, naming a protected file or the key store, or
 //        searching recursively above a protected folder, goes to the permission prompt.
 // Glob:  passes; it lists names, not contents, and an agent needs the names to read the scrubbed copies.
@@ -46,6 +47,10 @@ const SECRET_FILE = /(?:^|\/)(?:\.env(?:\.[\w.-]+)?|\.envrc|\.dev\.vars|\.npmrc|
 // commands that read a whole tree: started above a protected folder, they reach it
 const RECURSIVE = /\b(?:rg|ag|ack|ugrep|bfs|find|tar|zip|rsync|git\s+grep)\b|\b[ef]?grep\b[^|;&]*\s(?:-\w*[rR]|--recursive)|\bcp\b[^|;&]*\s-\w*[rR]/;
 const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+// a hard link is a second name for the same file, which may sit in a protected folder: protection goes by folder,
+// and a file's other names cannot be looked up, so a file with more than one asks first
+const secondName = (p) => { try { const st = statSync(p); return st.isFile() && st.nlink > 1; } catch { return false; } };
+const askSecondName = 'agent-obf: that file has more than one name (a hard link), so it may be a protected file; it would be read unscrubbed';
 // every string in a tool's input, with the name of the field it sits under
 const strings = (v, key = '') => typeof v === 'string' ? [[key, v]] : v && typeof v === 'object'
   ? Object.entries(v).flatMap(([k, x]) => strings(x, Array.isArray(v) ? key : k)) : [];
@@ -56,11 +61,7 @@ try {
     const file = abs(input.file_path);
     if (inStore(file) && !isCopy(file)) deny('agent-obf: that file holds the real values behind the placeholders; it is never read by an agent.');
     let guard = protectedBy(file);
-    // a hard link is a second name for the same file, which may sit in a protected folder: protection goes by
-    // folder, and a file's other names cannot be looked up, so a file with more than one asks first
-    if (!guard && (() => { try { const st = statSync(file); return st.isFile() && st.nlink > 1; } catch { return false; } })()) {
-      out({ permissionDecision: 'ask', permissionDecisionReason: 'agent-obf: that file has more than one name (a hard link), so it may be a protected file; it would be read unscrubbed' });
-    }
+    if (!guard && secondName(file)) out({ permissionDecision: 'ask', permissionDecisionReason: askSecondName });
     if (!guard && SECRET_FILE.test(file)) guard = { config: { categories: await secretsOnly() } };
     if (!guard || !existsSync(file)) process.exit(0);
     if (file.endsWith('/' + CONFIG)) deny('agent-obf: that file holds the protected words; it is not read by an agent.');
@@ -90,6 +91,7 @@ try {
     const target = abs(input.path ?? cwd);
     if (inStore(target) || store.startsWith(target + '/')) deny('agent-obf: a search there would reach the real values behind the placeholders.');
     if (protectedBy(target)) deny(`agent-obf: that folder is protected, and a search would show original lines. Read the files instead; they are scrubbed.`);
+    if (secondName(target)) out({ permissionDecision: 'ask', permissionDecisionReason: askSecondName });
     const below = isDir(target) ? protectsBelow(target) : false;
     if (below) deny(`agent-obf: that folder holds a protected folder, and a search would show its original lines. Search a folder beside it, or Read the files; they are scrubbed.`);
     if (below === null) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: that folder is too large to check for protected folders below it; a search would show original lines from any` });

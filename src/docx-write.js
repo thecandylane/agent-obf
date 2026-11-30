@@ -3,8 +3,9 @@
 // targets. Tracked deletions are dropped and insertions accepted (old text and change authors would otherwise ride
 // along), and the author, editor, company and manager are cleared from the file's properties. Every other XML
 // part has its text and attribute values scrubbed; parts nothing here can check (building blocks, custom XML,
-// embedded files, the thumbnail, any binary but images and fonts) are left out. The copy is read back, every
-// XML part of it: if any value survived, no file is returned. Parts are read in their own encoding (UTF-16 too) and
+// embedded files, the thumbnail, any file but pictures, fonts and recordings) are left out. The copy is read back,
+// every part of it: XML in full (schema-named attributes too), and the bytes of pictures and fonts as UTF-8 and
+// UTF-16. If any value survived, no file is returned. Parts are read in their own encoding (UTF-16 too) and
 // written as UTF-8; a part that cannot be decoded refuses the copy. Runs in Node and browsers.
 import { unzip, extract, xmlPart } from './docs.js';
 
@@ -12,13 +13,16 @@ const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, 
 const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
 const unesc = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, (m, e) => ({ lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" })[e.toLowerCase()] ?? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)));
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const unpct = (s) => s.replace(/(?:%[0-9a-f]{2})+/gi, (m) => { try { return decodeURIComponent(m); } catch { return m; } });
+const latin1 = (b) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return s; };
+const utf16le = (v) => { const b = new Uint8Array(v.length * 2); for (let i = 0; i < v.length; i++) { const c = v.charCodeAt(i); b[2 * i] = c & 255; b[2 * i + 1] = c >> 8; } return b; };
 
-/** Every mention a scrub replaced, longest first, as [regex, placeholder]. */
+/** Every mention a scrub replaced, longest first, as [regex, placeholder, value]. */
 function needlesOf(entities) {
   const list = [];
   for (const e of entities) for (const v of new Set(e.values)) if (v.trim().length >= 2) list.push([v, `[${e.id}]`]);
   list.sort((a, b) => b[0].length - a[0].length);
-  return list.map(([v, p]) => [new RegExp(`(?<![\\p{L}\\p{N}])${reEsc(v)}(?![\\p{L}\\p{N}])`, 'gu'), p]);
+  return list.map(([v, p]) => [new RegExp(`(?<![\\p{L}\\p{N}])${reEsc(v)}(?![\\p{L}\\p{N}])`, 'gu'), p, v]);
 }
 
 /** Replace inside one WordprocessingML part, paragraph by paragraph, across run boundaries. */
@@ -82,22 +86,26 @@ function dropHistory(xml) {
 }
 
 // left out of the copy: glossary (building blocks), custom XML (content-control data), embedded files and controls,
-// the thumbnail, and any part that is neither XML nor an image or font
+// the thumbnail, and any part that is neither XML nor a picture, font or recording Word shows (a .txt in word/media)
 const DROP = /^(?:word\/glossary\/|customXml\/|word\/embeddings\/|word\/activeX\/|docProps\/thumbnail\.)/i;
 const isXml = (name) => /\.(?:xml|rels|vml)$/i.test(name);
-const dropped = (name) => DROP.test(name) || (!isXml(name) && !/^word\/(?:media|fonts)\//i.test(name));
+const MEDIA = /^word\/(?:media|fonts)\/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|emz|wmz|svg|webp|wdp|jxr|ico|odttf|ttf|otf|fntdata|wav|mp3|m4a|wma|mp4|wmv|avi|mov)$/i;
+const dropped = (name) => DROP.test(name) || (!isXml(name) && !MEDIA.test(name));
 // a rels file's target, as a name in the zip
 const partOf = (rels, target) => new URL(target, `http://x/${rels.replace(/_rels\/[^/]*$/, '')}`).pathname.slice(1);
 // schema names, never document content
 const STRUCTURAL = /^(?:xmlns(?::.*)?|Type|ContentType|PartName|Extension|mc:\w+)$/;
 
-/** Calls text(t) for each text node and attr(v) for each attribute value (both unescaped); returns the rewritten XML. */
-function eachValue(xml, text, attr) {
+/**
+ * Calls text(t) for each text node and attr(v) for each attribute value (both unescaped); returns the rewritten XML.
+ * Schema-named attributes are passed over unless all is set (the read-back sees them; the writer never rewrites them).
+ */
+function eachValue(xml, text, attr, all = false) {
   return xml.replace(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)|([^<]+)/g, (m, tag, t) => {
     if (t) { const v = unesc(t), out = text(v); return out === v ? m : esc(out); }
     if (/^<[!?]/.test(tag)) { text(tag); return tag; } // CDATA is seen by the read-back, never rewritten
     return tag.replace(/(\s([\w:.-]+)\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (a, pre, name, dq, sq) => {
-      if (STRUCTURAL.test(name)) return a;
+      if (!all && STRUCTURAL.test(name)) return a;
       const v = unesc(dq ?? sq), out = attr(v);
       return out === v ? a : `${pre}"${escAttr(out)}"`;
     });
@@ -173,16 +181,21 @@ export async function scrubDocx(bytes, result) {
     files.push([name, enc.encode(eachValue(xml, swap, swap))]);
   }
   const out = await zip(files);
-  // read the copy back the way an AI tool would, and every XML part of it raw; refuse it if any value is still there
+  // read the copy back the way an AI tool would, and every part of it raw; refuse it if any value is still there
   const seen = [(await extract(out, 'copy.docx')).text];
+  const binary = []; // the parts copied as they are, one byte a character
   for (const [name, read] of unzip(out)) {
-    if (!isXml(name)) continue;
-    const nodes = [];
-    eachValue(xmlPart(await read()), (t) => (nodes.push(t), t), (v) => (seen.push(v), v));
-    for (const n of nodes) seen.push(n);
-    seen.push(nodes.join(''));
+    seen.push(name);
+    if (!isXml(name)) { binary.push(latin1(await read())); continue; }
+    const xml = xmlPart(await read()), nodes = [];
+    // every attribute value, schema names too, as written and with %-escapes decoded (a link's query string)
+    eachValue(xml, (t) => (nodes.push(t), t), (v) => (seen.push(v, unpct(v), unpct(v.replace(/\+/g, ' '))), v), true);
+    seen.push(xml, ...nodes, nodes.join(''));
   }
-  const left = needles.filter(([re]) => seen.some((s) => (re.lastIndex = 0, re.test(s))));
+  // a picture or font with a value in its bytes (text after the image's end, metadata), as UTF-8 or UTF-16.
+  // ponytail: values under 4 bytes are not looked for in binary parts, where they turn up by chance
+  const inBinary = (v) => [enc.encode(v), utf16le(v)].some((b) => b.length >= 4 && binary.some((p) => p.includes(latin1(b))));
+  const left = needles.filter(([re, , v]) => seen.some((s) => (re.lastIndex = 0, re.test(s))) || inBinary(v));
   if (left.length) throw new Error(`the edited copy still held ${left.length} value(s), so it was not written`);
   return out;
 }

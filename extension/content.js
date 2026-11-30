@@ -44,6 +44,13 @@ function insert(target, text, range) {
   }
 }
 
+// the HTML flavour's text; with none, its attribute values (alt, title, a link, a style's url()), which hold values too
+function fromHtml(html) {
+  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  if (body.textContent?.trim()) return body.textContent;
+  return [...body.querySelectorAll('*')].flatMap((el) => [...el.attributes].map((a) => a.value)).filter((v) => v.trim() && !/^\s*data:/i.test(v)).join('\n');
+}
+
 addEventListener('paste', (e) => {
   if (!e.isTrusted) return; // a page's own synthetic paste: not the person's clipboard
   const target = e.composedPath().find(editable) ?? null;
@@ -51,11 +58,12 @@ addEventListener('paste', (e) => {
   const html = e.clipboardData?.getData('text/html');
   // a blank plain flavour (one space) must not hide text the HTML flavour would paste
   const plain = e.clipboardData?.getData('text/plain') ?? '';
-  const text = plain.trim() ? plain : html ? new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '' : '';
-  if (!text.trim()) return;
-  // the page never sees the original: stop the event here, then type in what the extension returns
+  if (!plain.trim() && !html) return; // nothing but a file (an image copied as a file): the browser pastes it as before
+  // the page never sees the original, and never the HTML: stop the event here, then type in what the extension returns
   e.preventDefault();
   e.stopImmediatePropagation();
+  const text = plain.trim() ? plain : fromHtml(html);
+  if (!text.trim()) { toast('agent-obf pastes text only, and this paste had none.', 'warn'); return; }
   const sel = getSelection();
   const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
   chrome.runtime.sendMessage({ type: 'scrub', text }).then((r) => {

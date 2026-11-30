@@ -31,6 +31,14 @@ with sync_playwright() as p:
     assert pg.locator('#ta').input_value() == '[PERSON_1] wants [ORG_1] numbers; call [PHONE_1].'
     assert not any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']), 'a real value is in the page'
     print('real values anywhere in the page DOM?', any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']))
+    # #9 (fourth pentest): HTML whose only value is in an attribute is stopped; its scrubbed text goes in, never the HTML
+    pg.evaluate("() => { document.querySelector('#box').innerHTML = ''; window.pageSaw = []; }")
+    pg.evaluate("""() => navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob(['<img alt="Dr. Maria Thibodeaux" src="x.gif">'], { type: 'text/html' }),
+      'text/plain': new Blob([' '], { type: 'text/plain' }) })])""")
+    pg.focus('#box'); pg.keyboard.press('ControlOrMeta+V')
+    pg.wait_for_function("document.querySelector('#box').innerText.trim().length > 0", timeout=30000)
+    print('attribute-only HTML paste:', pg.locator('#box').inner_html())
+    assert 'Thibodeaux' not in pg.locator('#box').inner_html() and '<img' not in pg.locator('#box').inner_html() and not pg.evaluate('window.pageSaw')
     tab_id = sw.evaluate("async () => +Object.keys(await chrome.storage.session.get(null)).find(k => k.startsWith('tab:')).slice(4)")
     panel = ctx.new_page(); panel.goto(f'chrome-extension://{ext_id}/panel.html')
     res = panel.evaluate("(tabId) => chrome.runtime.sendMessage({ type: 'restore', tabId, text: 'Draft for [PERSON_1] at [ORG_1]: Person 1 should confirm, and [PERSON_9] signs.' })", tab_id)
