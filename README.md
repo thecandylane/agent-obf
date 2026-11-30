@@ -208,6 +208,40 @@ Each model is pinned to a revision, and every file is checked against its SHA-25
 only from `~/.cache/agent-obf/models` (`AGENT_OBF_MODELS`), never from the network, and each runs in its own thread.
 Whatever any detector finds is replaced; no detector can overrule another.
 
+### The fine-tuned GLiNER (local only, opt-in)
+
+`gliner-pii-ft` is GLiNER-PII fine-tuned to miss fewer companies and people, most of all brands and team names that
+look like ordinary words. It is not published: you build it on your own machine, and `models pull` refuses it. The
+stock `gliner-pii` stays the default.
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install torch gliner accelerate onnx onnxruntime pyarrow pandas
+.venv/bin/python -I scripts/finetune-gliner.py      # about 80 minutes on an M1 Max (MPS)
+.venv/bin/python -I scripts/export-gliner-onnx.py   # writes ~/.cache/agent-obf/models/local/gliner-pii-ft
+agent-obf scrub memo.docx --detectors gliner-pii-ft,privacy-filter
+```
+
+It trains for two epochs on 17,262 chunks from the train splits only: 4,000 Nemotron-PII US documents (CC-BY-4.0),
+2,000 Gretel English finance documents (Apache-2.0), 150 TAB court cases (MIT), 5,000 rows of PrivacyBench's 15
+generated persona sets that are not in dev (CC-BY-4.0), and 600 short sentences of job titles and product names that
+must stay. It never reads the test files that dev and the holdout come from, or PrivacyBench's six human-labelled
+sets. Before training, every chunk is checked against every dev document; 73 that shared half their wording with one
+were dropped. Training is seeded, and the weights' `NOTICE` names each source. A rebuild on other hardware will not
+match the pinned SHA-256 byte for byte; pin your own.
+
+On dev, with the rules and privacy-filter in both runs (cut-off 0.02, chosen on dev; its scores run lower than the
+stock model's):
+
+| Dev | Leak rate, stock → fine-tuned | Direct removed | Ordinary text replaced by mistake |
+|---|---|---|---|
+| Nemotron-PII | 1.8% → 2.0% | 99.7% → 99.6% | 3.8% → 3.4% |
+| Gretel finance | 7.0% → 6.7% | 97.3% → 96.2% | 9.6% → 9.0% |
+| PrivacyBench (generated labels) | 8.2% → 3.4% | 98.1% → 99.5% | 7.6% → 7.4% |
+| TAB court cases | 6.3% → 4.7% | 97.3% → 98.2% | 7.4% → 6.1% |
+
+The PrivacyBench dev documents come from the same 15 personas it trained on, so that row is optimistic. The holdout
+has not been run on it yet; it is the honest judge.
+
 ## Agent guard: Claude Code, Codex and other agents
 
 Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detectors`, a `terms` file,
