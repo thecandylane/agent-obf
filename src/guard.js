@@ -8,9 +8,9 @@
 // A session's state lives in ~/.cache/agent-obf/sessions/<id>/ (AGENT_OBF_HOME to move it), readable only by its
 // owner: state.json (the entities, so placeholders stay the same across files), key.json (for `agent-obf restore`),
 // and files/ (the scrubbed copies an agent reads instead of the originals).
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { decodeText } from './docs.js';
 
@@ -18,9 +18,10 @@ export const CONFIG = '.agent-obf.json';
 export const home = () => process.env.AGENT_OBF_HOME ?? join(homedir(), '.cache/agent-obf');
 
 /**
- * The protecting config for a path, or null: { root, config }. Every .agent-obf.json above the path counts: the
- * outermost one is the policy, and one further in can only add words and detectors, never turn a category off
- * (a cloned repo or a stray file must not weaken the folder it sits in).
+ * The protecting config for a path, or null: { root, config }. Every .agent-obf.json above the path counts, and
+ * together they protect the most any one of them asks for: their words and detectors are joined, a category any of
+ * them turns on is on, and a category is off only when every one of them turns it off. A config planted anywhere
+ * above or below (a cloned repo, a stray file, one an agent wrote) adds protection; it never takes any away.
  */
 export function protectedBy(path) {
   let dir = resolve(path);
@@ -43,7 +44,13 @@ export function protectedBy(path) {
   }
   if (!found.length) return null;
   const top = found.at(-1);
-  return { root: top.dir, config: { ...top.config,
+  const categories = {};
+  for (const c of new Set(found.flatMap((f) => Object.keys(f.config.categories ?? {})))) {
+    const says = found.map((f) => f.config.categories?.[c]);
+    if (says.includes(true)) categories[c] = true;
+    else if (says.every((v) => v === false)) categories[c] = false;
+  }
+  return { root: top.dir, config: { ...top.config, categories: Object.keys(categories).length ? categories : undefined,
     terms: found.map((f) => f.config.terms).filter((t) => typeof t === 'string' && t).join('\n') || undefined,
     detectors: [...new Set(found.flatMap((f) => f.config.detectors ?? []))] } };
 }
@@ -103,8 +110,22 @@ export function protectsBelow(dir, { limit = 20000, depth = 24 } = {}) {
 export function sessionDir(id) {
   const dir = join(home(), 'sessions', String(id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 80) || 'default');
   mkdirSync(join(dir, 'files'), { recursive: true, mode: 0o700 });
+  // a session folder swapped for a link would carry the key out of the store
+  for (const d of [dir, join(dir, 'files')]) if (!lstatSync(d).isDirectory()) throw new Error('a session folder is a link; refused');
   chmodSync(dir, 0o700);
   return dir;
+}
+
+/**
+ * Write a whole file through a new name beside it, renamed over it (readable only by its owner unless `mode` says
+ * otherwise). A link planted at the name, or at a fixed temporary name, is replaced or refused, never written through.
+ */
+export function writeNew(file, data, mode = 0o600) {
+  const tmp = join(dirname(file), `.${basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    writeFileSync(tmp, data, { mode, flag: 'wx' });
+    renameSync(tmp, file);
+  } catch (e) { rmSync(tmp, { force: true }); throw e; }
 }
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -139,8 +160,7 @@ export async function withSession(dir, fn, { wait = 10 * 60 * 1000 } = {}) {
     const state = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { entities: [] };
     const next = await fn(state);
     for (const [name, value] of [['state.json', next.session], ['key.json', next.key]]) {
-      writeFileSync(join(dir, `${name}.tmp`), JSON.stringify(value), { mode: 0o600 });
-      renameSync(join(dir, `${name}.tmp`), join(dir, name));
+      writeNew(join(dir, name), JSON.stringify(value));
     }
     return next;
   } finally {

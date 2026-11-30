@@ -212,8 +212,11 @@ above one asks first. Any other tool whose input names a protected file or a fol
 Edit, LSP, a `file://` WebFetch, an MCP file tool) is refused; writing a new file there is allowed. Glob is allowed:
 it lists file names, not contents, and names are not scrubbed anywhere. Looking below a folder stops after 20,000
 entries; a search the hook could not finish checking asks or is refused. agent-obf's own folder (the keys) and
-`.agent-obf.json` are never read. A `.agent-obf.json` further in can add words and detectors but never turn a
-category off. A `terms` file must be a regular file of at most 4 MB inside the config's own folder (links
+`.agent-obf.json` are never read, and no tool may write one (a shell command naming one asks). Every
+`.agent-obf.json` above a file counts, and together they protect the most any one asks for: words and detectors
+are joined, and a category is off only when every one of them turns it off, so a config planted above or below a
+folder can never weaken it. A shell command that changes folder (`cd`) or expands a name (a glob, `$PWD`, `~`,
+another variable) asks when the folder it could reach holds a protected folder or agent-obf's own folder. A `terms` file must be a regular file of at most 4 MB inside the config's own folder (links
 resolved); otherwise reads in that folder are refused. An agent can still reach files other ways, such as a
 script it writes and runs. For a hard boundary, also deny the folder in your agent's permission settings.
 
