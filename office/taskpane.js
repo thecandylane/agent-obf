@@ -10,13 +10,13 @@ import names from '../data/names.json';
 setNameLists(names);
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-let TEXT = '', TERMS = '', result = null;
+let TEXT = '', TERMS = '', STRICT = false, result = null;
 const keep = new Set(); // values left as written: for the document last checked only, cleared by every check
 const annotationEntity = new Map(); // annotation id → entity id
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const status = (t) => { $('status').textContent = t; };
 
-function run() { result = scrub(TEXT, { keep: [...keep], terms: TERMS }); }
+function run() { result = scrub(TEXT, { keep: [...keep], terms: TERMS, strict: STRICT }); }
 
 // The firm's own words, as the extension and the CLI take them (one a line, 'Teche Partners = ORG' allowed): a list
 // the firm serves beside this pane (terms.txt), and the person's own list from the field, kept in this pane's browser
@@ -42,6 +42,7 @@ async function check() {
   TEXT = (await extract(await fileBytes(), 'document.docx')).text;
   firmTerms = await firmReady;
   TERMS = allTerms();
+  STRICT = $('strict').checked;
   keep.clear(); // one pane serves every document in the window: a choice made about another file is not this one's
   run();
   render();
@@ -52,7 +53,7 @@ async function check() {
 function render() {
   const list = $('list'); list.replaceChildren();
   const weak = new Set(weakIds(result));
-  const full = scrub(TEXT, { terms: TERMS }); // everything found, so a value the user kept can be ticked again
+  const full = scrub(TEXT, { terms: TERMS, strict: STRICT }); // everything found, so a value the user kept can be ticked again
   for (const e of full.entities) {
     const now = result.entities.find((x) => x.key === e.key);
     const li = el('li'); li.dataset.id = now?.id ?? '';
@@ -146,6 +147,8 @@ Office.onReady(() => {
   $('copytext').onclick = async () => { try { await navigator.clipboard.writeText(result.text); status('Copied the scrubbed text.'); } catch { status('This Word blocks the clipboard here; use Open a scrubbed copy.'); } };
   try { $('terms').value = localStorage.getItem(termsKey()) ?? ''; } catch {}
   $('terms').oninput = () => { try { localStorage.setItem(termsKey(), $('terms').value); } catch {} };
+  try { $('strict').checked = localStorage.getItem(`${termsKey()}-strict`) === '1'; } catch {}
+  $('strict').onchange = () => { try { localStorage.setItem(`${termsKey()}-strict`, $('strict').checked ? '1' : '0'); } catch {} };
   $('answer').oninput = () => { $('restored').textContent = result ? restore($('answer').value, result.key) : ''; };
   // hovering a green mark points at its line in the list
   try {

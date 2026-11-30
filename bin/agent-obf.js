@@ -14,7 +14,7 @@ import { writeNew } from '../src/guard.js';
 const HELP = `agent-obf: replace what identifies people and organizations with placeholders, locally.
 
   agent-obf scrub <file|->  [--out file|copy.docx] [--key file] [--terms file] [--detectors list] [--model name] [--ollama url]
-                            [--on category] [--off category] [--keep value] [--show]
+                            [--on category] [--off category] [--keep value] [--strict] [--show]
   agent-obf restore <file|-> --key file [--out file]
   agent-obf scrub-dir <folder> --out <folder> [--surrogates] [--jsonl corpus.jsonl]
                              every file, one key: the same person keeps one placeholder across the folder
@@ -45,6 +45,8 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
   --key     where the key (placeholder → real value) is written; default <file>.key.json, readable only by you
   --on/--off  categories: ${Object.entries(CATEGORIES).map(([k, v]) => `${k}${v.on ? '' : ' (off)'}`).join(', ')}
   --keep    a value to leave in (repeatable)
+  --strict  also hide every word that may be a name and is not an ordinary English word: close to every name, at
+            the cost of hiding more words that are not names (scrub, check, scan, scrub-dir and --stream)
   --show    print what was replaced to stderr
   --surrogates  realistic stand-ins (Maria Thibodeaux becomes Claire Hebert) instead of [PERSON_1]; restore works the same
   --redact  remove values for good: [PERSON], no numbering and no key written. With a .pdf in and --out x.pdf,
@@ -56,7 +58,7 @@ The key holds the real values: keep it, never send it with the scrubbed text.`;
 const argv = process.argv.slice(2);
 const cmd = argv.shift();
 const opts = { on: [], off: [], keep: [] };
-const FLAGS = ['--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages', '--allow-partial', '--skip-unreadable'];
+const FLAGS = ['--strict', '--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages', '--allow-partial', '--skip-unreadable'];
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -190,7 +192,7 @@ if (cmd === 'scan') {
     let text;
     // a file the gate did not read is never a pass: it is named, and fails the scan unless --skip-unreadable
     try { text = (await extract(readFileSync(f), basename(f))).text; } catch (e) { unread.push(f); process.stderr.write(`could not read ${f}: ${e.message}\n`); continue; }
-    const r = scrub(text, { terms: termsText() });
+    const r = scrub(text, { terms: termsText(), strict: !!opts.strict });
     const lineStarts = [0]; for (let i = 0; i < text.length; i++) if (text[i] === '\n') lineStarts.push(i + 1);
     const at = (o) => { let lo = 0, hi = lineStarts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (lineStarts[m] <= o) lo = m; else hi = m - 1; } return [lo + 1, o - lineStarts[lo] + 1]; };
     for (const s of r.spans) {
@@ -225,7 +227,7 @@ if (cmd === 'scrub-dir') {
   for (const f of files) {
     let ex;
     try { ex = await extract(readFileSync(f), basename(f)); } catch (e) { process.stderr.write(`skipped ${f}: ${e.message}\n`); continue; }
-    const r = scrub(ex.text, { terms: termsText(), session });
+    const r = scrub(ex.text, { terms: termsText(), session, strict: !!opts.strict });
     session = r.session;
     done.push({ f, r, docx: ex.kind === 'docx' });
   }
@@ -260,7 +262,7 @@ if (opts.stream) {
   const { createInterface } = await import('node:readline');
   let session;
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    const r = scrub(line, { terms: termsText(), categories: Object.fromEntries([...opts.on.map((c) => [c, true]), ...opts.off.map((c) => [c, false])]), session });
+    const r = scrub(line, { terms: termsText(), categories: Object.fromEntries([...opts.on.map((c) => [c, true]), ...opts.off.map((c) => [c, false])]), session, strict: !!opts.strict });
     session = r.session;
     process.stdout.write((opts.redact ? r.text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]') : r.text) + '\n');
     if (!opts.redact) writeKey(opts.key, JSON.stringify(r.key) + '\n');
@@ -297,7 +299,7 @@ if (opts.detectors) {
   if (more.failed.length) die(`a model detector failed, nothing was written: ${more.failed.join('; ')}`);
   found = [...found, ...more];
 }
-const r = scrub(text, { terms, categories, found, keep: opts.keep });
+const r = scrub(text, { terms, categories, found, keep: opts.keep, strict: !!opts.strict });
 
 const summary = Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ') || 'nothing';
 const lines = [`replaced: ${summary}`];

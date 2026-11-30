@@ -23,7 +23,7 @@ async function settings(wait = 500) {
   let timer;
   const managed = await Promise.race([managedRead, new Promise((r) => { timer = setTimeout(r, wait, UNKNOWN); })]);
   clearTimeout(timer);
-  const user = await chrome.storage.local.get(['enabled', 'policy', 'terms', 'detect', 'model']);
+  const user = await chrome.storage.local.get(['enabled', 'policy', 'terms', 'detect', 'model', 'strict']);
   const locked = !!managed.locked;
   // the user may make the policy stricter, never looser than the firm's
   const policy = managed.policy === 'block' || user.policy === 'block' ? 'block' : 'flag';
@@ -32,6 +32,8 @@ async function settings(wait = 500) {
     policy, locked, feedback: managed.feedback !== false, unknown: !!managed.unknown,
     terms: [managed.terms, user.terms].filter(Boolean).join('\n'),
     categories: managed.categories,
+    // strict mode: on when the firm or the person turns it on; the person cannot turn off the firm's
+    strict: managed.strict === true || user.strict === true, strictByFirm: managed.strict === true,
     // the model runs only when the person turned it on and the verified file is in place
     detect: user.detect === true && user.model === MODELS['gliner-pii'].files['onnx/model_quint8.onnx'],
   };
@@ -70,7 +72,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         // a model that fails stops the paste: never send text less checked than the person asked for
         try { found = await detect(msg.text); } catch (e) { return reply({ error: `the local model failed: ${e.message}` }); }
       }
-      const r = scrub(msg.text, { terms: s.terms, categories: s.categories, session: prev?.session, found });
+      const r = scrub(msg.text, { terms: s.terms, categories: s.categories, strict: s.strict, session: prev?.session, found });
       const weak = weakIds(r);
       if (s.policy === 'block' && weak.length) {
         await chrome.storage.session.set({ [`pending:${tabId}`]: { text: msg.text, weak } });

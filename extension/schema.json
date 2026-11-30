@@ -4,6 +4,7 @@
     "policy": { "type": "string", "enum": ["flag", "block"], "description": "What happens to a value found on thin evidence: hidden and flagged, or the paste is held until it is reviewed in the panel" },
     "terms": { "type": "string", "description": "The firm's own words, one a line, optionally 'Name = ORG'" },
     "categories": { "type": "object", "description": "Categories turned on or off, e.g. { \"dates\": false }" },
+    "strict": { "type": "boolean", "description": "Strict mode: also hide every word that may be a name and is not an ordinary English word. Users cannot turn it off" },
     "feedback": { "type": "boolean", "description": "false hides the panel's feedback form; nothing is ever sent without the person pressing Send" },
     "locked": { "type": "boolean", "description": "Users cannot turn the extension off or loosen the policy" }
   }

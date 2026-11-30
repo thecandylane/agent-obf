@@ -9,6 +9,7 @@ async function refresh() {
   [{ id: tabId }] = await chrome.tabs.query({ active: true, currentWindow: true });
   const s = await send({ type: 'status' });
   $('enabled').checked = s.enabled; $('enabled').disabled = s.locked;
+  $('strict').checked = s.strict; $('strict').disabled = s.strictByFirm;
   $('state').replaceChildren();
   const pill = document.createElement('span'); pill.className = 'pill' + (s.pending ? ' warn' : '');
   pill.textContent = s.pending ? `${s.pending} value(s) need review: paste held` : `${s.hidden} value(s) hidden in this tab`;
@@ -32,6 +33,7 @@ $('latest').onclick = async () => {
   $('answer').value = r.text; restoreText(r.text);
 };
 $('enabled').onchange = (e) => chrome.storage.local.set({ enabled: e.target.checked }).then(refresh);
+$('strict').onchange = (e) => chrome.storage.local.set({ strict: e.target.checked }).then(refresh);
 $('forget').onclick = () => send({ type: 'forget' }).then(() => { $('out').textContent = ''; refresh(); });
 chrome.tabs.onActivated.addListener(refresh);
 

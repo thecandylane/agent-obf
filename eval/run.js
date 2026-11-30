@@ -5,6 +5,7 @@
 //   node eval/run.js --model qwen3:8b --limit 50
 //   node eval/run.js --detectors privacy-filter   local model detectors, each in its own worker thread
 //   node eval/run.js --detectors gliner-pii --min-score 0.3   a different score cut-off (dev only, to calibrate)
+//   node eval/run.js --strict             strict mode (scrub's strict option): every word that may be a name
 //   node eval/run.js --save               write eval/baseline-dev.json from this run (rules only)
 //   node eval/run.js --check              fail if this run is worse than eval/baseline-dev.json
 //   node eval/run.js --split holdout --reason "v2 detectors, before release"
@@ -35,6 +36,7 @@ const showMisses = opt('--misses');
 const reason = opt('--reason');
 const jsonOut = opt('--json');
 const allOn = flag('--all-categories');
+const strict = flag('--strict');
 const save = flag('--save');
 const check = flag('--check');
 if (!['dev', 'holdout'].includes(split)) throw new Error('--split is dev or holdout');
@@ -75,7 +77,7 @@ for (const file of files) {
       failed += more.failed.length;
       found.push(...more);
     }
-    const r = scrub(row.text, { categories, found });
+    const r = scrub(row.text, { categories, found, strict });
     times.push(performance.now() - t0);
     const d = scoreDoc(row, r);
     docs.push(d);
@@ -92,7 +94,7 @@ const pct = (x) => (100 * x).toFixed(1);
 const rate = (k, n) => { const [lo, hi] = wilson(k, n); return `${pct(n ? k / n : 0).padStart(5)}% [${pct(lo)}–${pct(hi)}]`; };
 times.sort((a, b) => a - b);
 const q = (p) => times[Math.min(times.length - 1, Math.floor(p * times.length))] ?? 0;
-const using = ['rules', ...detectors, ...(model ? [model] : [])];
+const using = [strict ? 'rules (strict)' : 'rules', ...detectors, ...(model ? [model] : [])];
 console.log(`${split} · ${using.join(' + ')}${failed ? ` · ${failed} detector failure(s)` : ''}${allOn ? ' · every category on' : ''} · ${times.length} docs · ${q(0.5).toFixed(1)} ms median, ${q(0.95).toFixed(1)} ms p95${model ? ` · model skipped ${skipped} piece(s)` : ''}`);
 console.log('\nset                        docs  leak rate (lower is better)  direct removed              quasi removed  wrong text cut  split · merged ids');
 for (const [name, t] of Object.entries(results)) {
@@ -119,12 +121,12 @@ const headline = Object.fromEntries(Object.entries(results).map(([k, t]) => [k, 
 }]));
 let commit = 'unknown';
 try { commit = execSync('git describe --always --dirty', { cwd: here }).toString().trim(); } catch {}
-const run = { date: new Date().toISOString(), commit, split, detectors: using, allCategories: allOn, limit: limit < 1e9 ? limit : null, headline };
+const run = { date: new Date().toISOString(), commit, split, detectors: using, allCategories: allOn, ...(strict ? { strict } : {}), limit: limit < 1e9 ? limit : null, headline };
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ ...run, results }, null, 2));
 if (split === 'holdout') appendFileSync(`${here}holdout-log.jsonl`, JSON.stringify({ ...run, reason }) + '\n');
 
 const basePath = `${here}baseline-dev.json`;
-const comparable = split === 'dev' && !model && !detectors.length && !allOn && limit >= 1e9 && !only;
+const comparable = split === 'dev' && !model && !detectors.length && !allOn && !strict && limit >= 1e9 && !only;
 if (save) {
   if (!comparable) { console.error('--save needs a full rules-only dev run'); process.exit(2); }
   writeFileSync(basePath, JSON.stringify(run, null, 2) + '\n');

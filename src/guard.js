@@ -1,7 +1,7 @@
 // The agent guard's shared parts: which files are protected, and a session's state on disk.
 //
 // A folder is protected when it, or a folder above it, holds .agent-obf.json:
-//   { "detectors": ["gliner-pii"], "terms": "terms.txt", "categories": { "dates": false } }
+//   { "detectors": ["gliner-pii"], "terms": "terms.txt", "categories": { "dates": false }, "strict": true }
 // (every field optional; terms is a file next to the config, or the terms as text). The config and a terms file must
 // each be a regular file of at most 4 MB inside the config's own folder, links resolved, opened without waiting: a
 // cloned repo cannot make the guard open a file elsewhere, or a pipe that never ends.
@@ -20,7 +20,8 @@ export const home = () => process.env.AGENT_OBF_HOME ?? join(homedir(), '.cache/
 /**
  * The protecting config for a path, or null: { root, config }. Every .agent-obf.json above the path counts, and
  * together they protect the most any one of them asks for: their words and detectors are joined, a category any of
- * them turns on is on, and a category is off only when every one of them turns it off. A config planted anywhere
+ * them turns on is on, a category is off only when every one of them turns it off, and strict mode is on when any of
+ * them turns it on. A config planted anywhere
  * above or below (a cloned repo, a stray file, one an agent wrote) adds protection; it never takes any away.
  */
 export function protectedBy(path) {
@@ -52,7 +53,8 @@ export function protectedBy(path) {
   }
   return { root: top.dir, config: { ...top.config, categories: Object.keys(categories).length ? categories : undefined,
     terms: found.map((f) => f.config.terms).filter((t) => typeof t === 'string' && t).join('\n') || undefined,
-    detectors: [...new Set(found.flatMap((f) => f.config.detectors ?? []))] } };
+    detectors: [...new Set(found.flatMap((f) => f.config.detectors ?? []))],
+    strict: found.some((f) => f.config.strict === true) } };
 }
 
 const MAX = 4 * 1024 * 1024;

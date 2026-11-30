@@ -3,6 +3,8 @@
 // miss names they have no clue for (a surname alone, a name from outside the lists); the user's own word list and a
 // local model (llm.js) close that gap, and every rule leans toward replacing too much rather than too little.
 
+import { CORE_WORDS, COMMON_WORDS } from './common-words.js';
+
 let LISTS = null;
 /** Give the name lists: { first: [...], last: [...] } (data/names.json). Node loads them itself; a browser passes them in. */
 export function setNameLists(data) {
@@ -49,7 +51,9 @@ const LABEL = String.raw`(?:name|full name|legal name|from|to|cc|bcc|attn|attent
 
 const TOKEN = /[\p{L}][\p{L}'’.-]*/gu;
 const isCap = (t) => /^\p{Lu}/u.test(t);
-const bare = (t) => t.replace(/['’]s$/i, '').replace(/[.'’-]+$/, '').toLowerCase();
+// trailing dots, apostrophes and hyphens, counted by a loop: a regex for them was quadratic on a long run of them
+const tail = (t) => { let k = t.length; while (k > 0 && ".'’-".includes(t[k - 1])) k--; return t.length - k; };
+const bare = (t) => { const u = t.replace(/['’]s$/i, ''); return u.slice(0, u.length - tail(u)).toLowerCase(); };
 const initial = (t) => /^\p{Lu}\.?$/u.test(t);
 
 /** The fold's word tokens: { t (folded text), a, b (fold offsets), sentence (starts a sentence or line) }. */
@@ -187,7 +191,9 @@ export function detectNames(f, on, spanOf) {
   // label lines, greetings and sign-offs: the capitalized words after them, whatever they are
   const after = [
     new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})`, 'dgiu'),
-    /(?:^|[\n.!?]\s*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
+    // the greeting first and what stands before it looked at backwards: from the start, a run of blank lines was
+    // walked again at every position (quadratic on a long list of names, one a line)
+    /(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)(?<=(?:^|[\n.!?]\s*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?))[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
     // "Thibodeaux said": a known surname alone, as the one who said or did something (Mr. and Ms. are caught above)
     /(?<![\p{L}'’.-])(?<v>[\p{Lu}][\p{Ll}'’][\p{L}'’-]*)(?=[ \t]+(?:said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted)\b)/dgu,
     /(?:sincerely|regards|best|best regards|kind regards|warm regards|warmly|thanks|thank you|cheers|respectfully|yours truly|cordially)[ \t]*,?[ \t]*\n+[ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+[\p{Lu}][\p{L}'’.-]*){0,3})[ \t]*(?=\n|$)/dgiu,
@@ -220,6 +226,70 @@ export function detectNames(f, on, spanOf) {
       const [start, end] = spanOf(f, m.index, m.index + m[0].length);
       out.push({ start, end, type: 'ORG', category: 'orgs', source: 'camel' });
     }
+  }
+  return out;
+}
+
+// Strict mode's allow-list: ordinary English words (SCOWL, src/common-words.js) and the words the rules above know
+let WORDS = null;
+const wordSets = () => WORDS ??= {
+  known: new Set([...NOT_FIRST, ...HONORIFIC, ...PLACE_WORD, ...ORG_SUFFIX, ...PRODUCTS]),
+  core: new Set(CORE_WORDS.split(' ')),
+  common: new Set(COMMON_WORDS.split(' ')),
+};
+
+/**
+ * Strict mode: every word that may be a name and is not an ordinary word. A word written with a capital (Thibodeaux,
+ * IBM, McDonald) is hidden unless it is an ordinary word; a word in lower case only when it is on the name lists
+ * (thibodeaux). A word that is also a name counts as ordinary only when it is one of the most common words (drew,
+ * park, spring), and a capitalized first name not even then (Drew, Matt), unless the rules above already know it as
+ * a word and it is one (Will, Grace, Ray; but Ben and Jordan are hidden), and even those inside a sentence or alone on
+ * a line. Words next to each other on one line become one value, so "Maria Thibodeaux" stays one placeholder.
+ */
+export function detectStrict(f, on, spanOf) {
+  if (!on.names) return [];
+  const { known, core, common } = wordSets();
+  const isWord = (w, cap) => {
+    if (known.has(w)) return true;
+    const word = core.has(w) || common.has(w);
+    if (!LISTS.first.has(w) && !LISTS.last.has(w)) return !cap || word;
+    if (AMBIGUOUS.has(w) && word) return true;
+    return core.has(w) && !(cap && LISTS.first.has(w));
+  };
+  // each part of Jean-Luc and Smith-Jones on its own; well-known and Non-Disclosure stay
+  const hidden = (t) => { const u = t.replace(/['’]s$/i, ''); return u.slice(0, u.length - tail(u)).replace(/’/g, "'").split('-').some((p) => {
+    const w = p.replace(/\./g, '').toLowerCase();
+    if (w.length < 2) return false;
+    return !isWord(w, /\p{Lu}/u.test(p));
+  }); };
+  const toks = tokens(f);
+  const hide = toks.map((x) => hidden(x.t));
+  const gap = (i) => f.folded.slice(toks[i].b, toks[i + 1].a);
+  // the next word is on the same line, after spaces only, and this one does not end a sentence or own the next
+  const next = (i) => i + 1 < toks.length && /^[ \t]+$/.test(gap(i)) && (!/\.$/.test(toks[i].t) || initial(toks[i].t)) && !/['’]s$/i.test(toks[i].t);
+  const firstName = (t) => LISTS.first.has(bare(t)) && !known.has(bare(t));
+  const alone = (x) => /(?:^|\n)[ \t>*_#-]*$/.test(f.folded.slice(Math.max(0, x.a - 40), x.a)) && /^[,.!]?[ \t]*(?:\r?\n|$)/.test(f.folded.slice(x.b, x.b + 4));
+  for (let i = 0; i < toks.length; i++) {
+    if (hide[i]) continue;
+    const x = toks[i];
+    // a first name that is also a word (Ray, Will, Grace) is a name where its capital says so: inside a sentence, or
+    // alone on its line (a greeting, a signature)
+    if (isCap(x.t) && firstName(x.t) && (!x.sentence || alone(x))) hide[i] = true;
+    // a nickname in quotes or brackets after a hidden word: Camille "Cam" Dubois, Camille Dubois (Cam)
+    else if (i > 0 && hide[i - 1] && isCap(x.t) && /^[ \t]*["“‘'(]$/.test(gap(i - 1)) && /^["”’')]/.test(f.folded.slice(x.b, x.b + 1))) hide[i] = true;
+  }
+  // an initial or a first name right before a hidden word is part of that name: A. D. Goldberg, bob maddox
+  for (let i = toks.length - 2; i >= 0; i--) if (!hide[i] && hide[i + 1] && next(i) && (/^\p{Lu}\.$/u.test(toks[i].t) || firstName(toks[i].t))) hide[i] = true;
+  // and an initial between two hidden words joins them: Xiomara L Ruiz
+  for (let i = 1; i + 1 < toks.length; i++) if (!hide[i] && hide[i - 1] && hide[i + 1] && initial(toks[i].t) && next(i - 1) && next(i)) hide[i] = true;
+  const out = [];
+  for (let i = 0; i < toks.length; i++) {
+    if (!hide[i]) continue;
+    let j = i;
+    while (next(j) && hide[j + 1]) j++;
+    const [start, end] = spanOf(f, toks[i].a, toks[j].b - (initial(toks[j].t) ? 0 : tail(toks[j].t)));
+    out.push({ start, end, type: 'NAME', category: 'names', source: 'strict' });
+    i = j;
   }
   return out;
 }
