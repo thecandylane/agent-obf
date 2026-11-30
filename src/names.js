@@ -49,7 +49,9 @@ const LABEL = String.raw`(?:name|full name|legal name|from|to|cc|bcc|attn|attent
 
 const TOKEN = /[\p{L}][\p{L}'’.-]*/gu;
 const isCap = (t) => /^\p{Lu}/u.test(t);
-const bare = (t) => t.replace(/['’]s$/i, '').replace(/[.'’-]+$/, '').toLowerCase();
+// trailing dots, apostrophes and hyphens, counted by a loop: a regex for them was quadratic on a long run of them
+const tail = (t) => { let k = t.length; while (k > 0 && ".'’-".includes(t[k - 1])) k--; return t.length - k; };
+const bare = (t) => { const u = t.replace(/['’]s$/i, ''); return u.slice(0, u.length - tail(u)).toLowerCase(); };
 const initial = (t) => /^\p{Lu}\.?$/u.test(t);
 
 /** The fold's word tokens: { t (folded text), a, b (fold offsets), sentence (starts a sentence or line) }. */
@@ -187,7 +189,9 @@ export function detectNames(f, on, spanOf) {
   // label lines, greetings and sign-offs: the capitalized words after them, whatever they are
   const after = [
     new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})`, 'dgiu'),
-    /(?:^|[\n.!?]\s*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
+    // the greeting first and what stands before it looked at backwards: from the start, a run of blank lines was
+    // walked again at every position (quadratic on a long list of names, one a line)
+    /(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)(?<=(?:^|[\n.!?]\s*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?))[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
     // "Thibodeaux said": a known surname alone, as the one who said or did something (Mr. and Ms. are caught above)
     /(?<![\p{L}'’.-])(?<v>[\p{Lu}][\p{Ll}'’][\p{L}'’-]*)(?=[ \t]+(?:said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted)\b)/dgu,
     /(?:sincerely|regards|best|best regards|kind regards|warm regards|warmly|thanks|thank you|cheers|respectfully|yours truly|cordially)[ \t]*,?[ \t]*\n+[ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+[\p{Lu}][\p{L}'’.-]*){0,3})[ \t]*(?=\n|$)/dgiu,
