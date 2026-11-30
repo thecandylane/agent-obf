@@ -4,9 +4,10 @@
 // It stores no keys and logs no values; the audit log has counts, ids, the policy's hash and timings only.
 import { readFileSync } from 'node:fs';
 import { createGateway } from '../src/gateway.js';
+import { decodeText } from '../src/docs.js';
 
 const config = process.argv[2] ? JSON.parse(readFileSync(process.argv[2], 'utf8')) : {};
-if (typeof config.terms === 'string' && !config.terms.includes('\n') && config.terms.endsWith('.txt')) config.terms = readFileSync(config.terms, 'utf8');
+if (typeof config.terms === 'string' && !config.terms.includes('\n') && config.terms.endsWith('.txt')) config.terms = decodeText(readFileSync(config.terms)).text;
 if (config.detectors?.length) {
   // models load once, each in its own worker thread, and serve every request
   // ponytail: one worker per model, so requests queue at a busy model; run more replicas behind a load balancer to scale

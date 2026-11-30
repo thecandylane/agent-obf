@@ -160,6 +160,10 @@ helm install gw deploy/helm/agent-obf-gateway --set config.policy=review --set r
   --set review.decisionsClaim=obf-decisions      # behind oauth2-proxy; or --set review.auth=token,review.tokenSecret=...
 ```
 
+Pin the image by digest (`--set image.digest=sha256:…`, the digest the release run prints and attests): a tag
+can be moved in the registry, a digest cannot. The firm's word list (`config.terms`, or your own Secret named by
+`termsSecret`, key `terms.txt`) goes into a Secret mounted as a file, never the ConfigMap.
+
 The chart runs non-root on a read-only filesystem, and its network policy allows only DNS and HTTPS out. On k3s,
 `deploy/k3s-helmchart.yaml` installs it through k3s's own Helm controller.
 

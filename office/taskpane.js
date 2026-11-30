@@ -1,8 +1,9 @@
-// The Word task pane. It reads the document, scrubs it here, marks each value with a green annotation (Word 1.7+)
-// or lists it (older Word), and makes a scrubbed copy as a new document. The key is held in this pane's memory
+// The Word task pane. It reads the whole document (every part of the .docx), scrubs it here, marks each value in
+// the body with a green annotation (Word 1.7+) or lists it (older Word), and makes a scrubbed copy as a new document. The key is held in this pane's memory
 // only: never in the document's settings, custom XML parts or content controls, which travel with the file.
 import { scrub, restore, weakIds, setNameLists } from '../src/index.js';
 import { scrubDocx } from '../src/docx-write.js';
+import { extract } from '../src/docs.js';
 import { feedbackReport, sendFeedback } from '../src/feedback.js';
 import names from '../data/names.json';
 
@@ -19,12 +20,9 @@ function run() { result = scrub(TEXT, { keep: [...keep] }); }
 
 async function check() {
   status('Reading the document…');
-  await Word.run(async (ctx) => {
-    const body = ctx.document.body;
-    body.load('text');
-    await ctx.sync();
-    TEXT = body.text;
-  });
+  // the whole document, as the CLI reads the .docx: body, headers, footers, footnotes, comments and properties.
+  // body.text is the main story only, and the copy covers every part, so a value only in a header would pass.
+  TEXT = (await extract(await fileBytes(), 'document.docx')).text;
   run();
   render();
   await mark();

@@ -1,4 +1,4 @@
-import os, sys, glob, json, base64
+import os, sys, glob, json, base64, io, zipfile
 from playwright.sync_api import sync_playwright
 chrome = (glob.glob(os.path.expanduser('~/Library/Caches/ms-playwright/chromium-*/chrome-mac*/*.app/Contents/MacOS/*')) + [None])[0]
 dist, stub, docx = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -12,7 +12,10 @@ with sync_playwright() as p:
     pg.locator('#check').click(); pg.wait_for_selector('#list li')
     marks = pg.evaluate('window.__doc.annotations.filter(a => !a.deleted).map(a => [a.text.slice(a.start, a.start + a.length), a.colorScheme])')
     print('status:', pg.locator('#status').inner_text()); print('marks:', marks)
-    assert pg.locator('#status').inner_text().startswith('3 value(s) to hide.'), 'Maria is backed by her full name, so nothing is on thin evidence'
+    # the whole .docx is read, not body.text: the header's phone and the file's author are listed too
+    assert pg.locator('#status').inner_text().startswith('8 value(s) to hide.'), 'Maria is backed by her full name, so nothing is on thin evidence'
+    listed = pg.locator('#list').inner_text()
+    assert '504-555-0199' in listed and 'Remy Guidry' in listed, listed
     assert ['Maria Thibodeaux', 'Green'] in marks and ['4471920385', 'Green'] in marks, marks
     pg.locator('#list li input').first.uncheck(); pg.wait_for_timeout(200)
     left = pg.evaluate('window.__doc.annotations.filter(a => !a.deleted).map(a => a.text.slice(a.start, a.start + a.length))')
@@ -24,7 +27,10 @@ with sync_playwright() as p:
         pg.wait_for_timeout(100)
     print('status:', pg.locator('#status').inner_text())
     created = base64.b64decode(pg.evaluate('window.__doc.created'))
-    assert created[:2] == b'PK' and b'Thibodeaux' not in created
-    pg.locator('#answer').fill('Reply to [PERSON_1] about [ACCOUNT_1].'); print('restored:', pg.locator('#restored').inner_text())
-    assert pg.locator('#restored').inner_text() == 'Reply to [PERSON_1] about 4471920385.'  # Maria was kept, so only the account restores
+    assert created[:2] == b'PK'
+    parts = zipfile.ZipFile(io.BytesIO(created))
+    text = ''.join(parts.read(n).decode('utf-8', 'replace') for n in parts.namelist() if n.endswith('.xml'))
+    assert '504-555-0199' not in text and 'Guidry' not in text and '4471920385' not in text, 'a value only in the header or properties reached the copy'
+    pg.locator('#answer').fill('Reply to Maria about [ACCOUNT_1].'); print('restored:', pg.locator('#restored').inner_text())
+    assert pg.locator('#restored').inner_text() == 'Reply to Maria about 4471920385.'  # Maria was kept, so she has no placeholder
     assert not errs, errs; b.close()

@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, basename, dirname, relative, resolve } from 'node:path';
 import { scrub, restore, CATEGORIES } from '../src/node.js';
-import { extract } from '../src/docs.js';
+import { extract, decodeText } from '../src/docs.js';
 import { findWithModel } from '../src/llm.js';
 import { MODELS, modelsDir, pullModel, verifyModel, hasModel } from '../src/detect/models.js';
 
@@ -39,6 +39,7 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
             (each runs in its own thread; weights come from \`agent-obf models pull\`, never from the network)
   --model   also ask a local LLM (Ollama) what else identifies someone, e.g. qwen3:8b
   --ollama  Ollama's URL (default http://127.0.0.1:11434); only point it at a machine you trust
+  --model-timeout  seconds the model may take over one piece of the text (default 120); past it the piece fails
   --allow-partial  write the result even when the model failed on some pieces (the rules alone checked those)
   --key     where the key (placeholder → real value) is written; default <file>.key.json, readable only by you
   --on/--off  categories: ${Object.entries(CATEGORIES).map(([k, v]) => `${k}${v.on ? '' : ' (off)'}`).join(', ')}
@@ -67,7 +68,7 @@ const die = (m) => { process.stderr.write(`agent-obf: ${m}\n`); process.exit(1);
 if (!cmd || cmd === '-h' || cmd === '--help' || cmd === 'help') { console.log(HELP); process.exit(0); }
 
 async function input(path) {
-  if (!path || path === '-') return { text: readFileSync(0, 'utf8'), notes: [] };
+  if (!path || path === '-') { const { text, note } = decodeText(readFileSync(0)); return { text, notes: note ? [note] : [] }; }
   if (!existsSync(path)) die(`no such file: ${path}`);
   const { AUDIO } = await import('../src/transcribe.js');
   if (AUDIO.test(path)) {
@@ -152,13 +153,13 @@ if (cmd === 'restore') {
   process.exit(0);
 }
 
-const termsText = () => { const f = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt'); return existsSync(f) ? readFileSync(f, 'utf8') : ''; };
+const termsText = () => { const f = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt'); return existsSync(f) ? decodeText(readFileSync(f)).text : ''; };
 
 if (cmd === 'table') {
   if (!pos[0]) die('table <data.csv>');
   const { anonymizeTable } = await import('../src/node-table.js');
   const list = (v) => (v ? v.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
-  const { csv, report } = anonymizeTable(readFileSync(pos[0], 'utf8'), { k: +(opts.k ?? 5), quasi: list(opts.quasi), direct: list(opts.direct), keepIds: !!opts['keep-ids'], maxSuppress: opts.suppress != null ? +opts.suppress : 0.05 });
+  const { csv, report } = anonymizeTable(decodeText(readFileSync(pos[0])).text, { k: +(opts.k ?? 5), quasi: list(opts.quasi), direct: list(opts.direct), keepIds: !!opts['keep-ids'], maxSuppress: opts.suppress != null ? +opts.suppress : 0.05 });
   write(opts.out, csv);
   if (opts.report) writeFileSync(opts.report, JSON.stringify(report, null, 2) + '\n');
   process.stderr.write(`k=${report.achievedK} (asked ${report.k}) · ${report.rowsSuppressed} of ${report.rows} rows suppressed · ${report.cellsGeneralized} cells coarsened\n`
@@ -260,7 +261,7 @@ if (opts.stream) {
 }
 const { text, notes = [], pdf } = await input(src);
 const termsFile = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt');
-const terms = existsSync(termsFile) ? readFileSync(termsFile, 'utf8') : opts.terms ? die(`no such file: ${opts.terms}`) : '';
+const terms = existsSync(termsFile) ? decodeText(readFileSync(termsFile)).text : opts.terms ? die(`no such file: ${opts.terms}`) : '';
 const categories = {};
 for (const c of opts.on) categories[c] = true;
 for (const c of opts.off) categories[c] = false;
@@ -270,7 +271,7 @@ let found = [];
 if (opts.model) {
   process.stderr.write(`asking ${opts.model} at ${opts.ollama ?? 'http://127.0.0.1:11434'}…\n`);
   try {
-    found = await findWithModel(text, { model: opts.model, url: opts.ollama });
+    found = await findWithModel(text, { model: opts.model, url: opts.ollama, timeout: opts['model-timeout'] ? +opts['model-timeout'] * 1000 : undefined });
   } catch (e) {
     die(`the local model failed, nothing was written: ${e.message}`);
   }
