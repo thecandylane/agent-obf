@@ -13,6 +13,7 @@
 // remaining values (a group of 5 who all have the same diagnosis), so read the report.
 import { fieldOf } from './patterns.js';
 import { scrub } from './engine.js';
+import { csvField } from './docs.js';
 
 /** RFC 4180 CSV: quoted fields, doubled quotes, newlines inside quotes. */
 export function parseCsv(text) {
@@ -28,7 +29,7 @@ export function parseCsv(text) {
   if (f || row.length) { row.push(f); rows.push(row); }
   return rows.filter((r) => r.length > 1 || r[0] !== '');
 }
-const csvField = (v) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+// cells a respondent wrote can start a formula: csvField writes them as text (=, +, -, @, tab, CR)
 export const toCsv = (rows) => rows.map((r) => r.map((v) => csvField(String(v ?? ''))).join(',')).join('\n') + '\n';
 
 const QUASI = /^(?:age|age at .*|dob|date of birth|birth ?date|birth ?year|year of birth|zip|zip ?code|postal ?code|postcode|sex|gender|race|ethnicity|occupation|job|job title|title|position|county|parish|city|town|state|marital(?: status)?|education|employer|industry|department|nationality|country of birth|religion)$/i;

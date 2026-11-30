@@ -6,7 +6,8 @@
 //
 // Every tool goes through the hook ("*"); one with no path in its input passes at once.
 // Read:  the file is scrubbed into the session folder and the call is rewritten to read the copy (updatedInput).
-//        The original never reaches the tool, so it never reaches the model or telemetry.
+//        The original never reaches the tool, so it never reaches the model or telemetry. A file outside any
+//        protected folder that has a second name (a hard link) asks first.
 // Grep:  a search inside a protected folder, or above one, is refused; Grep would show original lines.
 // Bash, PowerShell, Monitor: a command run inside a protected folder, naming a protected file or the key store, or
 //        searching recursively above a protected folder, goes to the permission prompt.
@@ -55,6 +56,11 @@ try {
     const file = abs(input.file_path);
     if (inStore(file) && !isCopy(file)) deny('agent-obf: that file holds the real values behind the placeholders; it is never read by an agent.');
     let guard = protectedBy(file);
+    // a hard link is a second name for the same file, which may sit in a protected folder: protection goes by
+    // folder, and a file's other names cannot be looked up, so a file with more than one asks first
+    if (!guard && (() => { try { const st = statSync(file); return st.isFile() && st.nlink > 1; } catch { return false; } })()) {
+      out({ permissionDecision: 'ask', permissionDecisionReason: 'agent-obf: that file has more than one name (a hard link), so it may be a protected file; it would be read unscrubbed' });
+    }
     if (!guard && SECRET_FILE.test(file)) guard = { config: { categories: await secretsOnly() } };
     if (!guard || !existsSync(file)) process.exit(0);
     if (file.endsWith('/' + CONFIG)) deny('agent-obf: that file holds the protected words; it is not read by an agent.');

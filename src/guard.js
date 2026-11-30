@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
+import { decodeText } from './docs.js';
 
 export const CONFIG = '.agent-obf.json';
 export const home = () => process.env.AGENT_OBF_HOME ?? join(homedir(), '.cache/agent-obf');
@@ -51,7 +52,7 @@ function readTerms(dir, name, config) {
   if (!path.startsWith(realpathSync(dir) + sep) || !st.isFile() || st.size > TERMS_MAX) {
     throw new Error(`${config} names terms ${name}, which is not a regular file of at most 4 MB inside its folder`);
   }
-  return readFileSync(path, 'utf8');
+  return decodeText(readFileSync(path)).text; // Notepad and PowerShell save UTF-16
 }
 
 /**

@@ -9,9 +9,13 @@ spec:
   targetNamespace: agent-obf
   createNamespace: true
   chartContent: REPLACE_WITH_BASE64_OF_THE_PACKAGED_CHART
+  # the word list stays out of this manifest: make the Secret first, in the target namespace,
+  #   kubectl create namespace agent-obf
+  #   kubectl create secret generic agent-obf-terms -n agent-obf --from-file=terms.txt
+  # and pin the image by the digest the release printed
   valuesContent: |-
+    image:
+      digest: sha256:REPLACE_WITH_THE_RELEASE_DIGEST
+    termsSecret: agent-obf-terms
     config:
       policy: block
-      terms: |
-        Teche Consulting = ORG
-        Egret = ORG

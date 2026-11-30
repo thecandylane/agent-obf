@@ -5,6 +5,12 @@ metadata:
   labels: {{- include "gw.labels" . | nindent 4 }}
 data:
   {{- $cfg := deepCopy .Values.config }}
+  {{- /* the word list is confidential: it lives in the Secret (secret.yaml), and the config names its file */}}
+  {{- if or .Values.config.terms .Values.termsSecret }}
+  {{- $_ := set $cfg "terms" "/terms/terms.txt" }}
+  {{- else }}
+  {{- $_ := unset $cfg "terms" }}
+  {{- end }}
   {{- if eq .Values.config.policy "review" }}
   {{- $_ := set $cfg "admin" (printf "0.0.0.0:%v" .Values.review.port) }}
   {{- $_ := set $cfg "decisions" "/data/decisions.json" }}

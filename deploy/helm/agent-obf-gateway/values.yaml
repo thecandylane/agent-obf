@@ -1,6 +1,10 @@
+# A tag can be moved in the registry; a digest cannot. Pin the release you checked: set digest to the sha256 the
+# release workflow prints (and attests), after `gh attestation verify oci://ghcr.io/thecandylane/agent-obf-gateway:<tag>
+# --repo thecandylane/agent-obf`. With a digest set, the pod runs repository@digest and tag is not used.
 image:
   repository: ghcr.io/thecandylane/agent-obf-gateway
   tag: "0.2.0"
+  digest: ""              # e.g. sha256:3f1c…; --set image.digest=sha256:…
   pullPolicy: IfNotPresent
 replicas: 2
 
@@ -14,7 +18,9 @@ config:
     anthropic: https://api.anthropic.com
   categories: {}
   detectors: []           # e.g. [gliner-pii]; needs models.claim
-  terms: ""               # the firm's words, one a line, "Name = ORG"
+  terms: ""               # the firm's words, one a line, "Name = ORG". They go into a Secret mounted as a file,
+                          # never the ConfigMap. Or leave this empty and name your own Secret (key terms.txt):
+termsSecret: ""
 
 # The review page, used when config.policy is review. Held requests live in one pod's memory, so review needs
 # replicas: 1. Decisions (the firm's growing word list) are written to decisionsClaim, a writable volume.

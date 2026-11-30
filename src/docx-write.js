@@ -4,8 +4,9 @@
 // along), and the author, editor, company and manager are cleared from the file's properties. Every other XML
 // part has its text and attribute values scrubbed; parts nothing here can check (building blocks, custom XML,
 // embedded files, the thumbnail, any binary but images and fonts) are left out. The copy is read back, every
-// XML part of it: if any value survived, no file is returned. Runs in Node and browsers.
-import { unzip, extract } from './docs.js';
+// XML part of it: if any value survived, no file is returned. Parts are read in their own encoding (UTF-16 too) and
+// written as UTF-8; a part that cannot be decoded refuses the copy. Runs in Node and browsers.
+import { unzip, extract, xmlPart } from './docs.js';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
@@ -139,14 +140,15 @@ export async function scrubDocx(bytes, result) {
   const entries = unzip(bytes);
   if (!entries.has('word/document.xml')) throw new Error('not a Word document');
   const needles = needlesOf(result.entities);
-  const dec = new TextDecoder(), enc = new TextEncoder();
+  const enc = new TextEncoder();
   const swap = (s) => needles.reduce((t, [re, ph]) => t.replace(re, ph), s);
   const files = [];
   for (const [name, read] of entries) {
     if (dropped(name)) continue;
     let data = await read();
     if (!isXml(name)) { files.push([name, data]); continue; }
-    let xml = dec.decode(data).replace(/<!--[\s\S]*?-->/g, '')
+    // read in the part's own encoding, written back as UTF-8: the declaration says so
+    let xml = xmlPart(data).replace(/^(<\?xml[^>]*?\bencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"').replace(/<!--[\s\S]*?-->/g, '')
       // the embedded object, control or chart workbook is gone: drop what pointed at it
       .replace(/<(o:OLEObject|c:externalData|w:control)\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/\1>)/g, '');
     if (/^word\/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$/.test(name)) {
@@ -176,7 +178,7 @@ export async function scrubDocx(bytes, result) {
   for (const [name, read] of unzip(out)) {
     if (!isXml(name)) continue;
     const nodes = [];
-    eachValue(dec.decode(await read()), (t) => (nodes.push(t), t), (v) => (seen.push(v), v));
+    eachValue(xmlPart(await read()), (t) => (nodes.push(t), t), (v) => (seen.push(v), v));
     for (const n of nodes) seen.push(n);
     seen.push(nodes.join(''));
   }

@@ -7,6 +7,8 @@ metadata:
 {{- if and $review (gt (int .Values.replicas) 1) }}{{ fail "policy review keeps held requests in one pod's memory: set replicas: 1" }}{{ end }}
 {{- if and $review (not .Values.review.decisionsClaim) }}{{ fail "policy review needs review.decisionsClaim, a writable volume for the decisions" }}{{ end }}
 {{- if and $review (eq .Values.review.auth "token") (not .Values.review.tokenSecret) }}{{ fail "review.auth token needs review.tokenSecret" }}{{ end }}
+{{- if and .Values.image.digest (not (regexMatch "^sha256:[0-9a-f]{64}$" .Values.image.digest)) }}{{ fail "image.digest must be sha256: and 64 hex digits" }}{{ end }}
+{{- $terms := or .Values.config.terms .Values.termsSecret }}
 {{- if and $review (eq .Values.review.auth "proxy") (not .Values.review.proxySecret) }}{{ fail "review.auth proxy needs review.proxySecret, a Secret the proxy sends as X-Agent-Obf-Proxy-Secret" }}{{ end }}
 spec:
   replicas: {{ .Values.replicas }}
@@ -16,13 +18,19 @@ spec:
     metadata:
       labels: {{- include "gw.labels" . | nindent 8 }}
       annotations:
-        checksum/config: {{ .Values.config | toJson | sha256sum }}
+        # not the word list: a hash of it here would let anyone who can read pods test guesses at it. A terms change
+        # needs kubectl rollout restart (the gateway reads the file at start).
+        checksum/config: {{ omit .Values.config "terms" | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
       securityContext: { runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: gateway
+          {{- if .Values.image.digest }}
+          image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+          {{- else }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["/config/gateway.json"]
           ports:
@@ -46,6 +54,9 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /config, readOnly: true }
             - { name: tmp, mountPath: /tmp }
+            {{- if $terms }}
+            - { name: terms, mountPath: /terms, readOnly: true }
+            {{- end }}
             {{- if $review }}
             - { name: data, mountPath: /data }
             {{- end }}
@@ -55,6 +66,9 @@ spec:
       volumes:
         - { name: config, configMap: { name: {{ include "gw.name" . }} } }
         - { name: tmp, emptyDir: { medium: Memory } }
+        {{- if $terms }}
+        - { name: terms, secret: { secretName: {{ .Values.termsSecret | default (printf "%s-terms" (include "gw.name" .)) }}, defaultMode: 0440 } }
+        {{- end }}
         {{- if $review }}
         - { name: data, persistentVolumeClaim: { claimName: {{ .Values.review.decisionsClaim }} } }
         {{- end }}

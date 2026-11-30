@@ -41,12 +41,27 @@ export function chunks(text, size = 2500) {
   return out;
 }
 
+/** A reply's body as text, read up to max bytes: an endpoint that sends more is cut off, not buffered. */
+async function capped(res, max) {
+  if (!res.body) return '';
+  const reader = res.body.getReader(), parts = [];
+  for (let n = 0; ;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if ((n += value.length) > max) { reader.cancel().catch(() => {}); throw new Error(`the local model's reply passed ${max} bytes`); }
+    parts.push(value);
+  }
+  return new Blob(parts).text();
+}
+
 /**
  * The model's findings for a text: [{ text, type }], with `.skipped`, the number of pieces the model failed on (it
  * loops or errors now and then; such a piece is tried once more, warmer, then left to the rules). Options: model
- * (default qwen3:8b), url (default http://127.0.0.1:11434), fetch (for tests), signal.
+ * (default qwen3:8b), url (default http://127.0.0.1:11434), fetch (for tests), signal, timeout (ms a piece may take,
+ * default 120 s; a piece that runs out is left to the rules, not retried) and maxBytes (the largest reply read,
+ * default 1 MB; a legitimate one is a few KB).
  */
-export async function findWithModel(text, { model = 'qwen3:8b', url = 'http://127.0.0.1:11434', fetch: f = globalThis.fetch, signal } = {}) {
+export async function findWithModel(text, { model = 'qwen3:8b', url = 'http://127.0.0.1:11434', fetch: f = globalThis.fetch, signal, timeout = 120_000, maxBytes = 1 << 20 } = {}) {
   const found = [];
   found.skipped = 0;
   const ask = async (part, temperature) => {
@@ -55,7 +70,7 @@ export async function findWithModel(text, { model = 'qwen3:8b', url = 'http://12
       headers: { 'content-type': 'application/json' },
       // a redirect would re-send the document to a host nobody named
       redirect: 'error',
-      signal,
+      signal: AbortSignal.any([AbortSignal.timeout(timeout), ...(signal ? [signal] : [])]),
       body: JSON.stringify({
         model,
         stream: false,
@@ -66,13 +81,13 @@ export async function findWithModel(text, { model = 'qwen3:8b', url = 'http://12
         messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: `Document:\n"""\n${part}\n"""` }],
       }),
     });
+    const body = await capped(res, maxBytes);
     if (!res.ok) {
-      const body = (await res.text()).slice(0, 200);
-      const e = new Error(`the local model answered ${res.status}: ${body}`);
+      const e = new Error(`the local model answered ${res.status}: ${body.slice(0, 200)}`);
       e.retry = res.status >= 500;
       throw e;
     }
-    const parsed = JSON.parse((await res.json()).message?.content || '{}');
+    const parsed = JSON.parse(JSON.parse(body).message?.content || '{}');
     return Array.isArray(parsed?.items) ? parsed.items : [];
   };
   for (const part of chunks(text)) {
@@ -84,6 +99,7 @@ export async function findWithModel(text, { model = 'qwen3:8b', url = 'http://12
       } catch (e) {
         // no Ollama there, a wrong URL, CORS, a 4xx (no such model): say so rather than skip quietly
         if (e.name === 'AbortError' || e.name === 'TypeError' || e.retry === false) throw e;
+        if (e.name === 'TimeoutError') break; // a second try would wait as long again
       }
     }
     if (!items) { found.skipped++; continue; }
