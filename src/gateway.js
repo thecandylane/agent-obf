@@ -7,7 +7,8 @@
 //
 // config: { listen: '127.0.0.1:8787', upstreams: { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com' },
 //           policy: 'flag' | 'block' | 'review', terms, categories, detectors: [...], audit: '/path/audit.jsonl' | null,
-//           decisions: '/path/decisions.json', holdMinutes: 30, allowAttachments: false, maxBody: 32 MB }
+//           decisions: '/path/decisions.json', holdMinutes: 30, allowAttachments: false, maxBody: 32 MB,
+//           scrubWorkers: min(4, cpus), scrubQueue: 64, scrubTimeoutMs: 60000 }
 //
 // Under 'review', a request with a value found on thin evidence is held: the client gets 422 with a review id, a
 // reviewer decides each value on the admin page (hide it, or leave it as written), and the decision joins the firm's
@@ -15,6 +16,8 @@
 // values live in memory only, for holdMinutes; decisions are written to the decisions file (as sensitive as the word
 // list it extends).
 import { createServer } from 'node:http';
+import { Worker } from 'node:worker_threads';
+import { availableParallelism } from 'node:os';
 import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -30,8 +33,19 @@ const PASS = new Set(['model', 'role', 'type', 'id', 'tool_use_id', 'tool_call_i
   'logprobs', 'top_logprobs', 'logit_bias', 'parallel_tool_calls', 'disable_parallel_tool_use', 'strict', 'reasoning_effort',
   'service_tier', 'store', 'modalities', 'cache_control', 'signature', 'media_type', 'budget_tokens', 'index', 'document_index',
   'start_char_index', 'end_char_index', 'start_page_number', 'end_page_number', 'start_block_index', 'end_block_index']);
+// a number in a field sent as written: only these settings, each an integer (true) or not within its range; and the rules
+// must find nothing in it. Any other number there is refused: an id or a name is never a number
+const NUMBERS = { max_tokens: [0, 2 ** 21, true], max_completion_tokens: [0, 2 ** 21, true], max_output_tokens: [0, 2 ** 21, true],
+  budget_tokens: [0, 2 ** 21, true], temperature: [0, 2], top_p: [0, 1], top_k: [0, 100_000, true], n: [1, 128, true],
+  seed: [-(2 ** 31), 2 ** 31 - 1, true], presence_penalty: [-2, 2], frequency_penalty: [-2, 2], logprobs: [0, 20, true],
+  top_logprobs: [0, 20, true], index: [0, 100_000, true], document_index: [0, 100_000, true], start_block_index: [0, 100_000, true],
+  end_block_index: [0, 100_000, true], start_page_number: [0, 100_000, true], end_page_number: [0, 100_000, true],
+  start_char_index: [0, 32 * 1024 * 1024, true], end_char_index: [0, 32 * 1024 * 1024, true] };
 const ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool', 'function']);
 const SHAPE = /^[\w.:/+=-]+$/; // ids, enums, model and tool names: no spaces, no "@"
+// plain text inside ciphertext, read leniently: a run this long is not chance in random bytes (none in 2000 8 KB samples)
+// ponytail: a value cut into shorter runs by junk bytes is not seen; only checking provenance would catch it
+const TEXT_RUN_8 = /[\t\n\r\x20-\x7E\u00A0-\u052F\u2010-\u205F]{16,}/g, TEXT_RUN_16 = /[\t\n\r\x20-\x7E\u00A0-\u052F\u2010-\u205F]{6,}/g;
 const OPAQUE = /^[A-Za-z0-9+/=_-]{32,}$/; // base64 or an id, one unbroken token
 const API_WORD = /^[a-z_]+$/; // a key or enum ("text", "tool_result"): left out of the split check, where "lines." + "text" reads as a host
 // free-form data (tool inputs and arguments, JSON schemas, metadata): every key and value in it is scrubbed, none passes
@@ -107,6 +121,12 @@ export async function scrubRequest(api, body, opts, find = null) {
   // a field the API reads as written: sent as is only if it has the expected shape and holds no value. A value found
   // there on thin evidence joins the request's thin values, so the policy decides it like any other
   const exact = async (k, v) => {
+    if (typeof v === 'number') {
+      const [min, max, int] = Object.hasOwn(NUMBERS, k) ? NUMBERS[k] : [];
+      if (min === undefined || !(v >= min && v <= max) || (int && !Number.isInteger(v))) throw new Error(`a "${k}" field is not in the form the API expects, so the request was not sent`);
+      if (holds(String(v), false)) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
+      return v;
+    }
     if (typeof v !== 'string') return v && typeof v === 'object' ? walk(v) : v;
     if (k === 'role' ? !ROLES.has(v) : !SHAPE.test(v)) throw new Error(`a "${k}" field is not in the form the API expects, so the request was not sent`);
     if (k === 'signature') cipher('signature', v);
@@ -137,6 +157,11 @@ export async function scrubRequest(api, body, opts, find = null) {
       let t; try { t = new TextDecoder(enc, { fatal: true }).decode(bytes); } catch { continue; }
       if (holds(t, false)) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
     }
+    // one byte that is not UTF-8 (in front, behind) fails every strict reading: read leniently too, UTF-16 from both
+    // byte offsets, and check each long run of plain text in it
+    for (const [enc, run] of [['utf-8', TEXT_RUN_8], ['utf-16le', TEXT_RUN_16], ['utf-16be', TEXT_RUN_16]]) for (const o of enc === 'utf-8' ? [0] : [0, 1])
+      for (const t of new TextDecoder(enc).decode(bytes.subarray(o)).match(run) ?? [])
+        if (holds(t, false)) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
   };
   const args = async (s) => { let j; try { j = JSON.parse(s); } catch { return one(s); } return JSON.stringify(await walk(j, true)); };
   // Every part that carries text is scrubbed, every key of it; a part that cannot be (an image, a PDF) stops the
@@ -166,6 +191,77 @@ export async function scrubRequest(api, body, opts, find = null) {
   const messages = async (ms) => { if (!Array.isArray(ms)) return walk(ms); const o = []; for (const m of ms) o.push(await message(m)); return o; };
   const out = await fields(body, { system: content, messages });
   return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, texts, split: splits(seq, { ...opts, session }) };
+}
+
+/**
+ * Everything a request costs in CPU, run in a scrub worker: parse the body, scrub it, run the last check. Returns what
+ * the handler needs, the outgoing body already as JSON; { notJson } or { error } when it cannot be sent.
+ */
+export async function scrubBody(api, bytes, opts, find = null) {
+  let body;
+  try { body = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')); } catch { return { notJson: true }; }
+  const model = body?.model;
+  let s, leak;
+  try { s = await scrubRequest(api, body, opts, find); leak = leaks(s.body, s.key); } catch (e) { return { model, error: e.message }; }
+  // the reviewer sees each thin value with the scrubbed text around its first mention
+  const items = s.weak.map((w) => {
+    const t = s.texts.find((x) => x.includes(`[${w}]`)) ?? '';
+    const at = t.indexOf(`[${w}]`);
+    return { id: w, type: w.replace(/_\d+$/, ''), value: s.key.map[w], context: at < 0 ? '' : t.slice(Math.max(0, at - 90), at + w.length + 92) };
+  });
+  return { model, out: JSON.stringify(s.body), key: s.key, weak: s.weak, asWritten: s.asWritten, counts: s.counts, gate: s.gate, split: s.split, items, leak };
+}
+
+/**
+ * Scrub workers, so the main thread only reads and writes sockets and one large request cannot stall the others.
+ * Model detectors stay in the main thread's pool (src/detect/pool.js, each model loaded once): a worker asks for them
+ * by message. A job waits in a bounded queue; past its time (waiting included) its worker is ended and replaced. Both
+ * answer { busy }. Workers start on demand and are unref'd, so an idle gateway's process can still end.
+ */
+function scrubPool({ size, queue: maxQueue, timeout, find }) {
+  const idle = [], waiting = [];
+  let live = 0;
+  const dispatch = () => {
+    while (waiting.length && (idle.length || live < size)) {
+      let w = idle.pop();
+      if (!w) {
+        const x = w = new Worker(new URL('./gateway-worker.js', import.meta.url));
+        live++; x.unref();
+        // an error ends the worker; its job (if any) hears of it below, and a new worker takes the next one
+        x.on('error', () => {}).on('exit', () => { live--; if (idle.includes(x)) idle.splice(idle.indexOf(x), 1); dispatch(); });
+      }
+      start(waiting.shift(), w);
+    }
+  };
+  const start = (job, w) => {
+    const msg = async (m) => {
+      if (m.result) return job.finish(m.result);
+      const found = await Promise.resolve(find(m.text)).catch((e) => Object.assign([], { failed: [String(e?.message ?? e)] }));
+      if (!job.done) w.postMessage({ n: m.find, found: [...found], failed: found.failed ?? [] });
+    };
+    const err = (e) => job.finish({ error: `the scrub worker failed: ${e.message}` }, true);
+    job.w = w;
+    job.finish = (r, dead) => {
+      job.done = true; clearTimeout(job.timer); w.off('message', msg); w.off('error', err);
+      if (!dead) idle.push(w);
+      job.resolve(r); dispatch();
+    };
+    w.on('message', msg); w.on('error', err);
+    w.postMessage({ api: job.api, bytes: job.bytes, opts: job.opts, find: !!find });
+  };
+  return {
+    scrub: (api, bytes, opts) => new Promise((resolve) => {
+      if (!idle.length && live >= size && waiting.length >= maxQueue) return resolve({ busy: 'too many requests are waiting to be scrubbed' });
+      const job = { api, bytes, opts, resolve };
+      job.timer = setTimeout(() => {
+        const busy = { busy: `the scrub took longer than ${timeout} ms` };
+        if (!job.w) { waiting.splice(waiting.indexOf(job), 1); return resolve(busy); }
+        job.w.terminate(); job.finish(busy, true);
+      }, timeout);
+      waiting.push(job); dispatch();
+    }),
+    close: () => { for (const w of idle.splice(0)) w.terminate(); },
+  };
 }
 
 /**
@@ -199,15 +295,22 @@ export function leaks(body, key) {
   // compared folded, as the scrub reads: an invisible character, a look-alike letter or an escape is the same value.
   // Other whitespace is too: any run of it (escaped \n, \t, \r in the JSON too) is one space on both sides
   const s = fold(JSON.stringify(body)).folded.replace(/(?:\s|\\[nrtf])+/g, ' ');
-  const bare = s.replace(/ /g, '').toLowerCase();
-  const esc = (v) => JSON.stringify(v).slice(1, -1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const low = s.toLowerCase(), bare = s.replace(/ /g, '').toLowerCase();
   return Object.values(key.map).some((raw) => {
     const v = fold(raw).folded;
-    const spaced = v.replace(/\s+/g, ' '), none = JSON.stringify(v.replace(/\s+/g, '')).slice(1, -1).toLowerCase();
-    // whole words only: "Ann" must not trip on "annual", "Li" not on "link"; a longer value also with no spaces at all
-    return (spaced.length >= 2 && new RegExp(`(?<![\\p{L}\\p{N}])${esc(spaced)}(?![\\p{L}\\p{N}])`, 'iu').test(s)) || (none.length >= 6 && bare.includes(none));
+    const spaced = JSON.stringify(v.replace(/\s+/g, ' ')).slice(1, -1).toLowerCase(), none = JSON.stringify(v.replace(/\s+/g, '')).slice(1, -1).toLowerCase();
+    // whole words only: "Ann" must not trip on "annual", "Li" not on "link"; a longer value also with no spaces at all.
+    // Plain search, not a regular expression built from the value: a value of any length is fine
+    return (spaced.length >= 2 && word(low, spaced)) || (none.length >= 6 && bare.includes(none));
   });
 }
+
+// needle in hay with no letter or digit on either side
+const word = (hay, needle) => {
+  for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1))
+    if (!/[\p{L}\p{N}]$/u.test(hay.slice(Math.max(0, i - 2), i)) && !/^[\p{L}\p{N}]/u.test(hay.slice(i + needle.length, i + needle.length + 2))) return true;
+  return false;
+};
 
 // Is the end of this raw text inside a link address? Asked of restore itself: a probe placeholder there stays one.
 // The quotes and ")" close an attribute or a link that holds spaces, so it is seen as a link.
@@ -302,9 +405,15 @@ async function pipeStream(api, upstream, res, key) {
 export function createGateway(config = {}) {
   const up = { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', ...config.upstreams };
   const decisions = config.decisions && existsSync(config.decisions) ? JSON.parse(readFileSync(config.decisions, 'utf8')) : { hide: [], keep: [] };
+  // a value decided both ways (a file from before decisions replaced each other): the later one stands, hide on a tie
+  const hideAt = new Map(decisions.hide.map((d) => [d.value, d.at ?? '']));
+  decisions.keep = decisions.keep.filter((d) => !hideAt.has(d.value) || hideAt.get(d.value) < (d.at ?? ''));
+  decisions.hide = decisions.hide.filter((d) => !decisions.keep.some((k) => k.value === d.value));
   // decisions join the word list as terms, never as word-list text: a "#" or a newline in a value is part of the value
   const opts = () => ({ allowAttachments: !!config.allowAttachments, categories: config.categories, keep: decisions.keep.map((d) => d.value),
     terms: [...(Array.isArray(config.terms) ? config.terms : parseTermList(config.terms)), ...decisions.hide.map((d) => ({ word: d.value, type: d.type }))] });
+  const pool = scrubPool({ size: config.scrubWorkers ?? Math.min(4, availableParallelism()), queue: config.scrubQueue ?? 64,
+    timeout: config.scrubTimeoutMs ?? 60_000, find: config.find });
   const held = new Map(); // review id → { at, api, model, items: [{ id, type, value, context }] }
   const policyHash = () => createHash('sha256').update(JSON.stringify({ policy: config.policy, terms: config.terms, categories: config.categories, decisions })).digest('hex').slice(0, 16);
   const audit = (e) => {
@@ -332,25 +441,27 @@ export function createGateway(config = {}) {
       if (HEADERS[h] && (!HEADERS[h].test(v) || holdsValue(words, opts(), true))) return fail(res, 400, `the ${h} header is not in the form the API expects, so the request was not sent`);
       headers[h] = v;
     }
-    let body;
+    let bytes;
     try {
       const chunks = []; let n = 0;
       for await (const c of req) { if ((n += c.length) > (config.maxBody ?? MAX_BODY)) return fail(res, 413, 'the request is too large'); chunks.push(c); }
-      body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      bytes = Buffer.concat(chunks);
     } catch { return fail(res, 400, 'the request body is not JSON'); }
-    let s;
-    try { s = await scrubRequest(api, body, opts(), config.find); } catch (e) { audit({ api, outcome: 'error' }); return fail(res, 500, `could not scrub the request, so it was not sent: ${e.message}`); }
+    const s = await pool.scrub(api, bytes, opts());
+    if (s.busy) { audit({ api, outcome: 'busy' }); return fail(res, 503, `the gateway is busy (${s.busy}), so the request was not sent; try again shortly`); }
+    if (s.notJson) return fail(res, 400, 'the request body is not JSON');
+    if (s.error) { audit({ api, outcome: 'error' }); return fail(res, 500, `could not scrub the request, so it was not sent: ${s.error}`); }
     if (s.split.length) {
-      audit({ api, model: auditModel(body.model), outcome: 'refused-split', split: s.split });
+      audit({ api, model: auditModel(s.model), outcome: 'refused-split', split: s.split });
       return fail(res, 422, `a value (${s.split.join(', ')}) is split across two messages or parts, so it was not sent; send it whole`);
     }
     if (config.policy === 'block' && s.weak.length) {
-      audit({ api, model: auditModel(body.model), outcome: 'held', counts: s.counts, weak: s.weak.length });
+      audit({ api, model: auditModel(s.model), outcome: 'held', counts: s.counts, weak: s.weak.length });
       return fail(res, 422, `held under the firm's policy: ${s.weak.length} value(s) were found on thin evidence (${s.weak.join(', ')}). Add them to the word list or mark them as kept, then resend.`);
     }
     if (config.policy === 'review' && s.weak.length) {
       if (s.weak.length > MAX_HELD_VALUES) {
-        audit({ api, model: auditModel(body.model), outcome: 'refused-too-many', weak: s.weak.length });
+        audit({ api, model: auditModel(s.model), outcome: 'refused-too-many', weak: s.weak.length });
         return fail(res, 422, `too many values were found on thin evidence to review (${s.weak.length}, at most ${MAX_HELD_VALUES}); add them to the word list or send less at once`);
       }
       const total = [...held.values()].reduce((n, h) => n + h.items.length, 0);
@@ -358,31 +469,25 @@ export function createGateway(config = {}) {
       const mine = [...held.values()].filter((h) => h.client === client).length;
       if (held.size >= MAX_HELD || mine >= MAX_HELD_CLIENT || total + s.weak.length > MAX_HELD_TOTAL) return fail(res, 429, 'too many requests are waiting for review; try again once some are decided');
       const id = randomBytes(6).toString('hex');
-      // the reviewer sees each value with the scrubbed text around its first mention
-      const items = s.weak.map((w) => {
-        const t = s.texts.find((x) => x.includes(`[${w}]`)) ?? '';
-        const at = t.indexOf(`[${w}]`);
-        return { id: w, type: w.replace(/_\d+$/, ''), value: s.key.map[w], context: at < 0 ? '' : t.slice(Math.max(0, at - 90), at + w.length + 92) };
-      });
-      held.set(id, { at: Date.now(), api, model: body.model, items, client });
+      held.set(id, { at: Date.now(), api, model: s.model, items: s.items, client });
       setTimeout(() => held.delete(id), (config.holdMinutes ?? 30) * 60_000).unref();
-      audit({ api, model: auditModel(body.model), outcome: 'held-for-review', review: id, counts: s.counts, weak: s.weak.length });
+      audit({ api, model: auditModel(s.model), outcome: 'held-for-review', review: id, counts: s.counts, weak: s.weak.length });
       res.writeHead(422, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ error: { type: 'agent_obf_held', review_id: id, message: `held for review (${id}): ${s.weak.length} value(s) were found on thin evidence. Send it again once a reviewer has cleared it.` } }));
     }
     // A value in a field sent as written (a tool name, an id) cannot be replaced, so under flag too it stops the request
     // rather than go out: flag means "hide it and say so", and there it cannot be hidden.
     if (s.asWritten.length) {
-      audit({ api, model: auditModel(body.model), outcome: 'refused-as-written', weak: s.asWritten.length });
+      audit({ api, model: auditModel(s.model), outcome: 'refused-as-written', weak: s.asWritten.length });
       return fail(res, 422, `${s.asWritten.length} value(s) sit in a field that is sent as written (a tool name or an id), where they cannot be replaced; rename it and resend`);
     }
-    if (leaks(s.body, s.key)) { audit({ api, outcome: 'refused-leak' }); return fail(res, 500, 'a known value was still in the scrubbed request, so it was not sent'); }
+    if (s.leak) { audit({ api, outcome: 'refused-leak' }); return fail(res, 500, 'a known value was still in the scrubbed request, so it was not sent'); }
     let upstream;
     // never followed: a redirect would carry the client's key (x-api-key survives one) and the body to another host
-    try { upstream = await fetch(up[api] + url.pathname + url.search, { method: 'POST', headers, body: JSON.stringify(s.body), redirect: 'manual' }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
+    try { upstream = await fetch(up[api] + url.pathname + url.search, { method: 'POST', headers, body: s.out, redirect: 'manual' }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
     if (upstream.status >= 300 && upstream.status < 400) { audit({ api, outcome: 'upstream-redirect', status: upstream.status }); return fail(res, 502, `the model API answered with a redirect (${upstream.status}), which is not followed`); }
     const type = upstream.headers.get('content-type') ?? '';
-    audit({ api, model: auditModel(body.model), outcome: 'sent', status: upstream.status, counts: s.counts, weak: s.weak.length, gate: s.gate, stream: type.includes('event-stream'), ms: Date.now() - t0 });
+    audit({ api, model: auditModel(s.model), outcome: 'sent', status: upstream.status, counts: s.counts, weak: s.weak.length, gate: s.gate, stream: type.includes('event-stream'), ms: Date.now() - t0 });
     if (type.includes('event-stream')) {
       res.writeHead(upstream.status, { 'content-type': type, 'cache-control': 'no-cache' });
       return pipeStream(api, upstream, res, s.key);
@@ -399,15 +504,18 @@ export function createGateway(config = {}) {
     const h = held.get(id);
     if (!h) throw new Error('no such held request (it may have expired)');
     for (const it of h.items) if (!['hide', 'keep'].includes(values?.[it.id])) throw new Error(`decide every value: ${it.id} has no decision`);
+    // the last decision on a value wins: it leaves the other list, and its entry says who decided it and when
     for (const it of h.items) {
-      const list = values[it.id] === 'hide' ? decisions.hide : decisions.keep;
-      if (!list.some((d) => d.value === it.value)) list.push({ value: it.value, type: it.type, by: reviewer, at: new Date().toISOString() });
+      decisions.hide = decisions.hide.filter((d) => d.value !== it.value);
+      decisions.keep = decisions.keep.filter((d) => d.value !== it.value);
+      decisions[values[it.id] === 'hide' ? 'hide' : 'keep'].push({ value: it.value, type: it.type, by: reviewer, at: new Date().toISOString() });
     }
     if (config.decisions) { writeFileSync(config.decisions, JSON.stringify(decisions, null, 1) + '\n', { mode: 0o600 }); chmodSync(config.decisions, 0o600); }
     held.delete(id);
     const n = Object.values(values);
     audit({ outcome: 'reviewed', review: id, reviewer, hide: n.filter((x) => x === 'hide').length, keep: n.filter((x) => x === 'keep').length });
   };
+  server.on('close', pool.close);
   server.held = () => [...held].map(([id, { client, ...h }]) => ({ id, ...h })); // the client's hash stays here
   return server;
 }
