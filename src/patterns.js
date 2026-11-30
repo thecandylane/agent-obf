@@ -20,6 +20,9 @@ export const CATEGORIES = {
 
 const B = String.raw`(?<![\p{L}\p{N}_])`; // nothing word-like before
 const E = String.raw`(?![\p{L}\p{N}_])`; // nothing word-like after
+// a capitalised word's start: not inside a word, nor after a dot, dash or apostrophe in one (St.Louis's "Louis"); a
+// start after every inner dot of a long word made the place rules quadratic
+const W = String.raw`(?<![\p{L}\p{N}_])(?<![\p{L}\p{N}_][.'-])`;
 const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
 const DATE = String.raw`(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}|\d{1,2}(?:st|nd|rd|th)?\s+${MONTH},?\s+\d{4})`;
 const STATES = 'AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR|GU|VI';
@@ -156,9 +159,9 @@ export const DETECTORS = [
   // addresses and places
   ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?\s+(?:[NSEW]\.?\s+|(?:north|south|east|west)\s+)?(?:[\p{L}\p{N}][\p{L}\p{N}'.-]*\s+){0,4}(?:${STREET})\b\.?${UNIT}(?:\s*,?\s*(?:[\p{Lu}][\p{L}.'-]+\s?){1,3},?\s*(?:${STATES})\b\.?(?:\s+\d{5}(?:-\d{4})?)?)?`, 'i')],
   ['ADDRESS', 'address', R(String.raw`${B}(?:p\.?\s?o\.?\s?box|post office box)\s+\d{1,7}${E}`, 'i')],
-  ['ADDRESS', 'address', R(String.raw`${B}(?:[\p{Lu}][\p{L}.'-]+\s){0,2}[\p{Lu}][\p{L}.'-]+,\s*(?:${STATES})\.?\s+\d{5}(?:-\d{4})?${E}`)],
+  ['ADDRESS', 'address', R(String.raw`${W}(?:[\p{Lu}][\p{L}.'-]+\s){0,2}[\p{Lu}][\p{L}.'-]+,\s*(?:${STATES})\.?\s+\d{5}(?:-\d{4})?${E}`)],
   ['ADDRESS', 'address', R(String.raw`(?<=\b(?:${STATES}|${STATE_NAMES}),?\s{1,3})\d{5}(?:-\d{4})?${E}`)],
-  ['PLACE', 'address', R(String.raw`${B}(?:[\p{Lu}][\p{L}'.-]+\s){1,3}(?:County|Parish|Borough|Township)\b`)],
+  ['PLACE', 'address', R(String.raw`${W}(?:[\p{Lu}][\p{L}'.-]+\s){1,3}(?:County|Parish|Borough|Township)\b`)],
 
   // network
   // internal host names: they map a firm's network for whoever reads them

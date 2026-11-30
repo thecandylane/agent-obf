@@ -133,3 +133,12 @@ test('r4 #1 Markdown addresses nested at any depth, and an escaped scheme', () =
   assert.equal(restore('see ![x](//a.example/(b(c))/[PERSON_1]) done [PERSON_1]', r.key), 'see ![x](//a.example/(b(c))/[PERSON_1]) done Maria Thibodeaux');
   assert.doesNotMatch(restore('see [x](&#104;ttp://a.example/(b(c))/[PERSON_1]) done', r.key), /Thibodeaux/);
 });
+
+// fifth Strix run, found while fixing it: long words built of one short piece
+test('r5 one word repeated with dots or underscores stays fast', () => {
+  for (const t of ['Ab.'.repeat(20000), 'Ab-'.repeat(20000), 'Maria_'.repeat(40000)]) {
+    const t0 = Date.now(); scrub(t);
+    assert.ok(Date.now() - t0 < 3000, `${JSON.stringify(t.slice(0, 8))}… took ${Date.now() - t0} ms`);
+  }
+  for (const t of ['moved to -Lafayette Parish today', 'lives in Baton Rouge, LA 70801']) assert.doesNotMatch(scrub(t).text, /Lafayette|Baton/);
+});

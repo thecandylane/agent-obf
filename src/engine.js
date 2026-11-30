@@ -63,9 +63,15 @@ function merge(spans) {
 function partOwners(items) {
   const claims = new Map(); // part → Map(entity → longest span)
   const byPart = new Map(); // part → the items that have it, so the "inside a longer name" test looks only there
-  for (const it of items) for (const p of new Set(it.parts)) { if (!byPart.has(p)) byPart.set(p, []); byPart.get(p).push(it); }
+  // one entry per distinct list of parts: a document naming the same person thousands of times made this quadratic
+  const lists = new Map();
+  for (const it of items) { const k = it.parts.join('\u0000'); if (!lists.has(k)) lists.set(k, it.parts); }
+  for (const parts of lists.values()) for (const p of new Set(parts)) { if (!byPart.has(p)) byPart.set(p, []); byPart.get(p).push(parts); }
+  const subCache = new Map();
   for (const it of items) {
-    const sub = it.parts.length > 0 && (byPart.get(it.parts[0]) ?? []).some((o) => o.parts.length > it.parts.length && it.parts.every((p) => o.parts.includes(p)));
+    const k = it.parts.join('\u0000');
+    if (!subCache.has(k)) subCache.set(k, it.parts.length > 0 && (byPart.get(it.parts[0]) ?? []).some((o) => o.length > it.parts.length && it.parts.every((p) => o.includes(p))));
+    const sub = subCache.get(k);
     if (sub || !it.parts.length) continue;
     for (const p of it.parts) {
       if (!claims.has(p)) claims.set(p, new Map());
@@ -127,10 +133,12 @@ function aliasesOf(spans, text) {
 /** Spans for a list of { word, type, entity, capsOnly }: capsOnly ones count only where the text writes them capitalized. */
 function findWords(f, list) {
   const out = termMatcher(list, fold)(f, span);
-  const items = new Map(); // word and entity → its item (a find per hit was quadratic on long documents)
-  for (const x of list) { const k = `${x.word}\u0000${x.entity}`; if (!items.has(k)) items.set(k, x); }
+  // word → entity → its item (a find per hit was quadratic on long documents). Nested, not one joined key: an entity
+  // can be a whole long value, and a joined key copies and hashes it again for every hit.
+  const items = new Map();
+  for (const x of list) { let m = items.get(x.word); if (!m) items.set(x.word, (m = new Map())); if (!m.has(x.entity)) m.set(x.entity, x); }
   return out.filter((h) => {
-    const item = items.get(`${h.word}\u0000${h.entity}`);
+    const item = items.get(h.word)?.get(h.entity);
     const raw = f.text.slice(h.start, h.end);
     if (item?.exact) return raw === item.word;
     if ((item?.type === 'PERSON' || item?.source === 'alias') && beforePlace(f.text, h.end)) return false;
