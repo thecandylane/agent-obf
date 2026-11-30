@@ -27,7 +27,10 @@ import { LETTERS, DIGITS as DIGIT_LIKE } from './confusables.js';
 const UNICODE_LETTER = new Map(LETTERS.split(' ').map((e) => [parseInt(e.slice(0, -1), 36), e.slice(-1)]));
 export const LOOKS_LIKE_DIGIT = new Map(DIGIT_LIKE.split(' ').map((e) => [parseInt(e.slice(0, -1), 36), e.slice(-1)]));
 
-const IGNORABLE = /^\p{Default_Ignorable_Code_Point}$/u;
+// Every format and control character too: Unicode leaves some format characters out of Default_Ignorable (the Arabic
+// number signs, the interlinear annotation anchors), and none of them, nor a NUL, shows to a reader. Vertical tab, form
+// feed and NEL break the line; tab is a space, and newline and return stay.
+const IGNORABLE = /^[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}]$/u;
 // blanks that are not spaces to Unicode but render as one: Braille blank, the Hangul fillers
 const BLANK = new Set([0x2800, 0x3164, 0xffa0, 0x115f, 0x1160]);
 const DASH = /^[‐-―−﹘﹣－⁃]$/u;
@@ -51,7 +54,8 @@ function digit(cp) {
 
 /** One character folded: '' for an invisible one, else its plain Latin, ASCII-digit, '-' or ' ' form. Case is kept. */
 export function foldChar(ch) {
-  if (ch < '\x80') return ch === '\t' ? ' ' : ch;
+  if (ch === '\v' || ch === '\f' || ch === '\x85') return '\n';
+  if (ch < '\x80') return ch === '\t' ? ' ' : ch >= ' ' && ch !== '\x7f' || ch === '\n' || ch === '\r' ? ch : '';
   if (IGNORABLE.test(ch) || BLANK.has(ch.codePointAt(0))) return '';
   if (DASH.test(ch)) return '-';
   if (SPACE.test(ch)) return ' ';
