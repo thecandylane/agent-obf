@@ -4,8 +4,8 @@
 // along), and the author, editor, company and manager are cleared from the file's properties. Every other XML
 // part has its text and attribute values scrubbed; parts nothing here can check (building blocks, custom XML,
 // embedded files, the thumbnail, any file but pictures, fonts and recordings) are left out. The copy is read back,
-// every part of it: XML in full (schema-named attributes too), and the bytes of pictures and fonts as UTF-8 and
-// UTF-16. If any value survived, no file is returned. Parts are read in their own encoding (UTF-16 too) and
+// every part of it: XML in full (schema-named attributes too), a picture that reads as text (an SVG) as XML, and
+// the bytes of pictures and fonts as UTF-8 and UTF-16 in either byte order. If any value survived, no file is returned. Parts are read in their own encoding (UTF-16 too) and
 // written as UTF-8; a part that cannot be decoded refuses the copy. Runs in Node and browsers.
 import { unzip, extract, xmlPart } from './docs.js';
 
@@ -16,6 +16,7 @@ const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const unpct = (s) => s.replace(/(?:%[0-9a-f]{2})+/gi, (m) => { try { return decodeURIComponent(m); } catch { return m; } });
 const latin1 = (b) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return s; };
 const utf16le = (v) => { const b = new Uint8Array(v.length * 2); for (let i = 0; i < v.length; i++) { const c = v.charCodeAt(i); b[2 * i] = c & 255; b[2 * i + 1] = c >> 8; } return b; };
+const utf16be = (v) => { const b = utf16le(v); for (let i = 0; i < b.length; i += 2) [b[i], b[i + 1]] = [b[i + 1], b[i]]; return b; };
 
 /** Every mention a scrub replaced, longest first, as [regex, placeholder, value]. */
 function needlesOf(entities) {
@@ -30,8 +31,9 @@ function scrubPart(xml, needles) {
   const runs = []; // { a, b: the inner text's offsets in xml, text, para }
   const stack = [];
   let next = 0;
-  // w:t is text; w:instrText is a field code, which can hold a link: HYPERLINK "mailto:maria@…"
-  for (const m of xml.matchAll(/<w:p\b[^>]*\/>|<w:p\b[^>]*>|<\/w:p>|<w:(?:t|instrText)(\s[^>]*)?>([\s\S]*?)<\/w:(?:t|instrText)>/g)) {
+  // w:t is text; w:instrText is a field code, which can hold a link: HYPERLINK "mailto:maria@…". Every pattern in
+  // this file stays linear as docs.js's do: attributes are [^<>]*, a body stops at the next tag of its own name.
+  for (const m of xml.matchAll(/<w:p\b[^<>]*\/>|<w:p\b[^<>]*>|<\/w:p>|<w:(?:t|instrText)(\s[^<>]*)?>((?:(?!<\/?w:(?:t|instrText)\b)[\s\S])*)<\/w:(?:t|instrText)>/g)) {
     if (m[0].startsWith('<w:t') || m[0].startsWith('<w:instrText')) {
       const a = m.index + m[0].indexOf('>') + 1;
       runs.push({ a, b: a + m[2].length, open: [m.index, a], text: unesc(m[2]), para: stack.at(-1) ?? -1 });
@@ -77,10 +79,10 @@ function scrubPart(xml, needles) {
 
 function dropHistory(xml) {
   return xml
-    .replace(/<w:del\b[^>]*>[\s\S]*?<\/w:del>/g, '')
-    .replace(/<w:moveFrom\b[^>]*>[\s\S]*?<\/w:moveFrom>/g, '')
-    .replace(/<\/?w:(?:ins|moveTo)\b[^>]*>/g, '')
-    .replace(/<w:(rPr|pPr|sectPr|tblPr|trPr|tcPr|tblGridChange|numberingChange)Change\b[^>]*(?:\/>|>[\s\S]*?<\/w:\1Change>)/g, '')
+    .replace(/<w:del\b[^<>]*>(?:(?!<\/?w:del\b)[\s\S])*<\/w:del>/g, '')
+    .replace(/<w:moveFrom\b[^<>]*>(?:(?!<\/?w:moveFrom\b)[\s\S])*<\/w:moveFrom>/g, '')
+    .replace(/<\/?w:(?:ins|moveTo)\b[^<>]*>/g, '')
+    .replace(/<w:(rPr|pPr|sectPr|tblPr|trPr|tcPr|tblGridChange|numberingChange)Change\b[^<>]*(?:\/>|>(?:(?!<\/?w:\1Change\b)[\s\S])*<\/w:\1Change>)/g, '')
     .replace(/\bw:author="[^"]*"/g, 'w:author="Reviewer"')
     .replace(/\bw:initials="[^"]*"/g, 'w:initials="R"');
 }
@@ -101,7 +103,7 @@ const STRUCTURAL = /^(?:xmlns(?::.*)?|Type|ContentType|PartName|Extension|mc:\w+
  * Schema-named attributes are passed over unless all is set (the read-back sees them; the writer never rewrites them).
  */
 function eachValue(xml, text, attr, all = false) {
-  return xml.replace(/(<(?:[^>"']|"[^"]*"|'[^']*')*>)|([^<]+)/g, (m, tag, t) => {
+  return xml.replace(/(<(?:[^<>"']|"[^<"]*"|'[^<']*')*>)|([^<]+)/g, (m, tag, t) => {
     if (t) { const v = unesc(t), out = text(v); return out === v ? m : esc(out); }
     if (/^<[!?]/.test(tag)) { text(tag); return tag; } // CDATA is seen by the read-back, never rewritten
     return tag.replace(/(\s([\w:.-]+)\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (a, pre, name, dq, sq) => {
@@ -156,26 +158,26 @@ export async function scrubDocx(bytes, result) {
     let data = await read();
     if (!isXml(name)) { files.push([name, data]); continue; }
     // read in the part's own encoding, written back as UTF-8: the declaration says so
-    let xml = xmlPart(data).replace(/^(<\?xml[^>]*?\bencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"').replace(/<!--[\s\S]*?-->/g, '')
+    let xml = xmlPart(data).replace(/^(<\?xml[^>]*?\bencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"').replace(/<!--(?:(?!<!--)[\s\S])*?-->/g, '')
       // the embedded object, control or chart workbook is gone: drop what pointed at it
-      .replace(/<(o:OLEObject|c:externalData|w:control)\b(?:[^>"']|"[^"]*"|'[^']*')*?(?:\/>|>[\s\S]*?<\/\1>)/g, '');
+      .replace(/<(o:OLEObject|c:externalData|w:control)\b(?:[^<>"']|"[^<"]*"|'[^<']*')*?(?:\/>|>(?:(?!<\/?\1\b)[\s\S])*<\/\1>)/g, '');
     if (/^word\/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$/.test(name)) {
       xml = scrubPart(dropHistory(xml), needles);
     } else if (/^word\/people\.xml$/.test(name)) {
-      xml = xml.replace(/\bw:author="[^"]*"/g, 'w:author="Reviewer"').replace(/<w15:presenceInfo\b[^>]*\/>/g, '');
+      xml = xml.replace(/\bw:author="[^"]*"/g, 'w:author="Reviewer"').replace(/<w15:presenceInfo\b[^<>]*\/>/g, '');
     } else if (/\.rels$/.test(name)) {
-      xml = xml.replace(/<Relationship\b[^>]*>/g, (rel) => {
+      xml = xml.replace(/<Relationship\b[^<>]*>/g, (rel) => {
         const t = rel.match(/\bTarget="([^"]*)"/)?.[1];
         return t != null && !/\bTargetMode="External"/.test(rel) && dropped(partOf(name, unesc(t))) ? '' : rel;
       })
         // a link to mailto:maria@… or a client's site points nowhere in the copy
         .replace(/\bTarget="([^"]*)"/g, (m, t) => (needles.some(([re]) => (re.lastIndex = 0, re.test(unesc(t)))) ? 'Target="#"' : m));
     } else if (name === '[Content_Types].xml') {
-      xml = xml.replace(/<Override\b[^>]*\bPartName="\/?([^"]*)"[^>]*>/g, (m, p) => (dropped(p) ? '' : m));
+      xml = xml.replace(/<Override\b[^<>]*>/g, (m) => { const p = m.match(/\bPartName="\/?([^"]*)"/)?.[1]; return p != null && dropped(p) ? '' : m; });
     } else if (name === 'docProps/core.xml') {
-      xml = xml.replace(/<(dc:creator|cp:lastModifiedBy|dc:title|dc:subject|cp:keywords|dc:description|cp:category)>[\s\S]*?<\/\1>/g, '<$1></$1>');
+      xml = xml.replace(/<(dc:creator|cp:lastModifiedBy|dc:title|dc:subject|cp:keywords|dc:description|cp:category)>(?:(?!<\/?\1\b)[\s\S])*<\/\1>/g, '<$1></$1>');
     } else if (name === 'docProps/app.xml') {
-      xml = xml.replace(/<(Company|Manager|HyperlinkBase)>[\s\S]*?<\/\1>/g, '<$1></$1>');
+      xml = xml.replace(/<(Company|Manager|HyperlinkBase)>(?:(?!<\/?\1\b)[\s\S])*<\/\1>/g, '<$1></$1>');
     }
     // then every text node and attribute value in every part: alt text, titles of parts, SmartArt, chart labels
     files.push([name, enc.encode(eachValue(xml, swap, swap))]);
@@ -186,15 +188,22 @@ export async function scrubDocx(bytes, result) {
   const binary = []; // the parts copied as they are, one byte a character
   for (const [name, read] of unzip(out)) {
     seen.push(name);
-    if (!isXml(name)) { binary.push(latin1(await read())); continue; }
-    const xml = xmlPart(await read()), nodes = [];
+    const raw = await read();
+    let xml;
+    if (isXml(name)) xml = xmlPart(raw);
+    else {
+      binary.push(latin1(raw));
+      // a picture that is text (an SVG) is read as XML too: '&#77;aria' or <tspan>s are a name to whoever draws it
+      try { xml = xmlPart(raw); } catch { continue; }
+    }
+    const nodes = [];
     // every attribute value, schema names too, as written and with %-escapes decoded (a link's query string)
     eachValue(xml, (t) => (nodes.push(t), t), (v) => (seen.push(v, unpct(v), unpct(v.replace(/\+/g, ' '))), v), true);
     seen.push(xml, ...nodes, nodes.join(''));
   }
-  // a picture or font with a value in its bytes (text after the image's end, metadata), as UTF-8 or UTF-16.
-  // ponytail: values under 4 bytes are not looked for in binary parts, where they turn up by chance
-  const inBinary = (v) => [enc.encode(v), utf16le(v)].some((b) => b.length >= 4 && binary.some((p) => p.includes(latin1(b))));
+  // a picture or font with a value in its bytes (text after the image's end, metadata), as UTF-8 or UTF-16 either
+  // way round. ponytail: values under 4 bytes are not looked for in binary parts, where they turn up by chance
+  const inBinary = (v) => [enc.encode(v), utf16le(v), utf16be(v)].some((b) => b.length >= 4 && binary.some((p) => p.includes(latin1(b))));
   const left = needles.filter(([re, , v]) => seen.some((s) => (re.lastIndex = 0, re.test(s))) || inBinary(v));
   if (left.length) throw new Error(`the edited copy still held ${left.length} value(s), so it was not written`);
   return out;

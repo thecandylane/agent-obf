@@ -80,15 +80,20 @@ export function xmlPart(b) {
 }
 const part = async (entries, n) => xmlPart(await entries.get(n)());
 
+// The patterns here stay linear on any part, however it is built. A tag holds no '<', so its attributes are [^<>]*;
+// an element's body stops at the next tag of the same name ((?:(?!<\/?name\b)[\s\S])*), which on well-formed XML
+// is where a lazy [\s\S]*? would stop too; and a tag's attributes are read from the tag on its own, not by one
+// pattern that walks the tag once for each attribute. A pattern that can run on to the end of the part is quadratic.
+
 /** A WordprocessingML or DrawingML part as text: paragraphs on their own lines, tabs and breaks kept, deleted text marked. */
 function ooxmlText(xml) {
   return xmlText(xml
-    .replace(/<w:tab\b[^>]*\/>|<a:tab\b[^>]*\/>/g, '\t')
-    .replace(/<w:br\b[^>]*\/>|<w:cr\b[^>]*\/>|<a:br\b[^>]*\/>/g, '\n')
+    .replace(/<w:tab\b[^<>]*\/>|<a:tab\b[^<>]*\/>/g, '\t')
+    .replace(/<w:br\b[^<>]*\/>|<w:cr\b[^<>]*\/>|<a:br\b[^<>]*\/>/g, '\n')
     .replace(/<\/w:p>|<\/a:p>/g, '\n')
-    .replace(/<w:delText\b[^>]*>([\s\S]*?)<\/w:delText>/g, ' [deleted: $1] ')
-    .replace(/<w:instrText\b[^>]*>([\s\S]*?)<\/w:instrText>/g, ' $1 ')
-    .replace(/<[^>]+>/g, '')) // OOXML keeps text only inside elements, so what is left between tags is the text
+    .replace(/<w:delText\b[^<>]*>((?:(?!<\/?w:delText\b)[\s\S])*)<\/w:delText>/g, ' [deleted: $1] ')
+    .replace(/<w:instrText\b[^<>]*>((?:(?!<\/?w:instrText\b)[\s\S])*)<\/w:instrText>/g, ' $1 ')
+    .replace(/<[^<>]+>/g, '')) // OOXML keeps text only inside elements, so what is left between tags is the text
     .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -101,16 +106,17 @@ async function properties(entries) {
   const read = async (n) => (entries.has(n) ? part(entries, n) : '');
   const core = await read('docProps/core.xml');
   for (const [tag, label] of [['dc:creator', 'Author'], ['cp:lastModifiedBy', 'Last modified by'], ['dc:title', 'Title'], ['dc:subject', 'Subject'], ['cp:keywords', 'Keywords'], ['dc:description', 'Description'], ['cp:category', 'Category']]) {
-    const m = core.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
+    const m = core.match(new RegExp(`<${tag}[^<>]*>((?:(?!<\\/?${tag}\\b)[\\s\\S])*)</${tag}>`));
     if (m && m[1].trim()) out.push(`${label}: ${xmlText(m[1].trim())}`);
   }
   const app = await read('docProps/app.xml');
   for (const [tag, label] of [['Company', 'Company'], ['Manager', 'Manager'], ['HyperlinkBase', 'Link base']]) {
-    const m = app.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`));
+    const m = app.match(new RegExp(`<${tag}>((?:(?!<\\/?${tag}\\b)[\\s\\S])*)</${tag}>`));
     if (m && m[1].trim()) out.push(`${label}: ${xmlText(m[1].trim())}`);
   }
   const custom = await read('docProps/custom.xml');
-  for (const m of custom.matchAll(/<property\b[^>]*\bname="([^"]*)"[^>]*>[\s\S]*?<vt:\w+>([\s\S]*?)<\/vt:\w+>/g)) out.push(`${xmlText(m[1])}: ${xmlText(m[2])}`);
+  for (const m of custom.matchAll(/<property\b([^<>]*)>(?:(?!<\/?property\b)[\s\S])*?<vt:\w+>((?:(?!<\/?vt:)[\s\S])*)<\/vt:\w+>/g))
+    out.push(`${xmlText(m[1].match(/\bname="([^"]*)"/)?.[1] ?? '')}: ${xmlText(m[2])}`);
   return out;
 }
 
@@ -118,7 +124,8 @@ async function properties(entries) {
 async function links(entries, relsName) {
   if (!entries.has(relsName)) return [];
   const xml = await part(entries, relsName);
-  return [...xml.matchAll(/Target="([^"]+)"[^>]*TargetMode="External"|TargetMode="External"[^>]*Target="([^"]+)"/g)].map((m) => xmlText(m[1] ?? m[2]));
+  return (xml.match(/<[^<>]*>/g) ?? []).filter((t) => t.includes('TargetMode="External"')).map((t) => t.match(/Target="([^"]+)"/)?.[1])
+    .filter(Boolean).map(xmlText);
 }
 
 const byNumber = (a, b) => (+(a.match(/(\d+)\.xml$/)?.[1] ?? 0)) - (+(b.match(/(\d+)\.xml$/)?.[1] ?? 0));
@@ -161,7 +168,7 @@ async function pptx(entries) {
   for (const n of names.filter((x) => /^ppt\/comments\/.*\.xml$|^ppt\/commentAuthors\.xml$/.test(x))) {
     const xml = await dec(n);
     authors(xml).forEach((a) => who.add(a));
-    const t = xmlText(xml.replace(/<p:text>([\s\S]*?)<\/p:text>/g, '$1\n').replace(/<[^>]+>/g, '')).trim();
+    const t = xmlText(xml.replace(/<p:text>((?:(?!<\/?p:text\b)[\s\S])*)<\/p:text>/g, '$1\n').replace(/<[^<>]+>/g, '')).trim();
     if (t) sections.push(`--- Comments ---\n${t}`);
   }
   return { sections, who };
@@ -169,12 +176,14 @@ async function pptx(entries) {
 
 async function xlsx(entries) {
   const dec = async (n) => (entries.has(n) ? part(entries, n) : '');
-  const shared = [...(await dec('xl/sharedStrings.xml')).matchAll(/<si>([\s\S]*?)<\/si>/g)]
-    .map((m) => xmlText([...m[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join('')));
+  const shared = [...(await dec('xl/sharedStrings.xml')).matchAll(/<si>((?:(?!<\/?si\b)[\s\S])*)<\/si>/g)]
+    .map((m) => xmlText([...m[1].matchAll(/<t\b[^<>]*>((?:(?!<\/?t\b)[\s\S])*)<\/t>/g)].map((t) => t[1]).join('')));
   const wb = await dec('xl/workbook.xml');
   const rels = await dec('xl/_rels/workbook.xml.rels');
-  const target = new Map([...rels.matchAll(/<Relationship\b[^>]*\bId="([^"]+)"[^>]*\bTarget="([^"]+)"/g)].map((m) => [m[1], m[2]]));
-  const sheets = [...wb.matchAll(/<sheet\b[^>]*\bname="([^"]*)"[^>]*\br:id="([^"]+)"/g)].map((m) => ({ name: xmlText(m[1]), file: 'xl/' + (target.get(m[2]) ?? '').replace(/^\/?xl\//, '') }));
+  const at = (tag, name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1];
+  const target = new Map((rels.match(/<Relationship\b[^<>]*/g) ?? []).map((t) => [at(t, 'Id'), at(t, 'Target')]).filter(([id, t]) => id != null && t != null));
+  const sheets = (wb.match(/<sheet\b[^<>]*/g) ?? []).map((t) => [at(t, 'name'), at(t, 'r:id')]).filter(([n, id]) => n != null && id != null)
+    .map(([n, id]) => ({ name: xmlText(n), file: 'xl/' + (target.get(id) ?? '').replace(/^\/?xl\//, '') }));
   const sections = [];
   const who = new Set();
   // A sheet is at most 16,384 columns wide (XFD, Excel's own limit). A reference further out would size the row
@@ -188,14 +197,14 @@ async function xlsx(entries) {
   for (const s of sheets) {
     const xml = await dec(s.file);
     const rows = [];
-    for (const r of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    for (const r of xml.matchAll(/<row\b[^<>]*>((?:(?!<\/?row\b)[\s\S])*)<\/row>/g)) {
       const row = [];
-      for (const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      for (const c of r[1].matchAll(/<c\b([^<>]*?)(?:\/>|>((?:(?!<\/?c\b)[\s\S])*)<\/c>)/g)) {
         const ref = c[1].match(/\br="([A-Z]+\d+)"/)?.[1];
         const t = c[1].match(/\bt="(\w+)"/)?.[1];
-        const v = c[2]?.match(/<v>([\s\S]*?)<\/v>/)?.[1];
-        const inline = c[2]?.match(/<is>([\s\S]*?)<\/is>/)?.[1];
-        let val = t === 's' ? shared[+v] ?? '' : t === 'inlineStr' ? xmlText((inline ?? '').replace(/<[^>]+>/g, '')) : xmlText(v ?? '');
+        const v = c[2]?.match(/<v>((?:(?!<\/?v\b)[\s\S])*)<\/v>/)?.[1];
+        const inline = c[2]?.match(/<is>((?:(?!<\/?is\b)[\s\S])*)<\/is>/)?.[1];
+        let val = t === 's' ? shared[+v] ?? '' : t === 'inlineStr' ? xmlText((inline ?? '').replace(/<[^<>]+>/g, '')) : xmlText(v ?? '');
         if (t === 'b') val = val === '1' ? 'TRUE' : 'FALSE';
         row[ref ? col(ref) : row.length] = val;
       }
@@ -207,8 +216,8 @@ async function xlsx(entries) {
   for (const n of [...entries.keys()].filter((x) => /^xl\/comments\d*\.xml$|^xl\/threadedComments\/.*\.xml$/.test(x))) {
     const xml = await dec(n);
     authors(xml).forEach((a) => who.add(a));
-    for (const a of xml.matchAll(/<author>([\s\S]*?)<\/author>/g)) who.add(xmlText(a[1]));
-    const t = xmlText(xml.replace(/<author>[\s\S]*?<\/author>/g, '').replace(/<\/comment>|<\/threadedComment>/g, '\n').replace(/<[^>]+>/g, '')).trim();
+    for (const a of xml.matchAll(/<author>((?:(?!<\/?author\b)[\s\S])*)<\/author>/g)) who.add(xmlText(a[1]));
+    const t = xmlText(xml.replace(/<author>(?:(?!<\/?author\b)[\s\S])*<\/author>/g, '').replace(/<\/comment>|<\/threadedComment>/g, '\n').replace(/<[^<>]+>/g, '')).trim();
     if (t) sections.push(`--- Comments ---\n${t}`);
   }
   return { sections, who };
@@ -277,7 +286,7 @@ export async function extract(bytes, name = '') {
   let { text, note } = decodeText(b);
   const notes = note ? [note] : [];
   if (ext === 'html' || ext === 'htm' || /^\s*<(?:!doctype html|html)/i.test(text)) {
-    text = xmlText(text.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h\d)>/gi, '\n').replace(/<[^>]+>/g, ''));
+    text = xmlText(text.replace(/<(script|style)\b(?:(?!<\/?\1\b)[\s\S])*<\/\1>/gi, '').replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h\d)>/gi, '\n').replace(/<[^<>]+>/g, ''));
     return { text, kind: 'html', notes };
   }
   return { text, kind: ext || 'text', notes };
