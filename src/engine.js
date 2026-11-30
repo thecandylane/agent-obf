@@ -375,7 +375,10 @@ const LINK_ZONES = [
   // <address with spaces>, escaped or nested parentheses all count; still open at the end of what has streamed so
   // far, it runs to the end. A blank line ends it, as it ends a paragraph. Over-matching only leaves a placeholder.
   /\]\((?:\\.|[^()\n\\]|\n(?![ \t]*\n)|\((?:\\.|[^()\n\\])*\))*\)?/g,
-  /^[ \t]{0,3}\[[^\]]+\]:[ \t]*\n?.*/gm, // Markdown reference definitions: the rest of the line, or the next one
+  // Markdown reference definitions: the rest of the line, or the next one. One inside a list item or a block quote
+  // counts for the whole document too, and a label ends at a bracket that is not escaped (it holds no unescaped "[",
+  // so a line that opens one and never closes it stops at the next "[")
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*\[(?:\\.|[^[\]\\]){1,999}\]:[ \t]*\n?.*/gm,
   /<(?:https?|ftp|mailto|data):[^>\s]*>/gi, // autolinks
   // a whole HTML tag, every attribute in it (src, srcset, style with url() or image-set(), onerror, ...), and a tag
   // still open at the end of what has streamed so far: no list of attributes to keep up to date
@@ -392,14 +395,35 @@ export function linkZones(text, before = '') {
   // found in the folded text, so an escaped scheme (&#104;ttp:) or a look-alike letter still opens a zone
   const f = fold(before + text);
   const zones = [...LINK_ZONES.flatMap((re) => [...f.folded.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(f.folded)];
-  return zones.filter(([a, b]) => b > a).map(([a, b]) => { const [s, e] = span(f, a, b); return [s - before.length, e - before.length]; });
+  const sorted = zones.filter(([a, b]) => b > a).map(([a, b]) => { const [s, e] = span(f, a, b); return [s - before.length, e - before.length]; })
+    .sort((x, y) => x[0] - y[0]);
+  // sorted, and zones that overlap joined into one, so inZones() can walk them once
+  const out = [];
+  for (const z of sorted) {
+    const last = out[out.length - 1];
+    if (last && z[0] <= last[1]) last[1] = Math.max(last[1], z[1]);
+    else out.push(z);
+  }
+  return out;
+}
+
+/** Whether an offset is inside one of linkZones' zones. Ask in increasing order: it walks the zones once. */
+export function inZones(zones) {
+  let k = 0;
+  return (at) => {
+    while (k < zones.length && zones[k][1] <= at) k++;
+    return k < zones.length && at >= zones[k][0];
+  };
 }
 
 /** Markdown link and image addresses, from "](" to the parenthesis that closes it at any depth (or the end). */
 function markdownTargets(t) {
   const out = [];
-  for (let i = t.indexOf(']('); i !== -1; i = t.indexOf('](', i + 2)) {
-    let depth = 0, j = i + 1;
+  // a "](" inside the last address found has an address inside it too, so the scan starts again after it: each
+  // character is walked once, where a scan for every "](" of an address that never closes was quadratic
+  for (let i = t.indexOf('](', 0), j = 0; i !== -1; i = t.indexOf('](', Math.max(i + 2, j))) {
+    let depth = 0;
+    j = i + 1;
     for (; j < t.length; j++) {
       const c = t[j];
       if (c === '\\') { j++; continue; }
@@ -418,10 +442,10 @@ export function restore(answer, keyObj, { links = false, before = '' } = {}) {
   const map = keyObj?.map ?? keyObj ?? {};
   const ids = new Set(Object.keys(map));
   const text = String(answer);
-  const zones = links ? [] : linkZones(text, before);
+  const inLink = inZones(links ? [] : linkZones(text, before));
   return text.replace(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g, (m, type, n, at) => {
     const id = `${type.toUpperCase()}_${n}`;
-    if (!ids.has(id) || zones.some(([a, b]) => at >= a && at < b)) return m;
+    if (inLink(at) || !ids.has(id)) return m;
     return map[id];
   });
 }

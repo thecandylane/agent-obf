@@ -29,17 +29,20 @@ const tool = (name) => ({ model: 'm', messages: [{ role: 'user', content: 'hi' }
 test('#5 a thin value in a field sent as written is held under review and refused under block, never sent', async () => {
   const { g, url } = await serve({ policy: 'review' });
   const n = seen.length;
-  const r = await post(url, '/v1/chat/completions', tool('Maria_Thibodeaux'));
+  const r = await post(url, '/v1/chat/completions', tool('Maria_report'));
   assert.equal(r.status, 422);
   assert.equal((await r.json()).error.type, 'agent_obf_held');
   assert.equal(g.held()[0].items[0].value, 'Maria');
   assert.equal(seen.length, n, 'nothing reached the model');
   const { url: b } = await serve({ policy: 'block' });
-  assert.equal((await post(b, '/v1/chat/completions', tool('Maria_Thibodeaux'))).status, 422);
+  assert.equal((await post(b, '/v1/chat/completions', tool('Maria_report'))).status, 422);
   assert.equal(seen.length, n);
   // flag refuses it too (it cannot be hidden there); a plain tool name passes under every policy
   const { url: f } = await serve({});
-  assert.equal((await post(f, '/v1/chat/completions', tool('Maria_Thibodeaux'))).status, 422);
+  assert.equal((await post(f, '/v1/chat/completions', tool('Maria_report'))).status, 422);
+  // a whole name written for a machine is not thin (r5 #22): refused outright under every policy, never sent
+  for (const u of [url, b, f]) assert.equal((await post(u, '/v1/chat/completions', tool('Maria_Thibodeaux'))).status, 500);
+  assert.equal(seen.length, n);
   assert.equal((await post(f, '/v1/chat/completions', tool('get_weather'))).status, 200);
   assert.equal((await post(b, '/v1/chat/completions', tool('get_weather'))).status, 200);
 });

@@ -151,6 +151,39 @@ export function detectNames(f, on, spanOf) {
     }
   }
 
+  // a name written for a machine: Maria_Thibodeaux, Maria-Thibodeaux, Maria.Thibodeaux, THIBODEAUX_MARIA,
+  // /clients/Maria_L_Thibodeaux/. A separator does not make it another name, so the whole name goes, not just the
+  // first one. Both halves must be known names, a first name that is not also a word ("MAX_PAGE", "Grant_Date") and
+  // a surname, so "Sales-Marketing" and "Zero-Day" stay. All lower case is a username (detectHandles). Where a word
+  // at either end is also part of a name written with a space ("Rebecca Stein/Diane Osei"), those are two people.
+  if (on.names) {
+    const PART = String.raw`\p{L}[\p{L}'’]*`;
+    const named = (a, b) => LISTS.first.has(bare(a)) && !AMBIGUOUS.has(bare(a)) && LISTS.last.has(bare(b));
+    const pair = (a, b) => isCap(a) && isCap(b) && !NOT_FIRST.has(bare(a)) && !NOT_FIRST.has(bare(b)) && (named(a, b) || named(b, a));
+    const nameWord = (w) => !!w && isCap(w[1]) && !NOT_FIRST.has(bare(w[1])) && (LISTS.first.has(bare(w[1])) || LISTS.last.has(bare(w[1])));
+    for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’@])${PART}(?:[_\/\\+.-]${PART})+(?![\p{L}'’@])`, 'gu'))) {
+      // its words with their offsets; an initial may sit between the halves (Maria_L_Thibodeaux)
+      const ws = [...m[0].matchAll(new RegExp(PART, 'gu'))].map((w) => ({ t: w[0], a: m.index + w.index, b: m.index + w.index + w[0].length }));
+      const end = m.index + m[0].length;
+      const outside = [nameWord(/(\p{L}[\p{L}'’]*)[ \t]+$/u.exec(f.folded.slice(Math.max(0, m.index - 40), m.index))),
+        nameWord(/^[ \t]+(\p{L}[\p{L}'’]*)/u.exec(f.folded.slice(end, end + 40)))];
+      const hit = ws.map(() => false);
+      for (let k = 0; k + 1 < ws.length; k++) {
+        const g = ws[k + 1].t.length === 1 && k + 2 < ws.length ? 2 : 1;
+        if ((k === 0 && outside[0]) || (k + g === ws.length - 1 && outside[1])) continue;
+        if (pair(ws[k].t, ws[k + g].t)) for (let x = k; x <= k + g; x++) hit[x] = true;
+      }
+      for (let k = 0; k < ws.length; k++) {
+        if (!hit[k]) continue;
+        let e = k;
+        while (e + 1 < ws.length && hit[e + 1]) e++;
+        const [start, end] = spanOf(f, ws[k].a, ws[e].b);
+        out.push({ start, end, type: 'PERSON', category: 'names', source: 'first-last' });
+        k = e;
+      }
+    }
+  }
+
   // label lines, greetings and sign-offs: the capitalized words after them, whatever they are
   const after = [
     new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})`, 'dgiu'),
