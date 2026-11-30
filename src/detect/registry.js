@@ -51,6 +51,54 @@ export const MODELS = {
     // the stock labels, plus one it was trained on for the other ID numbers (customer, patient, plan, licence)
     types: { name: 'PERSON', organization: 'ORG', 'case number': 'ID', username: 'HANDLE', 'employee id': 'ID', 'account number': 'ACCOUNT', 'location address': 'ADDRESS', 'id number': 'ID' },
   },
+  // Candidates for a third detector, opt-in. Their dev numbers are in README.md.
+  'gliner-pii-large': {
+    kind: 'gliner-token', // token-level GLiNER: start, end and inside scores per word (src/detect/gliner-token.js)
+    repo: 'knowledgator/gliner-pii-large-v1.0',
+    revision: 'f847f54fbc97ad6e78bfa20ed9c5e5d5c43327b9',
+    license: 'Apache-2.0',
+    files: {
+      'tokenizer.json': '8ab96e6f4643bf269d56818f7f507c8ac1173adb28402704dfe7b7c1e6124ccf',
+      'tokenizer_config.json': '884542579ae0063aaf25a0a19f66838428f3070b1740dc30c8dea20d79b51365',
+      'special_tokens_map.json': 'b2f1b2f15f29a6b6d9d6ea4eca1675d2c231a71477f151d48f79cc83a625ba21',
+      'onnx/model_quint8.onnx': '65260f808caecc0a9f3ebf3c07303809155a82cd78b20ca5ea1fa06377436c44',
+    },
+    types: { name: 'PERSON', organization: 'ORG', 'case number': 'ID', username: 'HANDLE', 'employee id': 'ID', 'account number': 'ACCOUNT', 'location address': 'ADDRESS' },
+  },
+  'bert-base-ner': {
+    kind: 'ner', // a plain BIO tagger (src/detect/ner.js); only people and organisations are kept
+    repo: 'Xenova/bert-base-NER', // dslim/bert-base-NER (MIT) exported to ONNX
+    revision: '8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa',
+    license: 'MIT',
+    files: {
+      'config.json': 'a73a2eccc921bbdea95a94b49a157d3694b5c2abbae7a6f3000e14404a9c31a8',
+      'tokenizer.json': '343989712a36cd8b253efeaf8baf6a08b9d2583f78e395e83832e8ee9f8d8ee1',
+      'tokenizer_config.json': '5be1a180e9badb4811a6c31502d70fb35a085af5457982937419c42d7530bae6',
+      'onnx/model_quantized.onnx': 'caaee70a5518ec7f9e46e5308fcc9263a8c227703a9ce46cf61c69a552349648',
+    },
+    types: { PER: 'PERSON', ORG: 'ORG' },
+  },
+  // nvidia/gliner-PII (revision bd23e8ef4425fd04e34c5204ab49ffaa706eae79), exported to ONNX on this machine: NVIDIA
+  // publishes PyTorch weights only. Its licence allows commercial use and redistribution with a copy of the licence
+  // and a NOTICE, but NVIDIA may change it and it ends if a guardrail is bypassed, so it is not Apache or MIT. Local only.
+  'nvidia-gliner-pii': {
+    kind: 'gliner',
+    local: 'scripts/export-gliner-onnx.py --fp32 from nvidia/gliner-PII (see README.md)',
+    modelFile: 'onnx/model.onnx', // 32-bit, 1.8 GB: in 8 bits it scores names and companies near zero
+    repo: 'local/nvidia-gliner-pii',
+    revision: 'local',
+    license: 'NVIDIA Open Model License',
+    files: {
+      'tokenizer.json': '953deb290bdcbd985bb91223801eeb4bea79021f0d2e24ebb764dcd2b0816cf9',
+      'tokenizer_config.json': '90ccec9ada3be53f8ef5da7187ab669ba0a8ae7d5c4d3b7cf10550a24fd7994d',
+      'special_tokens_map.json': 'b2f1b2f15f29a6b6d9d6ea4eca1675d2c231a71477f151d48f79cc83a625ba21',
+      'added_tokens.json': '0a4df7f7953a90443fa51b6ca723242f6cb29e7fc34b1f27fc320c8e60de45b7',
+      'NOTICE': '5180dd595192e5c39b97833ceff2424c5a25124a3464e679e620fec31ec23c2f',
+      'onnx/model.onnx': 'a5e0a7c8f37efcdd35e7aa1a09b8a87489b49bd5a71d424010d7ca98ed933ca2',
+    },
+    // the labels it was trained on (Nemotron-PII's)
+    types: { first_name: 'PERSON', last_name: 'PERSON', company_name: 'ORG', user_name: 'HANDLE', employee_id: 'ID', customer_id: 'ID', account_number: 'ACCOUNT', street_address: 'ADDRESS' },
+  },
   // not a detector: speech to text for recordings (src/transcribe.js), so a meeting can be scrubbed like any text
   'whisper-base': {
     kind: 'asr',

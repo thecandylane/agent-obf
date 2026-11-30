@@ -84,9 +84,16 @@ export async function loadDetector(name, { dir = modelsDir(), minScore } = {}) {
   if (spec.kind === 'asr') throw new Error(`${name} turns speech into text; it is not a detector`);
   if (!hasModel(name, dir)) throw new Error(`${name} is not in ${dir}; ${howToGet(name)}`);
   await checkPins(name, dir);
-  if (spec.kind === 'gliner') {
-    const { loadGliner } = await import('./gliner.js');
-    const find = await loadGliner(`${dir}/${spec.repo}`);
+  if (spec.kind === 'ner') {
+    const { loadNer } = await import('./ner.js');
+    const find = await loadNer(`${dir}/${spec.repo}`);
+    return async (text) => (await find(text))
+      .filter((e) => spec.types[e.label] && e.score >= minScore && e.text.trim().length >= 2)
+      .map((e) => ({ text: e.text, type: spec.types[e.label], score: e.score, detector: name }));
+  }
+  if (spec.kind === 'gliner' || spec.kind === 'gliner-token') {
+    const loadGliner = spec.kind === 'gliner' ? (await import('./gliner.js')).loadGliner : (await import('./gliner-token.js')).loadGlinerToken;
+    const find = await loadGliner(`${dir}/${spec.repo}`, spec.modelFile ? { modelFile: spec.modelFile } : {});
     const labels = Object.keys(spec.types);
     return async (text) => (await find(text, labels, minScore))
       .filter((e) => e.text.trim().length >= 2)
