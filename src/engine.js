@@ -455,11 +455,13 @@ export function scrub(text, opts = {}) {
   const aliases = aliasesOf(spans, text);
   spans = spans.concat(findWords(f, aliases)); // concat, not push(...): a big document has more spans than a call takes arguments
 
-  // initials right before a person's name are part of it: A. D. Goldberg, J. Okafor
+  // initials right before a person's name are part of it: A. D. Goldberg, J. Okafor. Not after a capitalized word:
+  // "Plan B. Smith", "Appendix C. Okafor"
   for (const s of spans) {
     if (s.type !== 'PERSON') continue;
-    const m = /(?<![\p{L}\p{N}.])(?:\p{Lu}\.[ \t]?){1,3}$/u.exec(text.slice(Math.max(0, s.start - 9), s.start));
-    if (m) s.start -= m[0].length;
+    const before = text.slice(Math.max(0, s.start - 40), s.start);
+    const m = /(?<![\p{L}\p{N}.])(?:\p{Lu}\.[ \t]?){1,3}$/u.exec(before);
+    if (m && !/\p{Lu}[\p{L}'’-]*[ \t]+$/u.test(before.slice(0, m.index))) s.start -= m[0].length;
   }
   spans = merge(spans);
   linkMentions(spans, text);
