@@ -208,6 +208,25 @@ export function detectNames(f, on, spanOf) {
     }
   }
 
+  // nicknames: Camille "Cam" Dubois, Rajesh (Raj) Patel, Camille Dubois (Cam), Jennifer Park (goes by Jen). The nickname
+  // is the same person, so it takes the full name's placeholder (`name`) and is found again on its own. The first name
+  // must be a known one, and the nickname a known first name or start with the same two letters, so "Kendall Square
+  // (Cambridge)" and "Sam Okafor (Sportswear)" stay.
+  if (on.names) {
+    const W = String.raw`\p{Lu}[\p{Ll}'’-]+`;
+    const nick = (first, n) => (isFirst(n) && !AMBIGUOUS.has(bare(n))) || bare(first).slice(0, 2) === bare(n).slice(0, 2);
+    const add = (a, b, name) => { const [start, end] = spanOf(f, a, b); out.push({ start, end, type: 'PERSON', category: 'names', source: 'nickname', name }); };
+    for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’-])(?<a>${W})[ \t]+["“'‘(](?<n>\p{Lu}\p{Ll}+)["”'’)][ \t]+(?<b>${W})(?![\p{L}])`, 'dgu'))) {
+      if (isFirst(m.groups.a) && nick(m.groups.a, m.groups.n)) add(m.index, m.index + m[0].length, `${m.groups.a} ${m.groups.b}`);
+    }
+    for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’-])(?<a>${W}(?:[ \t]+${W}){1,2})[ \t]+\((?:goes by[ \t]+)?["“]?(?<n>\p{Lu}\p{Ll}+)["”]?\)`, 'dgu'))) {
+      const a = m.groups.a;
+      if (!isFirst(a.split(/[ \t]+/)[0]) || !nick(a, m.groups.n) || a.split(/[ \t]+/).some((w) => NOT_FIRST.has(bare(w)) || ORG_SUFFIX.has(bare(w)))) continue;
+      add(m.indices.groups.a[0], m.indices.groups.a[1], a);
+      add(m.indices.groups.n[0], m.indices.groups.n[1], a);
+    }
+  }
+
   // label lines, greetings and sign-offs: the capitalized words after them, whatever they are
   const after = [
     new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})`, 'dgiu'),

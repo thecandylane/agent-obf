@@ -238,7 +238,7 @@ export function scrub(text, opts = {}) {
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
     ...(opts.decoded ? [] : encodedSpans(text, opts)),
   ];
-  for (const s of spans) s.entity ??= canonical(s.type, text.slice(s.start, s.end));
+  for (const s of spans) s.entity ??= canonical(s.type, s.name ?? text.slice(s.start, s.end)); // a nickname's `name` is the full name
 
   // the parts of a session's earlier names ("Maria", "Thibodeaux"), each only if one earlier entity has it
   const sessionParts = new Map();

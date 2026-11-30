@@ -40,6 +40,16 @@ test('given names from outside the US lists, and words the dictionary writes cap
   for (const t of ['We ship to Canada on Tue and Jul 3.', 'Per the contract, rates increase.']) assert.equal(scrub(t).text, t);
 });
 
+test('a nickname is the same person: one placeholder, and found again on its own', () => {
+  for (const t of ['Prepared by: Camille "Cam" Dubois. Later Camille Dubois and Cam met.', 'Rajesh Patel (Raj), Credit Risk. Raj agreed.',
+    'Jennifer Park (goes by Jen) said so. Ask Jen.']) {
+    const r = scrub(t);
+    assert.equal(new Set(r.spans.map((s) => s.id)).size, 1, `${t} → ${r.text}`);
+    assert.doesNotMatch(r.text, /Cam\b|Raj\b|Jen\b/, r.text);
+  }
+  for (const t of ['Kendall Square (Cambridge) is near.', 'Sam Okafor (Sportswear) agreed.']) assert.match(scrub(t).text, /\((?:Cambridge|Sportswear)\)/);
+});
+
 test('a name part inside a longer value keeps that value its own: a Slack id is not the person named elsewhere', () => {
   const r = scrub('followed up with Dave Reinhardt today. also <@U02DAVE_OKAFOR> asked about it');
   const ids = r.spans.map((s) => s.id);
@@ -49,4 +59,6 @@ test('a name part inside a longer value keeps that value its own: a Slack id is 
 test('the lower case name rule stays linear', () => {
   fast('greg '.repeat(40000));
   fast('kate russo '.repeat(20000));
+  fast('Camille "Cam" Dubois (Cam) '.repeat(8000));
+  fast('Camille Dubois Camille Dubois (Cam'.repeat(6000));
 });
