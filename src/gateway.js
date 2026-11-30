@@ -6,7 +6,7 @@
 // for one request, in memory.
 //
 // config: { listen: '127.0.0.1:8787', upstreams: { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com' },
-//           policy: 'flag' | 'block' | 'review', terms, categories, detectors: [...], audit: '/path/audit.jsonl' | null,
+//           policy: 'flag' | 'block' | 'review', terms, categories, strict: false, detectors: [...], audit: '/path/audit.jsonl' | null,
 //           decisions: '/path/decisions.json', holdMinutes: 30, allowAttachments: false, maxBody: 32 MB,
 //           scrubWorkers: min(4, cpus), scrubQueue: 64, scrubTimeoutMs: 60000 }
 //
@@ -434,12 +434,12 @@ export function createGateway(config = {}) {
   decisions.keep = decisions.keep.filter((d) => !hideAt.has(d.value) || hideAt.get(d.value) < (d.at ?? ''));
   decisions.hide = decisions.hide.filter((d) => !decisions.keep.some((k) => k.value === d.value));
   // decisions join the word list as terms, never as word-list text: a "#" or a newline in a value is part of the value
-  const opts = () => ({ allowAttachments: !!config.allowAttachments, categories: config.categories, keep: decisions.keep.map((d) => d.value),
+  const opts = () => ({ allowAttachments: !!config.allowAttachments, categories: config.categories, strict: config.strict === true, keep: decisions.keep.map((d) => d.value),
     terms: [...(Array.isArray(config.terms) ? config.terms : parseTermList(config.terms)), ...decisions.hide.map((d) => ({ word: d.value, type: d.type }))] });
   const pool = scrubPool({ size: config.scrubWorkers ?? Math.min(4, availableParallelism()), queue: config.scrubQueue ?? 64,
     timeout: config.scrubTimeoutMs ?? 60_000, find: config.find });
   const held = new Map(); // review id → { at, api, model, items: [{ id, type, value, context }] }
-  const policyHash = () => createHash('sha256').update(JSON.stringify({ policy: config.policy, terms: config.terms, categories: config.categories, decisions })).digest('hex').slice(0, 16);
+  const policyHash = () => createHash('sha256').update(JSON.stringify({ policy: config.policy, terms: config.terms, categories: config.categories, strict: config.strict === true, decisions })).digest('hex').slice(0, 16);
   const audit = (e) => {
     const line = JSON.stringify({ at: new Date().toISOString(), policy: config.policy ?? 'flag', policyHash: policyHash(), ...e });
     if (config.audit) appendFileSync(config.audit, line + '\n', { mode: 0o600 }); else if (config.audit !== null) process.stderr.write(line + '\n');

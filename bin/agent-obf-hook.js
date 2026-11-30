@@ -78,7 +78,7 @@ try {
     }
     const dir = sessionDir(ev.session_id ?? 'default');
     const copy = copyPath(dir, file);
-    const r = await withSession(dir, (state) => scrub(text, { terms: guard.config.terms, categories: guard.config.categories, found, session: state }));
+    const r = await withSession(dir, (state) => scrub(text, { terms: guard.config.terms, categories: guard.config.categories, strict: guard.config.strict, found, session: state }));
     writeNew(copy, r.text);
     const summary = Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ') || 'nothing';
     out({

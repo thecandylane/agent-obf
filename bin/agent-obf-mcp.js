@@ -28,7 +28,7 @@ async function run(input, path) {
     found = await pool.find(input);
     if (found.failed.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
   }
-  return withSession(dir, (state) => scrub(input, { terms: config.terms, categories: config.categories, found, session: state }));
+  return withSession(dir, (state) => scrub(input, { terms: config.terms, categories: config.categories, strict: config.strict, found, session: state }));
 }
 // one call at a time, in order, so a restore never runs ahead of the scrub it depends on
 let queue = Promise.resolve();

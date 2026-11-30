@@ -5,7 +5,7 @@
 
 import { fold, span, key, digitFold } from './fold.js';
 import { CATEGORIES, detectPatterns } from './patterns.js';
-import { detectNames, detectHandles, nameParts, isNamePart, beforePlace } from './names.js';
+import { detectNames, detectHandles, detectStrict, nameParts, isNamePart, beforePlace } from './names.js';
 import { termMatcher, parseTermList } from './terms.js';
 import { detectStructured, transcriptSpeakers } from './structure.js';
 
@@ -13,9 +13,10 @@ export { CATEGORIES };
 
 // When spans overlap, the union is replaced and named after the stronger type
 const PRIORITY = { SECRET: 10, SSN: 9, CARD: 9, IBAN: 9, PASSPORT: 9, LICENSE: 9, TAX_ID: 9, ROUTING: 8.5, ACCOUNT: 8.5, EMAIL: 8, PHONE: 8,
-  ADDRESS: 7, COORD: 7, URL: 7, IP: 7, MAC: 7, DOB: 7, PERSON: 6, PRIVATE: 6, ORG: 5, PLACE: 5, LOCATION: 5, HANDLE: 5, ID: 4, DOMAIN: 4, DATE: 2, AGE: 2 };
+  ADDRESS: 7, COORD: 7, URL: 7, IP: 7, MAC: 7, DOB: 7, PERSON: 6, PRIVATE: 6, ORG: 5, PLACE: 5, LOCATION: 5, HANDLE: 5, ID: 4, DOMAIN: 4, DATE: 2, AGE: 2, NAME: 1 };
 const KNOWN = { term: 2, session: 1 };
-const WORDY = new Set(['PERSON', 'ORG', 'PRIVATE', 'PLACE', 'LOCATION', 'PROJECT', 'PRODUCT', 'HANDLE']);
+// NAME: a word strict mode hid for looking like a name; any other rule's type for the same words wins
+const WORDY = new Set(['NAME', 'PERSON', 'ORG', 'PRIVATE', 'PLACE', 'LOCATION', 'PROJECT', 'PRODUCT', 'HANDLE']);
 const NUMERIC = new Set(['SSN', 'CARD', 'IBAN', 'ROUTING', 'ACCOUNT', 'PHONE', 'TAX_ID', 'ID', 'PASSPORT', 'LICENSE']);
 const MAIL_HOSTS = new Set(['gmail', 'googlemail', 'yahoo', 'ymail', 'outlook', 'hotmail', 'live', 'msn', 'icloud', 'me', 'mac', 'aol',
   'proton', 'protonmail', 'pm', 'gmx', 'mail', 'zoho', 'comcast', 'att', 'verizon', 'cox', 'charter', 'example', 'company', 'domain']);
@@ -153,6 +154,8 @@ function findWords(f, list) {
  *   found: more values to replace, [{ text, type }] (a local model's findings, llm.js)
  *   keep: canonical keys or exact values the user chose to leave in
  *   session: the `session` a previous scrub returned, so placeholders stay the same across a session's documents
+ *   strict: also hide every word that may be a name and is not an ordinary English word (names.js detectStrict):
+ *     close to every name, at the cost of hiding more words that are not names
  * Returns { text, spans, entities, key, gate, residual, counts, session }.
  */
 // Encoded text a model can read back: HTML entities, percent-encoding, \u escapes and base64. Each run is decoded and
@@ -224,6 +227,7 @@ export function scrub(text, opts = {}) {
     ...(fd.folded === f.folded ? [] : detectPatterns(fd, on, span).filter((s) => NUMERIC.has(s.type) || s.type === 'SECRET')),
     ...detectNames(f, on, span),
     ...detectHandles(f, on, span),
+    ...(opts.strict ? detectStrict(f, on, span) : []),
     ...detectStructured(f, on, span),
     ...termMatcher(terms.map((t) => ({ ...t, type: typeOf(t.type), source: 'term', category: 'terms' })), fold)(f, span),
     ...(on.names ? termMatcher(transcriptSpeakers(text).map((word) => ({ word, type: 'PERSON', source: 'speaker', category: 'names' })), fold)(f, span) : []),
