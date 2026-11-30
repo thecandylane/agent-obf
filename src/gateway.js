@@ -46,6 +46,8 @@ const SHAPE = /^[\w.:/+=-]+$/; // ids, enums, model and tool names: no spaces, n
 // plain text inside ciphertext, read leniently: a run this long is not chance in random bytes (none in 2000 8 KB samples)
 // ponytail: a value cut into shorter runs by junk bytes is not seen; only checking provenance would catch it
 const TEXT_RUN_8 = /[\t\n\r\x20-\x7E\u00A0-\u052F\u2010-\u205F]{16,}/g, TEXT_RUN_16 = /[\t\n\r\x20-\x7E\u00A0-\u052F\u2010-\u205F]{6,}/g;
+// the parent's flags, minus --input-type, which a worker refuses (node --input-type=module -e starts the gateway in tests)
+const workerArgv = () => (process.execArgv.some((a) => a.startsWith('--input-type')) ? [] : undefined); // undefined: inherit
 const OPAQUE = /^[A-Za-z0-9+/=_-]{32,}$/; // base64 or an id, one unbroken token
 const API_WORD = /^[a-z_]+$/; // a key or enum ("text", "tool_result"): left out of the split check, where "lines." + "text" reads as a host
 // free-form data (tool inputs and arguments, JSON schemas, metadata): every key and value in it is scrubbed, none passes
@@ -225,7 +227,7 @@ function scrubPool({ size, queue: maxQueue, timeout, find }) {
     while (waiting.length && (idle.length || live < size)) {
       let w = idle.pop();
       if (!w) {
-        const x = w = new Worker(new URL('./gateway-worker.js', import.meta.url));
+        const x = w = new Worker(new URL('./gateway-worker.js', import.meta.url), { execArgv: workerArgv() });
         live++; x.unref();
         // an error ends the worker; its job (if any) hears of it below, and a new worker takes the next one
         x.on('error', () => {}).on('exit', () => { live--; if (idle.includes(x)) idle.splice(idle.indexOf(x), 1); dispatch(); });

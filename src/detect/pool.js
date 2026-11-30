@@ -4,7 +4,7 @@ import { Worker } from 'node:worker_threads';
 
 export async function createPool(names, options = {}) {
   const workers = await Promise.all(names.map((name) => new Promise((resolve, reject) => {
-    const w = new Worker(new URL('./worker.js', import.meta.url), { workerData: { name, options } });
+    const w = new Worker(new URL('./worker.js', import.meta.url), { workerData: { name, options }, execArgv: process.execArgv.some((a) => a.startsWith('--input-type')) ? [] : undefined });
     const pending = new Map();
     let next = 0;
     w.once('error', reject);
