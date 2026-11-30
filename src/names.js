@@ -3,12 +3,12 @@
 // miss names they have no clue for (a surname alone, a name from outside the lists); the user's own word list and a
 // local model (llm.js) close that gap, and every rule leans toward replacing too much rather than too little.
 
-import { NAME_WORDS } from './name-words.js';
+import { NAME_WORDS, MORE_FIRST } from './name-words.js';
 
 let LISTS = null;
 /** Give the name lists: { first: [...], last: [...] } (data/names.json). Node loads them itself; a browser passes them in. */
 export function setNameLists(data) {
-  LISTS = { first: new Set(data.first), last: new Set(data.last) };
+  LISTS = { first: new Set([...data.first, ...MORE_FIRST.split(' ')]), last: new Set(data.last) };
 }
 
 const words = (s) => new Set(s.split(/\s+/).filter(Boolean));

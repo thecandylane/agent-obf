@@ -32,6 +32,12 @@ test('lower case names that are also words, by what is around them', () => {
   for (const t of ['hey team, quick q', 'hi there, any news?', 'check the mike before the call']) assert.equal(scrub(t).text, t);
 });
 
+test('given names from outside the US lists, and words the dictionary writes capitalized stay', () => {
+  for (const [t, gone] of [['Registration desk: Priya Raman from 07:45.', 'Priya'], ['Talk to Günter Ebert today.', 'Günter']])
+    assert.ok(!scrub(t).text.includes(gone), `${gone} survived: ${t}`);
+  for (const t of ['We ship to Canada on Tue and Jul 3.', 'Per the contract, rates increase.']) assert.equal(scrub(t).text, t);
+});
+
 test('a name part inside a longer value keeps that value its own: a Slack id is not the person named elsewhere', () => {
   const r = scrub('followed up with Dave Reinhardt today. also <@U02DAVE_OKAFOR> asked about it');
   const ids = r.spans.map((s) => s.id);
