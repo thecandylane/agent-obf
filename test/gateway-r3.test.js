@@ -37,9 +37,10 @@ test('#5 a thin value in a field sent as written is held under review and refuse
   const { url: b } = await serve({ policy: 'block' });
   assert.equal((await post(b, '/v1/chat/completions', tool('Maria_Thibodeaux'))).status, 422);
   assert.equal(seen.length, n);
-  // flag sends it as written, as before; a plain tool name passes under every policy
+  // flag refuses it too (it cannot be hidden there); a plain tool name passes under every policy
   const { url: f } = await serve({});
-  assert.equal((await post(f, '/v1/chat/completions', tool('Maria_Thibodeaux'))).status, 200);
+  assert.equal((await post(f, '/v1/chat/completions', tool('Maria_Thibodeaux'))).status, 422);
+  assert.equal((await post(f, '/v1/chat/completions', tool('get_weather'))).status, 200);
   assert.equal((await post(b, '/v1/chat/completions', tool('get_weather'))).status, 200);
 });
 

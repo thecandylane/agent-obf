@@ -370,9 +370,13 @@ export function createGateway(config = {}) {
       res.writeHead(422, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ error: { type: 'agent_obf_held', review_id: id, message: `held for review (${id}): ${s.weak.length} value(s) were found on thin evidence. Send it again once a reviewer has cleared it.` } }));
     }
-    // a thin value in a field sent as written reaches here only under flag, which sends it as written
-    const check = { map: Object.fromEntries(Object.entries(s.key.map).filter(([id]) => !s.asWritten.includes(id))) };
-    if (leaks(s.body, check)) { audit({ api, outcome: 'refused-leak' }); return fail(res, 500, 'a known value was still in the scrubbed request, so it was not sent'); }
+    // A value in a field sent as written (a tool name, an id) cannot be replaced, so under flag too it stops the request
+    // rather than go out: flag means "hide it and say so", and there it cannot be hidden.
+    if (s.asWritten.length) {
+      audit({ api, model: auditModel(body.model), outcome: 'refused-as-written', weak: s.asWritten.length });
+      return fail(res, 422, `${s.asWritten.length} value(s) sit in a field that is sent as written (a tool name or an id), where they cannot be replaced; rename it and resend`);
+    }
+    if (leaks(s.body, s.key)) { audit({ api, outcome: 'refused-leak' }); return fail(res, 500, 'a known value was still in the scrubbed request, so it was not sent'); }
     let upstream;
     // never followed: a redirect would carry the client's key (x-api-key survives one) and the body to another host
     try { upstream = await fetch(up[api] + url.pathname + url.search, { method: 'POST', headers, body: JSON.stringify(s.body), redirect: 'manual' }); } catch (e) { audit({ api, outcome: 'upstream-error', error: e.message }); return fail(res, 502, `the model API could not be reached: ${e.message}`); }
