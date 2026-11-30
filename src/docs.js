@@ -4,6 +4,8 @@
 // comes out, labelled, so it is scrubbed with the rest; the original file is never changed, and the scrubbed result is
 // plain text, so no metadata travels with it.
 
+import { ENTITY } from './fold.js';
+
 const MAX_TOTAL = 200 * 1024 * 1024; // uncompressed bytes read from one file: a zip bomb stops here
 const MAX_ENTRIES = 5000;
 
@@ -58,11 +60,11 @@ export function unzip(bytes) {
   return entries;
 }
 
-const ENTITY = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 // a reference past U+10FFFF is no character: it reads as U+FFFD, as a browser shows it, rather than failing the file
 const codePoint = (n) => String.fromCodePoint(n <= 0x10ffff ? n : 0xfffd);
+// XML's five names and HTML's (an .html file writes Mar&iacute;a); a name not in the table stays as written
 export const xmlText = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) =>
-  e[0] === '#' ? codePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) : ENTITY[e] ?? m);
+  e[0] === '#' ? codePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) : Object.hasOwn(ENTITY, e) ? ENTITY[e] : m);
 
 /**
  * An XML part as text, by its byte-order mark, its first bytes (XML 1.0 appendix F: UTF-16 without a BOM starts
@@ -251,6 +253,17 @@ export function decodeText(bytes) {
   return { text, note };
 }
 
+// Quoted-printable, as mail clients write any line with an accent in it: =C3=A9 is one letter in two bytes and "=" at a
+// line end joins the next line. Left encoded, Mar=C3=ADa is not a name. Decoded in each part whose header says so, from
+// the blank line after that header to the next boundary line ("--…") or the end; bytes that are not UTF-8 are Windows-1252.
+const QP_PART = /^content-transfer-encoding:[ \t]*quoted-printable[ \t]*\r?\n(?:[^\r\n]+\r?\n){0,50}?\r?\n([\s\S]*?)(?=^--|(?![\s\S]))/gim;
+const qpBytes = (run) => {
+  const b = Uint8Array.from(run.match(/[0-9A-Fa-f]{2}/g), (h) => parseInt(h, 16));
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); }
+};
+const unQuotedPrintable = (text) => text.replace(QP_PART, (part, body) =>
+  part.slice(0, part.length - body.length) + body.replace(/=[ \t]*\r?\n/g, '').replace(/(?:=[0-9A-Fa-f]{2})+/g, qpBytes));
+
 /**
  * A document's text, ready to scrub: { text, kind, notes }. `bytes` is the file's content; `name` picks the reader.
  * Plain text, Markdown, CSV, JSON, email and HTML are read as text (HTML without its tags). PDF is not read here
@@ -276,6 +289,7 @@ export async function extract(bytes, name = '') {
   if (['doc', 'xls', 'ppt'].includes(ext)) throw new Error(`.${ext} is the old binary Office format: save it as .${ext}x first`);
   let { text, note } = decodeText(b);
   const notes = note ? [note] : [];
+  if (ext === 'eml') text = unQuotedPrintable(text);
   if (ext === 'html' || ext === 'htm' || /^\s*<(?:!doctype html|html)/i.test(text)) {
     text = xmlText(text.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h\d)>/gi, '\n').replace(/<[^>]+>/g, ''));
     return { text, kind: 'html', notes };

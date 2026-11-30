@@ -150,6 +150,30 @@ function findWords(f, list) {
 // Encoded text a model can read back: HTML entities, percent-encoding, \u escapes and base64. Each run is decoded and
 // checked like any text; if the decoded form holds a value, the whole encoded run is replaced.
 const utf8Text = (bytes) => { const t = new TextDecoder('utf-8', { fatal: true }).decode(bytes); return /^[\p{L}\p{N}\p{P}\p{S}\p{Zs}\n\r\t]{6,}$/u.test(t) ? t : ''; };
+// Text in base64. Line breaks are dropped first (MIME and PEM wrap it), and it is read from each of the four alignments
+// (a word glued in front shifts it), in windows of 64 KB that overlap by half, so a long blob costs linear time and a
+// value shorter than 32 KB sits whole in one window. A window that is text throughout counts; otherwise each long
+// stretch of text in it does, so a few bytes that are not text around a value do not hide it.
+const TEXT_RUN = /(?:(?!\uFFFD)[\p{L}\p{N}\p{P}\p{S}\p{Zs}\n\r\t]){16,}/gu;
+function base64Text(s) {
+  const c = s.replace(/[\s=]+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  const out = [];
+  for (let w = 0; w < c.length; w += 32768) {
+    const runs = [];
+    for (let o = 0; o < 4; o++) {
+      let p = c.slice(w + o, w + 65536);
+      p = p.slice(0, p.length - (p.length % 4 === 1 ? 1 : 0));
+      const bytes = Uint8Array.from(atob(p.padEnd(Math.ceil(p.length / 4) * 4, '=')), (ch) => ch.charCodeAt(0));
+      let t = '';
+      try { t = utf8Text(bytes); } catch { /* not UTF-8 throughout */ }
+      if (t) { runs.length = 0; runs.push(t); break; }
+      runs.push(...(new TextDecoder().decode(bytes).match(TEXT_RUN) ?? []));
+    }
+    out.push(...runs);
+    if (w + 65536 >= c.length) break;
+  }
+  return out.join('\n');
+}
 const ENCODED = [
   // HTML entities, %XX and \\u escapes are read by fold() one by one; base64, hex and base32 need decoding as a whole.
   // Only a decode that is text counts: a commit hash or a key is bytes, and stays.
@@ -158,11 +182,9 @@ const ENCODED = [
     const bits = [...s.replace(/=+$/, '')].map((c) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
     return utf8Text(Uint8Array.from(bits.slice(0, bits.length - (bits.length % 8)).match(/.{8}/g), (b) => parseInt(b, 2)));
   }],
-  [/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,}={0,2}(?![A-Za-z0-9+/=_-])/g, (s) => {
-    if (s.length > 65536) return ''; // ponytail: a blob past 64 KB (an attachment) is not decoded; the gateway refuses attachments anyway
-    const t = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0)));
-    return /^[\p{L}\p{N}\p{P}\p{S}\p{Zs}\n\r\t]{6,}$/u.test(t) ? t : ''; // only text decodes count
-  }],
+  [/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,}={0,2}(?![A-Za-z0-9+/=_-])/g, base64Text],
+  // base64 wrapped over lines: no line alone holds the value. Every line after the first is a whole line of it.
+  [/(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{4,}={0,2}(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/_-]{2,}={0,2}(?=[ \t]*(?:\r?\n|$)))+/g, base64Text],
 ];
 function encodedSpans(text, opts) {
   const out = [];
@@ -188,7 +210,7 @@ export function scrub(text, opts = {}) {
 
   // numbers written with letters drawn like digits (ЗЗ7-555-0142, l23-45-6789): the number rules run again on a copy
   // where those letters read as digits; only number-shaped findings are taken from it
-  const fd = { ...f, folded: digitFold(f.folded) };
+  const fd = digitFold(f);
   let spans = [
     ...detectPatterns(f, on, span),
     ...(fd.folded === f.folded ? [] : detectPatterns(fd, on, span).filter((s) => NUMERIC.has(s.type) || s.type === 'SECRET')),
@@ -307,7 +329,8 @@ function leakPass(out, entities, aliases, keep) {
   const byDigits = new Map(nums.map(([d, e]) => [d, e]));
   const numLengths = [...new Set(nums.map(([d]) => d.length))].sort((a, b) => a - b);
   if (nums.length) {
-    for (const m of digitFold(f.folded).matchAll(/\d(?:[\s.()\/-]{0,2}\d)*/g)) {
+    const fd = digitFold(f); // its own maps: a look-alike outside the BMP is two units read as one digit
+    for (const m of fd.folded.matchAll(/\d(?:[\s.()\/-]{0,2}\d)*/g)) {
       const at = []; // folded offset of each digit in the run
       for (let i = 0; i < m[0].length; i++) if (m[0][i] >= '0' && m[0][i] <= '9') at.push(m.index + i);
       const run = m[0].replace(/\D/g, '');
@@ -319,7 +342,7 @@ function leakPass(out, entities, aliases, keep) {
           if (k + n > run.length) break;
           const e = byDigits.get(run.slice(k, k + n));
           if (!e || !edge(k + n)) continue;
-          const [start, end] = span(f, at[k], at[k + n - 1] + 1);
+          const [start, end] = span(fd, at[k], at[k + n - 1] + 1);
           hits.push({ start, end, type: e.type, entity: e.key });
         }
       }
