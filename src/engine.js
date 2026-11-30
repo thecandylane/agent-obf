@@ -384,8 +384,9 @@ function leakPass(out, entities, aliases, keep) {
       }
     }
   }
-  // never inside a placeholder
-  const holes = [...out.matchAll(PLACEHOLDER)].map((m) => [m.index, m.index + m[0].length]);
+  // never inside a placeholder this scrub wrote. Text of the same shape the input brought ([X_4471920385]) is text
+  const ids = new Set([...entities.values()].map((e) => e.id));
+  const holes = [...out.matchAll(PLACEHOLDER)].filter((m) => ids.has(`${m[1]}_${m[2]}`)).map((m) => [m.index, m.index + m[0].length]);
   hits = hits.filter((h) => !holes.some(([a, b]) => h.start < b && h.end > a));
   if (!hits.length) return { text: out, hits: [] };
   const merged = merge(hits.map((h) => ({ ...h, source: 'gate' })));
