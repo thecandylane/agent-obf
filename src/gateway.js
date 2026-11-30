@@ -62,6 +62,7 @@ const ATTACHMENTS = new Set(['image', 'image_url', 'input_image', 'input_audio',
 // the only paths sent on: anything else under /v1/messages (batches) or /v1/chat/completions carries text elsewhere
 const ROUTES = { '/v1/chat/completions': 'openai', '/v1/messages': 'anthropic', '/v1/messages/count_tokens': 'anthropic' };
 const MAX_BODY = 32 * 1024 * 1024; // Anthropic's own request limit
+const BIG_BODY = 256 * 1024; // a body that holds a scrub worker for a second or more
 const MAX_HELD = 1000;
 const MAX_HELD_VALUES = 200; // values in one held request: more than a reviewer can decide is refused
 const MAX_HELD_TOTAL = 10_000; // values held across all requests
@@ -81,6 +82,17 @@ const SPLIT_BACK = 4; // strings before one that it is joined with, while the st
 // what a line break inside one string can cut: a number or an address, which a hard wrap breaks at a connector or a digit
 const WRAPPED = new Set(['EMAIL', 'PHONE', 'SSN', 'CARD', 'IBAN', 'ROUTING', 'ACCOUNT', 'TAX_ID', 'PASSPORT', 'LICENSE']);
 const GLUE = /[-@._/+]/;
+// a line's own markup, not part of a value: a quote's ">" (nested too), a list's "-", "*", "+", "1." or "1)", a table's
+// "|". A marker is followed by a space or the line's end, so the "-" of "-0142" stays
+const MARKER = /^\s*(?:(?:>+|[-*+\u2022|]|\d{1,9}[.)])(?=\s|$)\s*)+/;
+// the line without its markup on either side; the table's closing "|" is taken off by hand, a regular expression
+// ending in $ would be quadratic on a long run
+const unmark = (line) => {
+  const p = line.replace(MARKER, '');
+  let e = p.length;
+  while (e && (p[e - 1] === '|' || /\s/.test(p[e - 1]))) e--;
+  return p.slice(0, e).trimStart();
+};
 const RAW_TAIL = 2000; // streamed text kept unrestored, so restore can tell a placeholder inside a link
 const RAW_CAP = 16 * 1024; // a link still open after this much: the rest of the answer is not restored
 // the audit keeps a model name only when every part of it is a known word or a short version; otherwise its hash
@@ -229,7 +241,7 @@ export async function scrubRequest(api, body, opts, find = null) {
   const message = (m) => m && typeof m === 'object' && !Array.isArray(m) ? fields(m, { content, name: (v) => walk(v) }) : walk(m);
   const messages = async (ms) => { if (!Array.isArray(ms)) return walk(ms); const o = []; for (const m of ms) o.push(await message(m)); return o; };
   const out = await fields(body, { system: content, messages });
-  return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, near, split: splits(seq, { ...opts, session }) };
+  return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, near, split: splits(seq, { ...opts, session }, key) };
 }
 
 /**
@@ -254,12 +266,22 @@ export async function scrubBody(api, bytes, opts, find = null) {
  * Model detectors stay in the main thread's pool (src/detect/pool.js, each model loaded once): a worker asks for them
  * by message. A job waits in a bounded queue; past its time (waiting included) its worker is ended and replaced. Both
  * answer { busy }. Workers start on demand and are unref'd, so an idle gateway's process can still end.
+ * One client (its address) scrubs large bodies on all workers but one at most (on the only one, if there is one) and
+ * holds a quarter of the queue at most, so a burst of large requests from it cannot starve everyone else; past that it
+ * hears { limited }. Small bodies take any free worker. ponytail: behind a proxy every client is one address and
+ * shares that; many addresses at once meet only the pool's own bounds
  */
-function scrubPool({ size, queue: maxQueue, timeout, find }) {
+export function scrubPool({ size, queue: maxQueue, timeout, find }) {
   const idle = [], waiting = [];
   let live = 0;
+  const big = new Map(), mine = new Map(); // per client: large jobs on a worker, and all its jobs
+  const share = Math.max(1, size - 1), most = share + Math.max(1, maxQueue >> 2);
+  const count = (m, c, d) => { const n = (m.get(c) ?? 0) + d; if (n) m.set(c, n); else m.delete(c); };
   const dispatch = () => {
-    while (waiting.length && (idle.length || live < size)) {
+    while (idle.length || live < size) {
+      const k = waiting.findIndex((j) => !j.big || (big.get(j.client) ?? 0) < share);
+      if (k < 0) return;
+      const [job] = waiting.splice(k, 1);
       let w = idle.pop();
       if (!w) {
         const x = w = new Worker(new URL('./gateway-worker.js', import.meta.url), { execArgv: workerArgv() });
@@ -267,7 +289,8 @@ function scrubPool({ size, queue: maxQueue, timeout, find }) {
         // an error ends the worker; its job (if any) hears of it below, and a new worker takes the next one
         x.on('error', () => {}).on('exit', () => { live--; if (idle.includes(x)) idle.splice(idle.indexOf(x), 1); dispatch(); });
       }
-      start(waiting.shift(), w);
+      if (job.big) count(big, job.client, 1);
+      start(job, w);
     }
   };
   const start = (job, w) => {
@@ -280,6 +303,8 @@ function scrubPool({ size, queue: maxQueue, timeout, find }) {
     job.w = w;
     job.finish = (r, dead) => {
       job.done = true; clearTimeout(job.timer); w.off('message', msg); w.off('error', err);
+      if (job.big) count(big, job.client, -1);
+      count(mine, job.client, -1);
       if (!dead) idle.push(w);
       job.resolve(r); dispatch();
     };
@@ -287,12 +312,14 @@ function scrubPool({ size, queue: maxQueue, timeout, find }) {
     w.postMessage({ api: job.api, bytes: job.bytes, opts: job.opts, find: !!find });
   };
   return {
-    scrub: (api, bytes, opts) => new Promise((resolve) => {
+    scrub: (api, bytes, opts, client = '') => new Promise((resolve) => {
+      if ((mine.get(client) ?? 0) >= most) return resolve({ limited: `${most} of this client's requests are being scrubbed already` });
       if (!idle.length && live >= size && waiting.length >= maxQueue) return resolve({ busy: 'too many requests are waiting to be scrubbed' });
-      const job = { api, bytes, opts, resolve };
+      const job = { api, bytes, opts, client, big: bytes.length > BIG_BODY, resolve };
+      count(mine, client, 1);
       job.timer = setTimeout(() => {
         const busy = { busy: `the scrub took longer than ${timeout} ms` };
-        if (!job.w) { waiting.splice(waiting.indexOf(job), 1); return resolve(busy); }
+        if (!job.w) { waiting.splice(waiting.indexOf(job), 1); count(mine, client, -1); return resolve(busy); }
         job.w.terminate(); job.finish(busy, true);
       }, timeout);
       waiting.push(job); dispatch();
@@ -310,7 +337,7 @@ function scrubPool({ size, queue: maxQueue, timeout, find }) {
  * between them is short ("maria@" + "ok" + "egret-energy.example"). A line break inside one string is a join too. The
  * texts are already scrubbed: a value wholly on one side is a placeholder by now, so it is not found again.
  */
-function splits(seq, opts) {
+function splits(seq, opts, key) {
   const out = new Set();
   // token: one side is an id or key, which glued to a word always looks like a secret token; that is not a split
   const seam = (a, b, token) => {
@@ -319,13 +346,14 @@ function splits(seq, opts) {
       for (const s of scrub(x + sep + y, opts).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
   };
   // a value broken by a line break ("maria@egret-\nenergy.example", "123-45-\n6789"): the lines are joined where a break
-  // sits at a connector or between two digits, and the string scrubbed once more. ponytail: a value wrapped between two
+  // sits at a connector or between two digits, and the string scrubbed once more. Each line's quote, list or table
+  // markup is taken off first: "> 337-555-\n> 0142" is the same number. ponytail: a value wrapped between two
   // letters is not seen; joining at every break refuses numbered lists ("License\n2. Copy") and tables
   const wrapped = (t) => {
     let joined = '';
     const breaks = [];
     for (const line of t.split('\n')) {
-      const p = line.trim(), c = joined.at(-1) ?? '', d = p[0] ?? '';
+      const p = unmark(line), c = joined.at(-1) ?? '', d = p[0] ?? '';
       if (joined && (GLUE.test(c) || GLUE.test(d) || (/\d/.test(c) && /\d/.test(d)))) breaks.push(joined.length);
       else if (joined) joined += '\n';
       joined += p;
@@ -347,7 +375,41 @@ function splits(seq, opts) {
     if (seq[i][0].includes('\n')) wrapped(seq[i][0]);
     if (seq[i][1]) text = i;
   }
+  halves(seq, key, out);
   return [...out];
+}
+
+// The halves of a value the scrub found elsewhere in the request, at the end of one string and the start of any later
+// one, however much sits between them ("mthibodeaux@", a paragraph, "egret-energy.example"). Read in letters and digits,
+// as leaks() reads. Each string's last and first EDGE of them are looked up in the values' cut points, so the work is
+// linear in the strings. ponytail: a value cut more than EDGE from both ends is matched on the EDGE either side of the
+// cut, which can only refuse more
+const EDGE = 32;
+const alnum = (t) => fold(t).folded.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+function halves(seq, key, out) {
+  const ends = new Map(); // the EDGE before each cut point → the EDGE after it, with the value's type
+  for (const [id, raw] of Object.entries(key.map)) {
+    const a = alnum(raw), type = id.replace(/_\d+$/, '');
+    if (a.length < 6) continue; // as leaks(): a shorter value is in too many words
+    for (let k = 1; k < a.length; k++) {
+      const e = a.slice(Math.max(0, k - EDGE), k);
+      if (!ends.has(e)) ends.set(e, []);
+      ends.get(e).push([a.slice(k, k + EDGE), type]);
+    }
+  }
+  // the second halves whose first half ends an earlier string. Each first half is taken once, so a common ending ("1")
+  // does not cost every value again
+  const armed = new Map();
+  for (const [t] of seq) {
+    if (!ends.size && !armed.size) return;
+    const head = alnum(t.slice(0, SPLIT_WINDOW)).slice(0, EDGE), tail = alnum(t.slice(-SPLIT_WINDOW)).slice(-EDGE);
+    for (let l = 1; l <= head.length && armed.size; l++) { const type = armed.get(head.slice(0, l)); if (type) out.add(type); }
+    for (let l = 1; l <= tail.length && ends.size; l++) {
+      const e = tail.slice(-l);
+      for (const [b, type] of ends.get(e) ?? []) if (!armed.has(b)) armed.set(b, type);
+      ends.delete(e);
+    }
+  }
 }
 
 /** Is any real value still in what goes out? The last check before a request leaves; true means refuse. */
@@ -523,7 +585,8 @@ export function createGateway(config = {}) {
       for await (const c of req) { if ((n += c.length) > (config.maxBody ?? MAX_BODY)) return fail(res, 413, 'the request is too large'); chunks.push(c); }
       bytes = Buffer.concat(chunks);
     } catch { return fail(res, 400, 'the request body is not JSON'); }
-    const s = await pool.scrub(api, bytes, opts());
+    const s = await pool.scrub(api, bytes, opts(), req.socket.remoteAddress);
+    if (s.limited) { audit({ api, outcome: 'limited' }); return fail(res, 429, `too many requests from this client at once (${s.limited}), so the request was not sent; try again once they are done`); }
     if (s.busy) { audit({ api, outcome: 'busy' }); return fail(res, 503, `the gateway is busy (${s.busy}), so the request was not sent; try again shortly`); }
     if (s.notJson) return fail(res, 400, 'the request body is not a JSON object');
     if (s.error) { audit({ api, outcome: 'error' }); return fail(res, 500, `could not scrub the request, so it was not sent: ${s.error}`); }
