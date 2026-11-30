@@ -287,7 +287,11 @@ const HEADERS = [
   ['URL', 'contact', String.raw`url|website|web ?site|homepage|profile(?: url| link)?|linkedin`],
   ['DATE', 'dates', String.raw`date|dates|timestamp|date time|datetime|created|updated|start date|end date|hire date`],
 ];
-const HEADER_RES = HEADERS.map(([type, category, label]) => [type, category, new RegExp(String.raw`^(?:${label})(?:\s+(?:of\s+)?[\p{L}]+){0,3}$`, 'iu')]);
+// a header that is a label exactly ("Employee ID") is that field, before one that only starts with a label ("Employee")
+const HEADER_RES = [
+  ...HEADERS.map(([type, category, label]) => [type, category, new RegExp(String.raw`^(?:${label})$`, 'iu')]),
+  ...HEADERS.map(([type, category, label]) => [type, category, new RegExp(String.raw`^(?:${label})(?:\s+(?:of\s+)?[\p{L}]+){0,3}$`, 'iu')]),
+];
 
 /** A header, key or tag's field: { type, category } or null. Accepts snake_case, camelCase and SHOUTING_CASE. */
 export function fieldOf(header) {

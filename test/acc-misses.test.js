@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scrub } from '../src/node.js';
+import { fieldOf } from '../src/patterns.js';
 
 const fast = (t, ms = 3000) => { const t0 = Date.now(); scrub(t); assert.ok(Date.now() - t0 < ms, `${JSON.stringify(t.slice(0, 12))}… took ${Date.now() - t0} ms`); };
 
@@ -57,6 +58,15 @@ test('a message that opens or closes with names alone', () => {
   for (const t of ['Report follows.\n\nConfidential', 'Note,\nthis is it.', 'hi team,\n\nnotes below']) assert.equal(scrub(t).text, t);
 });
 
+test('a table without outer pipes: its ids and account numbers are taken; "Employee ID" is an id column', () => {
+  const t = 'Advisor | Employee ID | Account number | Role\nMaria Thibodeaux | TCH-208814 | 8842-4471 | Lead analyst\nRemy Guidry | TCH-141207 | 8842-4472 | Associate';
+  const out = scrub(t).text;
+  for (const v of ['208814', '141207', '8842-4471', '8842-4472']) assert.ok(!out.includes(v), `${v} survived:\n${out}`);
+  assert.match(out, /Lead analyst/);
+  assert.equal(fieldOf('Employee ID').type, 'ID');
+  assert.equal(fieldOf('Employee').type, 'PERSON');
+});
+
 test('a name part inside a longer value keeps that value its own: a Slack id is not the person named elsewhere', () => {
   const r = scrub('followed up with Dave Reinhardt today. also <@U02DAVE_OKAFOR> asked about it');
   const ids = r.spans.map((s) => s.id);
@@ -68,4 +78,6 @@ test('the lower case name rule stays linear', () => {
   fast('kate russo '.repeat(20000));
   fast('Camille "Cam" Dubois (Cam) '.repeat(8000));
   fast('Camille Dubois Camille Dubois (Cam'.repeat(6000));
+  fast('a | b | 1\n'.repeat(20000));
+  fast('a | Employee ID |' + ' x |'.repeat(50000));
 });
