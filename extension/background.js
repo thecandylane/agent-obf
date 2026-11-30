@@ -6,24 +6,30 @@ import { feedbackReport, sendFeedback } from '../src/feedback.js';
 import names from '../data/names.json';
 
 setNameLists(names);
-settings();
 chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 // Firefox has a sidebar instead of a side panel; the toolbar button opens it (sidebarAction.open needs a user action)
 if (chrome.sidebarAction) chrome.action.onClicked.addListener(() => chrome.sidebarAction.open());
 
-// managed storage can stay pending on a browser no admin manages, so it gets half a second, once per worker start
-let managedCache = null;
-chrome.storage.onChanged.addListener((_, area) => { if (area === 'managed') managedCache = null; });
-async function settings() {
-  managedCache ??= Promise.race([chrome.storage.managed.get(null), new Promise((r) => setTimeout(r, 500, {}))]).catch(() => ({}));
-  const managed = await managedCache;
+// The firm's policy, read once per worker start. A browser no admin manages answers {} (Chrome) or refuses (Firefox):
+// no policy. A read that has not answered yet is not "no policy": settings() waits (half a second for the panel, ten
+// for a paste; a cold start can take a second), then reports the policy as unknown, locked and strict, and the scrub
+// refuses the paste until the read answers.
+let managedRead = null;
+chrome.storage.onChanged.addListener((_, area) => { if (area === 'managed') managedRead = null; });
+const UNKNOWN = { unknown: true, locked: true, policy: 'block', feedback: false };
+settings();
+async function settings(wait = 500) {
+  managedRead ??= chrome.storage.managed.get(null).then((m) => m ?? {}, () => ({}));
+  let timer;
+  const managed = await Promise.race([managedRead, new Promise((r) => { timer = setTimeout(r, wait, UNKNOWN); })]);
+  clearTimeout(timer);
   const user = await chrome.storage.local.get(['enabled', 'policy', 'terms', 'detect', 'model']);
   const locked = !!managed.locked;
   // the user may make the policy stricter, never looser than the firm's
   const policy = managed.policy === 'block' || user.policy === 'block' ? 'block' : 'flag';
   return {
     enabled: locked ? true : user.enabled !== false,
-    policy, locked, feedback: managed.feedback !== false,
+    policy, locked, feedback: managed.feedback !== false, unknown: !!managed.unknown,
     terms: [managed.terms, user.terms].filter(Boolean).join('\n'),
     categories: managed.categories,
     // the model runs only when the person turned it on and the verified file is in place
@@ -54,7 +60,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const tabId = fromPage ? msg.tabId : sender.tab?.id;
     if (tabId == null) return reply({ error: 'no tab' });
     if (msg.type === 'scrub') {
-      const s = await settings();
+      const s = await settings(10_000);
+      // without the firm's word list the paste would go out less scrubbed than the firm asked for
+      if (s.unknown) return reply({ error: "your firm's policy has not been read yet; paste again in a moment" });
       if (!s.enabled) return reply({ text: msg.text, counts: {}, off: true });
       const prev = await sessionOf(tabId);
       let found = [];

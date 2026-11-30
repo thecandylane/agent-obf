@@ -99,6 +99,22 @@ function ooxmlText(xml) {
     .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+// Text Word and PowerPoint show from an attribute, not an element: a picture's alt text and title, a link's screen
+// tip, a simple field's code (w:fldSimple w:instr holds a link as w:instrText does), a VML shape's alt text, and the
+// alias, tag and list items of a content control or form field.
+const SHOWN = /^(?:descr|title|tooltip|w:tooltip|alt|o:title|w:instr|w:displayText|w:value)$/;
+const SHOWN_VAL = /^w:(?:alias|tag|default|listEntry|statusText|helpText)$/; // these hold it in w:val
+function shownText(xml) {
+  const out = [];
+  // a tag on its own (a quoted value may hold '>'), then its attributes, either quote
+  for (const [, tag, attrs] of xml.matchAll(/<([\w:.-]+)((?:[^<>"']|"[^<"]*"|'[^<']*')*)>/g))
+    for (const [, name, dq, sq] of attrs.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g))
+      if (SHOWN.test(name) || (name === 'w:val' && SHOWN_VAL.test(tag))) out.push(xmlText(dq ?? sq));
+  return out.filter((t) => t.trim());
+}
+/** A part as text: its elements' text, then the text its attributes show. */
+const shownPart = (xml) => [ooxmlText(xml), ...shownText(xml)].filter(Boolean).join('\n');
+
 /** Authors named in comments and tracked changes: w:author="…" and <p:cmAuthor name="…">. */
 const authors = (xml) => [...xml.matchAll(/\b(?:w:author|name|initials)="([^"]{1,100})"/g)].map((m) => xmlText(m[1]));
 
@@ -139,12 +155,12 @@ async function docx(entries) {
   const who = new Set();
   const body = await dec('word/document.xml');
   authors(body).forEach((a) => who.add(a));
-  sections.push(ooxmlText(body));
+  sections.push(shownPart(body));
   for (const [re, label] of [[/^word\/header\d*\.xml$/, 'Header'], [/^word\/footer\d*\.xml$/, 'Footer'], [/^word\/footnotes\.xml$/, 'Footnotes'], [/^word\/endnotes\.xml$/, 'Endnotes'], [/^word\/comments\.xml$/, 'Comments']]) {
     for (const n of names.filter((x) => re.test(x)).sort(byNumber)) {
       const xml = await dec(n);
       authors(xml).forEach((a) => who.add(a));
-      const t = ooxmlText(xml);
+      const t = shownPart(xml);
       if (t) sections.push(`--- ${label} ---\n${t}`);
     }
   }
@@ -159,12 +175,12 @@ async function pptx(entries) {
   const sections = [];
   const who = new Set();
   for (const n of names.filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x)).sort(byNumber)) {
-    sections.push(`--- Slide ${n.match(/(\d+)\.xml$/)[1]} ---\n${ooxmlText(await dec(n))}`);
+    sections.push(`--- Slide ${n.match(/(\d+)\.xml$/)[1]} ---\n${shownPart(await dec(n))}`);
     const l = await links(entries, n.replace('slides/', 'slides/_rels/') + '.rels');
     if (l.length) sections.push(l.join('\n'));
   }
   for (const n of names.filter((x) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(x)).sort(byNumber)) {
-    const t = ooxmlText(await dec(n));
+    const t = shownPart(await dec(n));
     if (t) sections.push(`--- Notes ${n.match(/(\d+)\.xml$/)[1]} ---\n${t}`);
   }
   for (const n of names.filter((x) => /^ppt\/comments\/.*\.xml$|^ppt\/commentAuthors\.xml$/.test(x))) {

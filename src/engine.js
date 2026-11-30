@@ -131,8 +131,8 @@ function aliasesOf(spans, text) {
 }
 
 /** Spans for a list of { word, type, entity, capsOnly }: capsOnly ones count only where the text writes them capitalized. */
-function findWords(f, list) {
-  const out = termMatcher(list, fold)(f, span);
+function findWords(f, list, opts) {
+  const out = termMatcher(list, fold, opts)(f, span);
   // word → entity → its item (a find per hit was quadratic on long documents). Nested, not one joined key: an entity
   // can be a whole long value, and a joined key copies and hashes it again for every hit.
   const items = new Map();
@@ -319,13 +319,23 @@ function leakPass(out, entities, aliases, keep) {
   for (const e of entities.values()) {
     for (const v of e.values) {
       if (keep.has(v)) continue;
-      // a word only counts where it is written capitalized, unless the user listed it or it is a username
-      needles.push({ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' });
-      if (WORDY.has(e.type)) for (const p of nameParts(v)) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' });
+      // a word only counts where it is written capitalized, unless the user listed it or it is a username. A value of
+      // two or more words counts in any case and with any separator (maria-thibodeaux.docx, cocodrie_holdings), as do
+      // its forms: without its legal form, and first and last name either way round. One word still needs its
+      // capital: it may be a common word.
+      const parts = WORDY.has(e.type) ? nameParts(v) : [];
+      const bare = v.replace(LEGAL_FORM, '');
+      const multi = bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean).length >= 2;
+      needles.push({ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !multi });
+      for (const p of parts) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' });
+      if (multi && WORDY.has(e.type)) {
+        const forms = parts.length >= 2 ? [bare, parts.join(' '), `${parts[0]} ${parts.at(-1)}`, `${parts.at(-1)} ${parts[0]}`] : [bare];
+        for (const w of forms) needles.push({ word: w, type: e.type, entity: e.key, capsOnly: false });
+      }
     }
   }
   for (const a of aliases) if (entities.has(a.entity)) needles.push(a);
-  let hits = findWords(f, needles);
+  let hits = findWords(f, needles, { anySep: true });
   // numbers: the same digits with any spacing or punctuation between them. One scan of the text's digit runs, then
   // a substring search per value in each run, so the work stays linear in the text (a regex per value was not).
   const nums = [];
@@ -338,7 +348,8 @@ function leakPass(out, entities, aliases, keep) {
   const numLengths = [...new Set(nums.map(([d]) => d.length))].sort((a, b) => a - b);
   if (nums.length) {
     const fd = digitFold(f); // its own maps: a look-alike outside the BMP is two units read as one digit
-    for (const m of fd.folded.matchAll(/\d(?:[\s.()\/-]{0,2}\d)*/g)) {
+    // a run is digits with anything but letters between them: 4,471,920,385, 123;45;6789, [337] 555 0142
+    for (const m of fd.folded.matchAll(/\d(?:[^\p{L}\p{N}]*\d)*/gu)) {
       const at = []; // folded offset of each digit in the run
       for (let i = 0; i < m[0].length; i++) if (m[0][i] >= '0' && m[0][i] <= '9') at.push(m.index + i);
       const run = m[0].replace(/\D/g, '');
@@ -395,14 +406,16 @@ const LINK_ZONES = [
   /\b(?:src|href|action|formaction|srcset|poster|background|data|ping|xlink:href|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, // HTML attributes
   /\b(?:url|image-set|-webkit-image-set|image|cross-fade|element|src)\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)?/gi, // CSS url(...), image-set(...)
   /@import\s+[^;\n]*/gi, // CSS @import
-  /\b(?:https?|ftp|wss?|data|javascript):[^\s<>"'`]+/gi, // bare addresses
+  // bare addresses, with a scheme or www.: an autolinker links them after "_" too, and no word boundary is asked for
+  // (xhttps://... keeps its placeholder; that only leaves it unrestored)
+  /(?:(?:https?|ftp|wss?|data|javascript):|www\.)[^\s<>"'`]+/gi,
 ];
 
 /** The link and address zones of text, as [start, end) offsets into text (`before` is the raw text preceding it). */
 export function linkZones(text, before = '') {
   // found in the folded text, so an escaped scheme (&#104;ttp:) or a look-alike letter still opens a zone
   const f = fold(before + text);
-  const zones = [...LINK_ZONES.flatMap((re) => [...f.folded.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(f.folded)];
+  const zones = [...LINK_ZONES.flatMap((re) => [...f.folded.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(f.folded), ...bareHosts(f.folded)];
   const sorted = zones.filter(([a, b]) => b > a).map(([a, b]) => { const [s, e] = span(f, a, b); return [s - before.length, e - before.length]; })
     .sort((x, y) => x[0] - y[0]);
   // sorted, and zones that overlap joined into one, so inZones() can walk them once
@@ -422,6 +435,17 @@ export function inZones(zones) {
     while (k < zones.length && zones[k][1] <= at) k++;
     return k < zones.length && at >= zones[k][0];
   };
+}
+
+/**
+ * Addresses with no scheme that a linkifier still links: a word holding a host and a path, query or port
+ * (evil.example/?a=..., acct-[ACCOUNT_1].evil.example/x). The whole word counts, so a subdomain does too. A test per
+ * word, not one regex for both, so a long word costs linear time.
+ */
+function bareHosts(t) {
+  const out = [];
+  for (const m of t.matchAll(/[^\s<>"'`]+/g)) if (/[\p{L}\p{N}\]]\.[\p{L}\p{N}-]+(?:[/?#]|:\d)/u.test(m[0])) out.push([m.index, m.index + m[0].length]);
+  return out;
 }
 
 /** Markdown link and image addresses, from "](" to the parenthesis that closes it at any depth (or the end). */
