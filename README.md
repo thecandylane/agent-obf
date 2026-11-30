@@ -258,8 +258,12 @@ Secrets agent-obf recognises include:
    numbers (ABA checksum), IP and MAC addresses, street addresses, and credentials, using ref-radar's secret rules.
 2. **Labels:** anything after a label that says what it is: `Name:`, `**Client:**`, `| DOB | … |`, a table or CSV
    column headed `Customer ID`, a JSON key, an XML tag, or a sentence like "the PIN is 4421".
-3. **Names:** titles, US first names and surnames (SSA and Census public data), greetings and sign-offs,
-   `LAST, FIRST`, organization suffixes (Inc, LLC, Group, Partners…), and usernames built from names.
+3. **Names:** titles, US first names and surnames (SSA and Census public data) and given names from elsewhere
+   (Wikidata), greetings and sign-offs, a message that opens or closes with a name, `LAST, FIRST`, nicknames
+   (`Camille "Cam" Dubois`, `Rajesh Patel (Raj)`) as the same person, organization suffixes (Inc, LLC, Group,
+   Partners…) and the words company names most often end in (Motors, Brewery, Airlines), and usernames built from
+   names. Chat in lower case counts too: a first name that is not an English word ("greg said"), and one that is
+   ("mike") where what is around it says it is a name: a surname after it, "said", a possessive, a greeting, "from".
 4. **Mentions:** once "Maria Thibodeaux" is found, "Maria", "Maria's" and "Thibodeaux" are the same `[PERSON_1]`.
    An email's name and domain and an acronym in parentheses are found again elsewhere.
 5. **Folding:** every match runs on a folded copy of the text, so look-alike Cyrillic or Greek letters, full-width
@@ -322,7 +326,9 @@ node eval/run.js --strict # the same with strict mode on
 ## License
 
 MIT. The name lists in `data/names.json` come from the Social Security Administration's baby-name counts and the
-Census Bureau's 2000 surname list, both public domain. The benchmark documents are not in this repo; `eval/fetch.py`
+Census Bureau's 2000 surname list, both public domain. `src/name-words.js` is built by `scripts/build-name-words.mjs`
+from SCOWL's English word lists (Copyright 2000-2026 Kevin Atkinson, a permissive license reproduced in that file)
+and Wikidata's given names and companies (CC0). The benchmark documents are not in this repo; `eval/fetch.py`
 downloads them under their own licenses: Nemotron-PII (NVIDIA, CC-BY-4.0), Gretel synthetic PII finance (Apache-2.0),
 TAB (Norwegian Computing Center and University of Oslo, MIT) and PrivacyBench (Tonic AI, CC-BY-4.0). The firms and people in the tests and examples are
 made up.

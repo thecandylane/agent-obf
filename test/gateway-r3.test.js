@@ -54,8 +54,9 @@ test('#6 the last check folds invisible and look-alike characters before compari
   assert.equal(leaks({ m: 'Later [PERSON_1] emailed.' }, key), false);
   const { url } = await serve({});
   const n = seen.length;
-  // a lower-case repeat of a found name is hidden by the leak gate before the last check sees it (r6 #8)
-  const r = await post(url, '/v1/chat/completions', { model: 'm', messages: [{ role: 'user', content: 'Maria Thibodeaux called about the invoice. Later maria​ thibodeaux emailed.' }] });
+  // a lower-case repeat, even split over a line, is hidden before the last check sees it (r6 #8, the name rules);
+  // the leaks() checks above cover the last check itself
+  const r = await post(url, '/v1/chat/completions', { model: 'm', messages: [{ role: 'user', content: 'Maria Thibodeaux called about the invoice. Later maria​\nthibodeaux emailed.' }] });
   assert.equal(r.status, 200);
   assert.equal(seen.length, n + 1);
   assert.doesNotMatch(seen.at(-1).body, /thibodeaux/i);

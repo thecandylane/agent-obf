@@ -4,6 +4,7 @@
 // identifying are replaced.
 import { fieldOf } from './patterns.js';
 
+const WORDY = new Set(['PERSON', 'ORG', 'PLACE', 'HANDLE']);
 const BLANK = /^(?:|n\/?a|none|null|nil|-+|—|unknown|tbd|\[.*\]|<.*>|\{.*\})$/i;
 
 /** One line split into cells on `sep` (quotes respected for CSV): [{ text, a, b }] with offsets in the line. */
@@ -54,7 +55,10 @@ export function detectStructured(f, on, spanOf) {
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i].s;
     // a CSV needs only one comma a line, since the header must name a field before any cell is touched
-    const sep = /^\s*\|/.test(l) ? '|' : l.includes('\t') ? '\t' : l.includes(',') ? ',' : (l.match(/;/g) || []).length >= 1 ? ';' : null;
+    // a Markdown table may leave out the outer pipes ("Name | Employee ID | Role"); such a line could also be prose
+    // with pipes in it, so only numbers are taken from it (an id, an account number), and only cells that hold a digit
+    const loose = !/^\s*\|/.test(l) && /\|.*\|/.test(l);
+    const sep = /^\s*\|/.test(l) || loose ? '|' : l.includes('\t') ? '\t' : l.includes(',') ? ',' : (l.match(/;/g) || []).length >= 1 ? ';' : null;
     if (!sep) continue;
     const count = (s) => cells(s, sep).length;
     const n = count(l);
@@ -65,7 +69,7 @@ export function detectStructured(f, on, spanOf) {
     if (head.some(Boolean)) {
       for (let k = i + 1; k < j; k++) {
         if (/^[\s|:-]+$/.test(lines[k].s)) continue; // the markdown separator row
-        cells(lines[k].s, sep).forEach((c, ci) => add(head[ci], lines[k], c));
+        cells(lines[k].s, sep).forEach((c, ci) => (!loose || (/\d/.test(c.text) && !WORDY.has(head[ci]?.type))) && add(head[ci], lines[k], c));
       }
     }
     i = j - 1;

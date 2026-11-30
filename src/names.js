@@ -1,14 +1,16 @@
-// People and organizations by rule: honorifics, known first names and surnames (US public data, data/names.json),
-// label lines ("Prepared by:", "Client:"), greetings and sign-offs, LAST, FIRST, and organization suffixes. Rules
+// People and organizations by rule: honorifics, known first names and surnames (US public data, data/names.json, and
+// Wikidata's given names, name-words.js), names in lower case, nicknames, label lines ("Prepared by:", "Client:"),
+// greetings and sign-offs, LAST, FIRST, and organization suffixes and the words company names end in. Rules
 // miss names they have no clue for (a surname alone, a name from outside the lists); the user's own word list and a
 // local model (llm.js) close that gap, and every rule leans toward replacing too much rather than too little.
 
 import { CORE_WORDS, COMMON_WORDS } from './common-words.js';
+import { NAME_WORDS, MORE_FIRST, ORG_ENDS } from './name-words.js';
 
 let LISTS = null;
 /** Give the name lists: { first: [...], last: [...] } (data/names.json). Node loads them itself; a browser passes them in. */
 export function setNameLists(data) {
-  LISTS = { first: new Set(data.first), last: new Set(data.last) };
+  LISTS = { first: new Set([...data.first, ...MORE_FIRST.split(' ')]), last: new Set(data.last) };
 }
 
 const words = (s) => new Set(s.split(/\s+/).filter(Boolean));
@@ -25,7 +27,9 @@ const AMBIGUOUS = words(`will may june april august march mark bill grant rose h
   tuesday wednesday thursday friday saturday january february september october november december christmas easter god lord jesus
   allah buddha mercy grace golden silver green brown white black gray grey red blue gold rich early late best happy merry star
   sunny stormy windy rain snow storm lucky bliss bless blessing eden zion heaven angel angels saint ace an the in on of to dear
-  sir madam lady gentleman sterling noble so said see do don ben al ed jo bo`);
+  sir madam lady gentleman sterling noble so said see do don ben al ed jo bo alia nan`);
+// Names that are also ordinary English words (SCOWL): in lower case they are words
+const WORDISH = words(NAME_WORDS);
 const PLACE_WORD = words('city county parish township borough beach springs heights falls island islands harbor harbour valley hills creek village junction station');
 const PLACE_ABBREV = /^(?:st|mt|ft|ste|bros)$/; // St. Louis, Mt. Hood, Warner Bros. Discovery
 const ORG_ABBREV = /^(?:inc|co|corp|ltd|llc|llp|lp|plc|pc|pa|intl|assn|mfg)$/; // joins only another suffix: Co. Ltd
@@ -36,7 +40,8 @@ const ORG_SUFFIX = words(`inc incorporated llc l.l.c lp llp lllp pllc pc p.c pa 
   industries enterprises international global gmbh ag sa plc nv bv oy ab as srl spa kk realty properties insurance assurance mutual
   financial securities investments management media communications networks energy logistics manufacturing pharmaceuticals
   therapeutics biosciences analytics society association federation union church ministries shipyard shipyards offshore
-  marine construction contractors builders fabrication engineering transport transportation trucking freight farms`);
+  marine construction contractors builders fabrication engineering transport transportation trucking freight farms
+  ${ORG_ENDS}`);
 const PRODUCTS = words(`javascript typescript powerpoint onedrive sharepoint linkedin youtube github gitlab paypal wordpress
   quickbooks fedex docusign hubspot mailchimp whatsapp facetime phd macos playstation openai chatgpt deepseek`);
 const CONNECT = words('& and of the for de du la le von van der den da di y');
@@ -48,6 +53,12 @@ const NOT_FIRST = words(`new north south east west united saint st fort port lak
   federal state national county city district court street avenue road us usa contact call email phone fax ask ask about see meet
   send reply forward attach attached regarding re fw fwd subject cc bcc`);
 const LABEL = String.raw`(?:name|full name|legal name|from|to|cc|bcc|attn|attention|contact|signed|signature|prepared by|prepared for|reviewed by|approved by|submitted by|written by|author|owner|employee|customer|client|client name|patient|recipient|sender|beneficiary|account holder|accountholder|cardholder|applicant|borrower|lender|guarantor|witness|tenant|landlord|insured|policyholder|payee|payer|buyer|seller|vendor|counterparty|plaintiff|defendant|respondent|petitioner|interviewee|respondent name|participant|member|spouse|parent|guardian|emergency contact|manager|supervisor|analyst|economist|consultant|partner|principal|director|officer|agent|broker|representative|rep)`;
+
+// what a person does in a sentence: "Thibodeaux said", "mike asked"
+const SAID_WORDS = 'said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted';
+const SAID = new RegExp(`^(?:${SAID_WORDS})$`);
+const CUE_BEFORE = /^(?:from|with|cc|ask|asked|ping|pinged|tell|told|thanks|thx|hey|hi|hello|yo|dear|w\/)$/;
+const DETERMINER = /^(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|each|every|any|some|no)$/i;
 
 const TOKEN = /[\p{L}][\p{L}'’.-]*/gu;
 const isCap = (t) => /^\p{Lu}/u.test(t);
@@ -119,13 +130,39 @@ export function detectNames(f, on, spanOf) {
       continue;
     }
 
+    // chat is often all lower case: "greg said", "loop in sam and marcus". There a known first name counts when it is
+    // not also a word. One that is a word ("mike", "ray") counts by what is around it: a known surname that is not a
+    // word after it ("mike donnelly"), "said" and the like ("mike said"), a possessive ("mike's team"), a greeting or
+    // "from", "with", "ask" before it ("hey ben", "email from mike"), "to" with nothing after it ("escalate to mike"),
+    // or "can you" after it at the start ("kat can you"). A known surname right after joins it ("kate russo").
+    if (/^\p{Ll}+(?:['’]s)?\.?$/u.test(t) && lc.length > 1 && LISTS.first.has(lc) && (lc.length > 2 || !WORDISH.has(lc))) {
+      const n = toks[i + 1], p = i > 0 && /^[ \t]+$/.test(f.folded.slice(toks[i - 1].b, toks[i].a)) ? toks[i - 1].t : '';
+      const close = n && joined(i, i + 1) && /\p{Ll}$/u.test(t);
+      const surname = close && /^\p{Ll}+(?:['’]s)?\.?$/u.test(n.t) && LISTS.last.has(bare(n.t)) && !WORDISH.has(bare(n.t)) && !AMBIGUOUS.has(bare(n.t));
+      const plain = !WORDISH.has(lc) && !AMBIGUOUS.has(lc) && lc.length > 2;
+      const after = f.folded.slice(toks[i].b, toks[i].b + 12);
+      // a title in lower case ("the judge's ruling") is a title
+      const cued = !AMBIGUOUS.has(lc) && !HONORIFIC.has(lc) && (/['’]s$/.test(t)
+        || (close && SAID.test(n.t) && !DETERMINER.test(p))
+        || CUE_BEFORE.test(p)
+        || (p === 'to' && /^(?:[ \t]*(?:[.?!,;:)]|$|\n)|[ \t]+and\b)/.test(after))
+        || (toks[i].sentence && close && /^(?:can|could|would|did|do|are|you|u)$/.test(n.t)));
+      // a greeting names whoever follows it, even "hey jordan"
+      const greeted = /^(?:hey|hi|hello|yo|dear)$/.test(p) && !NOT_FIRST.has(lc);
+      if (plain || surname || cued || greeted) {
+        push('PERSON', i, surname ? i + 1 : i, 'first-name');
+        if (surname) i++;
+        continue;
+      }
+    }
     if (!isCap(t) || NOT_FIRST.has(lc)) continue;
 
     // Morgan City, Lafayette Parish: a place, not a person
     if (beforePlace(f.text, toks[i].b)) continue;
 
     // First [M.] Last
-    if (isFirst(t) && (!loud || isLast(toks[i + 1]?.t ?? ''))) {
+    // in a text that is not all capitals, EDI and ROI are acronyms, not Edi and Roi
+    if (isFirst(t) && (loud ? isLast(toks[i + 1]?.t ?? '') : !/^\p{Lu}{2,4}\.?$/u.test(t))) {
       let j = i + 1;
       if (j < toks.length && initial(toks[j].t) && joined(i, j)) j++;
       let k = j;
@@ -140,12 +177,14 @@ export function detectNames(f, on, spanOf) {
       if (!AMBIGUOUS.has(lc) && lc.length > 2 && !/^\p{Lu}+$/u.test(t) && !/^\s*:/.test(f.folded.slice(toks[i].b, toks[i].b + 2))) push('PERSON', i, i, 'first-name');
       continue;
     }
-    // Xiomara Ruiz: any capitalized word before a known surname
+    // Xiomara Ruiz: any capitalized word before a known surname; Hansjürgen O. Ebert, with a middle initial between
     const n = toks[i + 1];
+    const mid = n && /^\p{Lu}\.$/u.test(n.t) && toks[i + 2] && joined(i, i + 2) && !/^\p{Lu}+$/u.test(t);
+    const sn = mid ? toks[i + 2] : n;
     // at a sentence's start capitalization says nothing, so the first word must then be a known first name
-    if (n && joined(i, i + 1) && isCap(n.t) && isLast(n.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(n.t)) && !AMBIGUOUS.has(bare(n.t)) && !ORG_SUFFIX.has(bare(n.t)) && lc.length > 1 && !loud && (!toks[i].sentence || isFirst(t))) {
-      push('PERSON', i, i + 1, 'surname');
-      i++;
+    if (sn && (mid || joined(i, i + 1)) && isCap(sn.t) && isLast(sn.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(sn.t)) && !AMBIGUOUS.has(bare(sn.t)) && !ORG_SUFFIX.has(bare(sn.t)) && lc.length > 1 && !loud && (!toks[i].sentence || isFirst(t))) {
+      push('PERSON', i, mid ? i + 2 : i + 1, 'surname');
+      i += mid ? 2 : 1;
       continue;
     }
     // RUIZ, XIOMARA and Ruiz, Xiomara
@@ -188,15 +227,35 @@ export function detectNames(f, on, spanOf) {
     }
   }
 
+  // nicknames: Camille "Cam" Dubois, Rajesh (Raj) Patel, Camille Dubois (Cam), Jennifer Park (goes by Jen). The nickname
+  // is the same person, so it takes the full name's placeholder (`name`) and is found again on its own. The first name
+  // must be a known one, and the nickname a known first name or start with the same two letters, so "Kendall Square
+  // (Cambridge)" and "Sam Okafor (Sportswear)" stay.
+  if (on.names) {
+    const W = String.raw`\p{Lu}[\p{Ll}'’-]+`;
+    const nick = (first, n) => (isFirst(n) && !AMBIGUOUS.has(bare(n))) || bare(first).slice(0, 2) === bare(n).slice(0, 2);
+    const add = (a, b, name) => { const [start, end] = spanOf(f, a, b); out.push({ start, end, type: 'PERSON', category: 'names', source: 'nickname', name }); };
+    for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’-])(?<a>${W})[ \t]+["“'‘(](?<n>\p{Lu}\p{Ll}+)["”'’)][ \t]+(?<b>${W})(?![\p{L}])`, 'dgu'))) {
+      if (isFirst(m.groups.a) && nick(m.groups.a, m.groups.n)) add(m.index, m.index + m[0].length, `${m.groups.a} ${m.groups.b}`);
+    }
+    for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’-])(?<a>${W}(?:[ \t]+${W}){1,2})[ \t]+\((?:goes by[ \t]+)?["“]?(?<n>\p{Lu}\p{Ll}+)["”]?\)`, 'dgu'))) {
+      const a = m.groups.a;
+      if (!isFirst(a.split(/[ \t]+/)[0]) || !nick(a, m.groups.n) || a.split(/[ \t]+/).some((w) => NOT_FIRST.has(bare(w)) || ORG_SUFFIX.has(bare(w)))) continue;
+      add(m.indices.groups.a[0], m.indices.groups.a[1], a);
+      add(m.indices.groups.n[0], m.indices.groups.n[1], a);
+    }
+  }
+
   // label lines, greetings and sign-offs: the capitalized words after them, whatever they are
   const after = [
     new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})`, 'dgiu'),
-    // the greeting first and what stands before it looked at backwards: from the start, a run of blank lines was
-    // walked again at every position (quadratic on a long list of names, one a line)
-    /(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)(?<=(?:^|[\n.!?]\s*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?))[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
+    // a greeting starts the text, a line or a sentence (only spaces after the full stop: \s* there was quadratic on blank lines)
+    /(?:^|[\n.!?][ \t]*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
     // "Thibodeaux said": a known surname alone, as the one who said or did something (Mr. and Ms. are caught above)
-    /(?<![\p{L}'’.-])(?<v>[\p{Lu}][\p{Ll}'’][\p{L}'’-]*)(?=[ \t]+(?:said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted)\b)/dgu,
+    new RegExp(String.raw`(?<![\p{L}'’.-])(?<v>[\p{Lu}][\p{Ll}'’][\p{L}'’-]*)(?=[ \t]+(?:${SAID_WORDS})\b)`, 'dgu'),
     /(?:sincerely|regards|best|best regards|kind regards|warm regards|warmly|thanks|thank you|cheers|respectfully|yours truly|cordially)[ \t]*,?[ \t]*\n+[ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+[\p{Lu}][\p{L}'’.-]*){0,3})[ \t]*(?=\n|$)/dgiu,
+    // "my name is Maria Thibodeaux", "a client named Remy"
+    /(?<![\p{L}])(?:[Nn]ame[ \t]+is|[Nn]ame['’]s)[ \t]+(?<v>\p{L}[\p{L}'’-]+(?:[ \t]+\p{L}[\p{L}'’-]+){0,2})/dgu,
   ];
   for (const re of after) {
     for (const m of f.folded.matchAll(re)) {
@@ -207,6 +266,17 @@ export function detectNames(f, on, spanOf) {
       if (title && HONORIFIC.has(title[1].toLowerCase())) [a, v] = [a + title[0].length, v.slice(title[0].length)];
       if (!v.trim() || HONORIFIC.has(v.trim().replace(/\.$/, '').toLowerCase())) continue; // a title alone names no one
       if (NOT_FIRST.has(bare(v.split(/\s+/)[0]))) continue;
+      if (re === after[4] && /^\p{Lu}/u.test(v)) { v = v.match(/^\p{Lu}[\p{L}'’-]*(?:[ \t]+\p{Lu}[\p{L}'’-]*)*/u)[0]; b = a + v.length; }
+      // in lower case ("hi team", "hey there") only a known name counts: "hi maria", "cc: remy"; the words after it
+      // count while they are surnames and not words ("my name is maria thibodeaux and i ...")
+      if (/^\p{Ll}/u.test(v)) {
+        const ws = v.split(/([ \t]+)/);
+        if (!isFirst(ws[0]) && !isLast(ws[0])) continue;
+        let k = 2;
+        while (k < ws.length && /^\p{Ll}/u.test(ws[k]) && isLast(ws[k]) && !WORDISH.has(bare(ws[k])) && !AMBIGUOUS.has(bare(ws[k]))) k += 2;
+        v = ws.slice(0, k - 1).join('');
+        b = a + v.length;
+      }
       if (re === after[2] && !isLast(v)) continue; // the "said" rule needs a known surname
       const last = bare(v.split(/\s+/).pop());
       const type = ORG_SUFFIX.has(last) ? 'ORG' : 'PERSON';
@@ -215,6 +285,27 @@ export function detectNames(f, on, spanOf) {
       out.push({ start, end, type, category: type === 'ORG' ? 'orgs' : 'names', source: 'label' });
     }
   }
+  // a message that opens or closes with names alone: "Ray,\n\n", "Ray and Greg,", "Cam — one-pager attached", and a
+  // last line "—Ben" or "Grace". Each must be a known first name or surname.
+  if (on.names) {
+    const known = (w) => isFirst(w) || isLast(w) || /^\p{Lu}$/u.test(w);
+    const NAME = String.raw`\p{Lu}[\p{Ll}'’-]*`;
+    const lists = [
+      new RegExp(String.raw`^[ \t]*(?:(?:hi|hey|hello|dear)[ \t]+)?(?<v>${NAME}(?:(?:,[ \t]*|,?[ \t]+and[ \t]+)${NAME}){0,4})[ \t]*(?:,[ \t]*(?=\n)|[—–][ \t])`, 'dgiu'),
+      new RegExp(String.raw`\n[ \t]*\n[ \t]*[—–-]?[ \t]*(?<v>${NAME}(?:[ \t]+${NAME})?)[ \t]*$`, 'dgu'),
+    ];
+    for (const re of lists) {
+      const m = re.exec(f.folded);
+      if (!m) continue;
+      const [a] = m.indices.groups.v;
+      for (const w of m.groups.v.matchAll(new RegExp(NAME, 'gu'))) {
+        if (!/^\p{Lu}/u.test(w[0]) || !known(w[0]) || NOT_FIRST.has(bare(w[0])) || HONORIFIC.has(bare(w[0]))) continue;
+        const [start, end] = spanOf(f, a + w.index, a + w.index + w[0].length);
+        out.push({ start, end, type: 'PERSON', category: 'names', source: 'label' });
+      }
+    }
+  }
+
   // VistaWave, CreditChirp, LuminAd: a CamelCase word in prose is nearly always a company or product name. Surnames
   // (LeBlanc, McDonald) are left to the name rules, and a few products everyone names stay.
   if (on.orgs) {

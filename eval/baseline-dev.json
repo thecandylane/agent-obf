@@ -1,6 +1,6 @@
 {
-  "date": "2026-11-25T16:41:37.117Z",
-  "commit": "a8c2e51-dirty",
+  "date": "2026-11-30T04:54:41.528Z",
+  "commit": "d0b17e4",
   "split": "dev",
   "detectors": [
     "rules"
@@ -10,38 +10,38 @@
   "headline": {
     "gretel_fin_en_300": {
       "docs": 300,
-      "leakRate": 0.24333333333333335,
-      "directRemoved": 0.8697788697788698,
+      "leakRate": 0.20333333333333334,
+      "directRemoved": 0.8910728910728911,
       "quasiRemoved": 0.0072992700729927005,
-      "wrongCut": 0.07237878173735655,
+      "wrongCut": 0.073917059265215,
       "split": 0,
       "merged": 0
     },
     "nemotron_us_600": {
       "docs": 600,
-      "leakRate": 0.11833333333333333,
-      "directRemoved": 0.9569436021831413,
-      "quasiRemoved": 0.11648351648351649,
-      "wrongCut": 0.03141225201199057,
+      "leakRate": 0.10666666666666667,
+      "directRemoved": 0.966949666464524,
+      "quasiRemoved": 0.11703296703296703,
+      "wrongCut": 0.03214460083052031,
       "split": 0,
       "merged": 0
     },
     "privacybench_gen": {
       "docs": 645,
-      "leakRate": 0.5534883720930233,
-      "directRemoved": 0.8942573903724211,
+      "leakRate": 0.2930232558139535,
+      "directRemoved": 0.938465660444762,
       "quasiRemoved": null,
-      "wrongCut": 0.04674445845730635,
-      "split": 272,
-      "merged": 61
+      "wrongCut": 0.047922627234745364,
+      "split": 201,
+      "merged": 45
     },
     "tab_dev": {
       "docs": 127,
-      "leakRate": 0.09448818897637795,
-      "directRemoved": 0.9611872146118722,
-      "quasiRemoved": 0.25139160523544457,
-      "wrongCut": 0.023477969707116266,
-      "split": 17,
+      "leakRate": 0.07874015748031496,
+      "directRemoved": 0.9657534246575342,
+      "quasiRemoved": 0.2547013690386641,
+      "wrongCut": 0.023736209866087158,
+      "split": 16,
       "merged": 4
     }
   }

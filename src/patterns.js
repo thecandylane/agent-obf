@@ -28,6 +28,7 @@ const DATE = String.raw`(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.
 const STATES = 'AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|PR|GU|VI';
 const STATE_NAMES = 'Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico';
 const STREET = 'street|st|avenue|ave|boulevard|blvd|road|rd|drive|dr|lane|ln|court|ct|way|highway|hwy|parkway|pkwy|place|pl|square|sq|squares|terrace|ter|circle|cir|trail|trl|loop|run|pike|row|alley|aly|plaza|plz|crossing|xing|expressway|expy|freeway|fwy|turnpike|tpke|causeway|cswy|commons|cove|cv|bend|point|pt|ridge|walk|path';
+const STREET_MORE = 'Annex|Arcade|Bayou|Beach|Bluffs?|Bottom|Branch|Bridge|Brooks?|Burgs?|Bypass|Camp|Canyon|Cape|Centers?|Circles|Cliffs?|Club|Corners?|Course|Courts|Coves|Creek|Crescent|Crest|Crossroads?|Curve|Dale|Dam|Divide|Drives|Estates?|Extensions?|Falls?|Ferry|Fields?|Flats?|Fords?|Forest|Forges?|Forks?|Fort|Gardens?|Gateway|Glens?|Greens?|Groves?|Harbors?|Haven|Heights|Hills?|Hollow|Inlet|Islands?|Isle|Junctions?|Keys?|Knolls?|Lakes?|Land|Landing|Lights?|Loaf|Locks?|Lodge|Mall|Manors?|Meadows?|Mews|Mills?|Mission|Motorway|Mount|Mountains?|Neck|Orchard|Oval|Overpass|Parks?|Parkways|Pass|Passage|Pines?|Plains?|Points|Ports?|Prairie|Radial|Ramp|Ranch|Rapids?|Rest|Ridges|River|Roads|Route|Rue|Shoals?|Shores?|Skyway|Springs?|Spurs?|Stravenue|Stream|Streets|Summit|Throughway|Trace|Track|Trafficway|Trailer|Tunnel|Underpass|Unions?|Valleys?|Viaduct|Views?|Villages?|Ville|Vista|Walks|Wall|Ways|Wells?';
 const UNIT = String.raw`(?:\s*,?\s*(?:suite|ste|apt|apartment|unit|bldg|building|floor|fl|room|rm|#)\.?\s*#?\s*[\p{L}\p{N}-]{1,8})?`;
 // Words that label a record number. The number after one is replaced whatever its shape.
 const ID_LABEL = String.raw`(?:account|acct|a\/c|policy|member|customer|client|employee|emp|staff|patient|mrn|medical record|case|claim|invoice|order|loan|mortgage|license|licence|dl|driver'?s license|passport|permit|badge|student|reference|ref|tracking|ticket|confirmation|booking|reservation|vin|serial|certificate|registration|routing|aba|rtn|swift|bic|sort code|iban|tax id|tin|itin|ein|npi|dea|medicare|medicaid|insurance|subscriber|group|plan|contract|file|matter|docket|record|id|identifier|identification)`;
@@ -158,6 +159,9 @@ export const DETECTORS = [
 
   // addresses and places
   ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?\s+(?:[NSEW]\.?\s+|(?:north|south|east|west)\s+)?(?:[\p{L}\p{N}][\p{L}\p{N}'.-]*\s+){0,4}(?:${STREET})\b\.?${UNIT}(?:\s*,?\s*(?:[\p{Lu}][\p{L}.'-]+\s?){1,3},?\s*(?:${STATES})\b\.?(?:\s+\d{5}(?:-\d{4})?)?)?`, 'i')],
+  // the rest of the USPS street suffixes (Publication 28, appendix C1), written capitalized after capitalized words:
+  // "740 Olson Summit, Apt. 461", "30376 Burke Curve"
+  ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?[ \t]+(?:\p{Lu}[\p{L}'.-]*[ \t]+){1,3}(?:${STREET_MORE})\b\.?${UNIT}`)],
   ['ADDRESS', 'address', R(String.raw`${B}(?:p\.?\s?o\.?\s?box|post office box)\s+\d{1,7}${E}`, 'i')],
   ['ADDRESS', 'address', R(String.raw`${W}(?:[\p{Lu}][\p{L}.'-]+\s){0,2}[\p{Lu}][\p{L}.'-]+,\s*(?:${STATES})\.?\s+\d{5}(?:-\d{4})?${E}`)],
   ['ADDRESS', 'address', R(String.raw`(?<=\b(?:${STATES}|${STATE_NAMES}),?\s{1,3})\d{5}(?:-\d{4})?${E}`)],
@@ -287,7 +291,11 @@ const HEADERS = [
   ['URL', 'contact', String.raw`url|website|web ?site|homepage|profile(?: url| link)?|linkedin`],
   ['DATE', 'dates', String.raw`date|dates|timestamp|date time|datetime|created|updated|start date|end date|hire date`],
 ];
-const HEADER_RES = HEADERS.map(([type, category, label]) => [type, category, new RegExp(String.raw`^(?:${label})(?:\s+(?:of\s+)?[\p{L}]+){0,3}$`, 'iu')]);
+// a header that is a label exactly ("Employee ID") is that field, before one that only starts with a label ("Employee")
+const HEADER_RES = [
+  ...HEADERS.map(([type, category, label]) => [type, category, new RegExp(String.raw`^(?:${label})$`, 'iu')]),
+  ...HEADERS.map(([type, category, label]) => [type, category, new RegExp(String.raw`^(?:${label})(?:\s+(?:of\s+)?[\p{L}]+){0,3}$`, 'iu')]),
+];
 
 /** A header, key or tag's field: { type, category } or null. Accepts snake_case, camelCase and SHOUTING_CASE. */
 export function fieldOf(header) {

@@ -48,7 +48,9 @@ function merge(spans) {
       // same strength: what the user listed, then what an earlier document of the session found, wins over a rule
       // a name inside a company's own name is the company's (Johnson & Johnson Inc., Ernst & Young LLP)
       const inOrg = cur.source === 'org-suffix' && s.end <= cur.end && s.type === 'PERSON';
-      if (!inOrg && (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0)))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
+      // a name part found inside a longer value is that value's: "dave" in @U02DAVE_OKAFOR is not Dave Reinhardt
+      const inside = s.source === 'alias' && cur.source !== 'alias' && s.end <= cur.end && s.end - s.start < cur.end - cur.start;
+      if (!inOrg && !inside && (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0)))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
       cur.sources.add(s.source);
     } else out.push({ ...s, sources: new Set([s.source]) });
   }
@@ -110,8 +112,10 @@ function aliasesOf(spans, text) {
   for (const s of spans) {
     const v = text.slice(s.start, s.end);
     if (WORDY.has(s.type) || s.source === 'model') {
-      // a part two entities share is still found everywhere, but as its own entity
-      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: s.type !== 'PRIVATE' });
+      // a part two entities share is still found everywhere, but as its own entity. A person the text names in lower
+      // case ("mike donnelly") is found in lower case too ("ask mike").
+      const caps = s.type !== 'PRIVATE' && !(s.source === 'first-name' && /^\p{Ll}/u.test(v));
+      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps });
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
       if (ac) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });
@@ -238,7 +242,7 @@ export function scrub(text, opts = {}) {
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
     ...(opts.decoded ? [] : encodedSpans(text, opts)),
   ];
-  for (const s of spans) s.entity ??= canonical(s.type, text.slice(s.start, s.end));
+  for (const s of spans) s.entity ??= canonical(s.type, s.name ?? text.slice(s.start, s.end)); // a nickname's `name` is the full name
 
   // the parts of a session's earlier names ("Maria", "Thibodeaux"), each only if one earlier entity has it
   const sessionParts = new Map();
