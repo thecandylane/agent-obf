@@ -419,13 +419,32 @@ const LINK_ZONES = [
   /(?:(?:https?|ftp|wss?|data|javascript):|www\.)[^\s<>"'`]+/gi,
 ];
 
+// what ends a token in the text as written: no address, link, attribute or tag runs past one
+const ZONE_BREAK = /[\t\n\v\f\r <>'"`]/;
+
 /** The link and address zones of text, as [start, end) offsets into text (`before` is the raw text preceding it). */
 export function linkZones(text, before = '') {
+  const whole = before + text;
   // found in the folded text, so an escaped scheme (&#104;ttp:) or a look-alike letter still opens a zone
-  const f = fold(before + text);
+  const f = fold(whole);
   const zones = [...LINK_ZONES.flatMap((re) => [...f.folded.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(f.folded), ...bareHosts(f.folded)];
-  const sorted = zones.filter(([a, b]) => b > a).map(([a, b]) => { const [s, e] = span(f, a, b); return [s - before.length, e - before.length]; })
-    .sort((x, y) => x[0] - y[0]);
+  // An escape that folds to a space, a line break, a quote or a ")" (&#10; %20 &nbsp; &#41;) ends a match in the fold
+  // where the text as written goes on: the reader's renderer keeps one address there. So a zone that ends at or just
+  // after such a character runs on to the end of that token as written. next[i]: the first break at or after i.
+  const made = (k) => k < f.folded.length && whole.slice(f.from[k], f.to[k]) !== f.folded[k];
+  let next = null;
+  const reach = (e) => {
+    if (!next) {
+      next = new Int32Array(whole.length + 1).fill(whole.length);
+      for (let i = whole.length - 1; i >= 0; i--) next[i] = ZONE_BREAK.test(whole[i]) ? i : next[i + 1];
+    }
+    return next[e];
+  };
+  const sorted = zones.filter(([a, b]) => b > a).map(([a, b]) => {
+    let [s, e] = span(f, a, b);
+    if (made(b) || made(b - 1)) e = Math.max(e, reach(e));
+    return [s - before.length, e - before.length];
+  }).sort((x, y) => x[0] - y[0]);
   // sorted, and zones that overlap joined into one, so inZones() can walk them once
   const out = [];
   for (const z of sorted) {
