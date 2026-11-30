@@ -109,6 +109,8 @@ const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin =
 
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
+  // the APIs take an object: anything else has no fields to walk, and a string's entries are its characters, one each
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('the request body is not a JSON object, so the request was not sent');
   let session, key = { version: 1, map: {} }, gate = 0;
   const near = new Map(); // each thin value's first mention, for the reviewer: { context, at }
   const seq = []; // every string sent but numbers ("10" + "Dr. ..." is an address), in order, [text, is it one of the texts]
@@ -228,11 +230,13 @@ export async function scrubRequest(api, body, opts, find = null) {
 
 /**
  * Everything a request costs in CPU, run in a scrub worker: parse the body, scrub it, run the last check. Returns what
- * the handler needs, the outgoing body already as JSON; { notJson } or { error } when it cannot be sent.
+ * the handler needs, the outgoing body already as JSON; { notJson } (not JSON, or not an object) or { error } when it
+ * cannot be sent.
  */
 export async function scrubBody(api, bytes, opts, find = null) {
   let body;
   try { body = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')); } catch { return { notJson: true }; }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { notJson: true };
   const model = body?.model;
   let s, leak;
   try { s = await scrubRequest(api, body, opts, find); leak = leaks(s.body, s.key); } catch (e) { return { model, error: e.message }; }
@@ -478,7 +482,7 @@ export function createGateway(config = {}) {
     } catch { return fail(res, 400, 'the request body is not JSON'); }
     const s = await pool.scrub(api, bytes, opts());
     if (s.busy) { audit({ api, outcome: 'busy' }); return fail(res, 503, `the gateway is busy (${s.busy}), so the request was not sent; try again shortly`); }
-    if (s.notJson) return fail(res, 400, 'the request body is not JSON');
+    if (s.notJson) return fail(res, 400, 'the request body is not a JSON object');
     if (s.error) { audit({ api, outcome: 'error' }); return fail(res, 500, `could not scrub the request, so it was not sent: ${s.error}`); }
     if (s.split.length) {
       audit({ api, model: auditModel(s.model), outcome: 'refused-split', split: s.split });
