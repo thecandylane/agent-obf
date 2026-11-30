@@ -2,7 +2,8 @@
 // for the stores). --test adds http://127.0.0.1/* to the content script's sites and serves the model from
 // http://127.0.0.1:4192/model.onnx, for the browser tests only.
 // Firefox: background scripts instead of a service worker, a sidebar instead of the side panel, the promise-based
-// browser namespace for chrome, and the Gecko id and data-collection declaration addons.mozilla.org requires.
+// browser namespace for chrome, and the Gecko id and data-collection declaration addons.mozilla.org requires (nothing by
+// default; the feedback a person chooses to send is optional data, asked for when they send it).
 // The optional local model: onnxruntime-web's WebAssembly files and the tokenizer ship with the extension; the model
 // itself is downloaded by the person who turns it on (extension/panel.js).
 import { build } from 'esbuild';
@@ -56,7 +57,7 @@ if (firefox) {
   manifest.permissions = manifest.permissions.filter((p) => p !== 'sidePanel');
   manifest.background = { scripts: ['background.js'] };
   manifest.sidebar_action = { default_panel: 'panel.html', default_title: 'agent-obf', open_at_install: false };
-  manifest.browser_specific_settings = { gecko: { id: 'agent-obf@schliewesystems.com', strict_min_version: '140.0', data_collection_permissions: { required: ['none'] } } };
+  manifest.browser_specific_settings = { gecko: { id: 'agent-obf@schliewesystems.com', strict_min_version: '140.0', data_collection_permissions: { required: ['none'], optional: ['technicalAndInteraction', 'personallyIdentifyingInfo'] } } };
 } else {
   manifest.background.type = 'module';
   manifest.permissions.push('offscreen');

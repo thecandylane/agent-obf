@@ -1,4 +1,5 @@
 import { MODEL } from './model-file.js';
+import { consentFor } from '../src/feedback.js';
 // The side panel: status, the on/off switch (unless the firm locked it), and restored answers. Real values are
 // shown here only, in the extension's own page, which the chat site's scripts cannot read.
 const $ = (id) => document.getElementById(id);
@@ -90,6 +91,10 @@ $('fbpreview').onclick = async () => {
 };
 $('fbsend').onclick = async () => {
   $('fbsend').disabled = true;
+  // Firefox: ask for the data consent first, while the click still counts as the person's (the background checks it)
+  if (FIREFOX && !(await chrome.permissions.request({ data_collection: consentFor(fb()) }).catch(() => false))) {
+    $('fbout').textContent = 'Not sent: Firefox was not allowed to send it.'; $('fbsend').disabled = false; return;
+  }
   const r = await send({ type: 'feedback-send', ...fb() });
   $('fbout').textContent = r.error ?? 'Sent. Thank you.';
   if (!r.error) $('fbmsg').value = '';

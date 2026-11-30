@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { scrub } from '../src/node.js';
 import { extract, unzip } from '../src/docs.js';
 import { scrubDocx, zip } from '../src/docx-write.js';
@@ -67,4 +68,42 @@ test('r7 #10 a found value in another case, width or spacing refuses the Word co
     ['word/theme/theme1.xml', '<a:theme xmlns:a="a" name="Office Theme"/>']]);
   const out = await scrubDocx(bytes, scrub((await extract(bytes, 'a.docx')).text, { terms }));
   assert.match((await extract(out, 'copy.docx')).text, /\[PRIVATE_1\]\. Contact \[PERSON_1\], \[PHONE_1\], on 2024-03-14 \(v2\.3\.1, AT&T\)/);
+});
+
+// Not a Strix finding: Firefox's built-in data consent. The extension collects nothing by default; the feedback a
+// person chooses to send is declared optional, and the background sends it only once Firefox says it was allowed.
+test('r7 feedback from the Firefox extension is declared optional data and sent only once allowed', async () => {
+  const build = readFileSync(new URL('../scripts/build-extension.mjs', import.meta.url), 'utf8');
+  const declared = Function(`return ${build.match(/data_collection_permissions: (\{[^}]*\})/)[1]}`)();
+  assert.deepEqual(declared, { required: ['none'], optional: ['technicalAndInteraction', 'personallyIdentifyingInfo'] });
+
+  const root = new URL('../', import.meta.url);
+  const dir = mkdtempSync(join(tmpdir(), 'agent-obf-ff-'));
+  writeFileSync(join(dir, 'names.mjs'), `export default ${readFileSync(new URL('data/names.json', root), 'utf8')};`);
+  writeFileSync(join(dir, 'background.mjs'), readFileSync(new URL('extension/background.js', root), 'utf8')
+    .replace("'../data/names.json'", `'${pathToFileURL(join(dir, 'names.mjs'))}'`).replace(/'\.\.\//g, `'${root}`));
+  const store = () => ({ get: async () => ({}), set: async () => {}, remove: async () => {} });
+  const listeners = [], posted = [];
+  let granted = [];
+  globalThis.FIREFOX = true;
+  globalThis.chrome = {
+    runtime: { id: 'ext', getURL: (p) => `moz-extension://ext/${p}`, getManifest: () => ({ version: '0' }), onMessage: { addListener: (f) => listeners.push(f) } },
+    storage: { session: store(), local: store(), managed: { get: async () => ({}) }, onChanged: { addListener() {} } },
+    permissions: { getAll: async () => ({ permissions: [], origins: [], data_collection: granted }) },
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { posted.push(JSON.parse(init.body)); return new Response('{}'); };
+  try {
+    await import(pathToFileURL(join(dir, 'background.mjs')));
+    const panel = { id: 'ext', url: 'moz-extension://ext/panel.html' };
+    const send = (msg) => new Promise((res) => listeners[0]({ type: 'feedback-send', tabId: 1, kind: 'bug', message: 'Pasting into the Teche Partners memo broke.', ...msg }, panel, res));
+    assert.match((await send({})).error, /not been allowed/);
+    granted = ['technicalAndInteraction'];
+    assert.match((await send({ contact: 'maria@egret-energy.example' })).error, /not been allowed/, 'an email went without personal-data consent');
+    assert.equal(posted.length, 0);
+    assert.deepEqual(await send({}), { ok: true });
+    granted = ['technicalAndInteraction', 'personallyIdentifyingInfo'];
+    assert.deepEqual(await send({ contact: 'maria@egret-energy.example' }), { ok: true });
+    assert.equal(posted.length, 2);
+  } finally { globalThis.fetch = realFetch; }
 });

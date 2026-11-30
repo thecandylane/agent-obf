@@ -2,7 +2,7 @@
 // only, cleared when the browser closes, not readable by content scripts) so a service-worker restart loses nothing.
 import { scrub, restore, weakIds, setNameLists } from '../src/index.js';
 import { MODELS } from '../src/detect/registry.js';
-import { feedbackReport, sendFeedback } from '../src/feedback.js';
+import { feedbackReport, sendFeedback, consentFor } from '../src/feedback.js';
 import names from '../data/names.json';
 
 setNameLists(names);
@@ -102,6 +102,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       let report;
       try { report = feedbackReport({ surface: 'extension', version: chrome.runtime.getManifest().version, kind: msg.kind, message: msg.message, contact: msg.contact ?? '', diag }, (t) => scrub(t, { terms: s.terms }).text); } catch (e) { return reply({ error: e.message }); }
       if (msg.type === 'feedback-preview') return reply({ report });
+      // Firefox asks the person before data leaves (its built-in data consent, declared optional in the manifest): the
+      // report goes only once technical data is allowed, and an email for a reply only once personal data is
+      if (FIREFOX) {
+        const granted = (await chrome.permissions.getAll()).data_collection ?? [];
+        if (!consentFor(report).every((c) => granted.includes(c))) return reply({ error: 'Not sent: Firefox has not been allowed to send it. Allow it when Firefox asks, or under Permissions and data in about:addons.' });
+      }
       try { await sendFeedback(report); return reply({ ok: true }); } catch (e) { return reply({ error: e.message }); }
     }
     if (msg.type === 'forget') {

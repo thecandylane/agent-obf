@@ -18,6 +18,12 @@ export function feedbackReport({ surface, version, kind, message, diag = null, c
   return { v: 1, surface, version: String(version).slice(0, 20), kind, message: scrubText(note), ...(flat ? { diag: flat } : {}), ...(contact.trim() ? { contact: contact.trim().slice(0, 200) } : {}) };
 }
 
+/**
+ * The Firefox data-collection consent a report needs (scripts/build-extension.mjs declares both optional): a note and
+ * its diagnostics are technical and interaction data; an email for a reply is personally identifying.
+ */
+export const consentFor = (report) => ['technicalAndInteraction', ...(report.contact?.trim() ? ['personallyIdentifyingInfo'] : [])];
+
 export async function sendFeedback(report, url = FEEDBACK_URL) {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(report) });
   if (!res.ok) throw new Error(`feedback was not accepted (${res.status}): ${(await res.text()).slice(0, 200)}`);
