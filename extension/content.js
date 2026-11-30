@@ -1,4 +1,4 @@
-// Runs on the chat sites. It catches a paste into the message box before the page sees it, asks the extension to
+// Runs on the chat sites. It catches a paste or a drop into the message box before the page sees it, asks the extension to
 // scrub it, and types the scrubbed text in instead. It never holds the key and never writes a real value into the
 // page: restored answers appear only in the extension's own panel, where the site's scripts can't read them.
 // Every field the browser pastes text into. A paste whose target is none of these (a closed shadow root's host, a
@@ -51,19 +51,32 @@ function fromHtml(html) {
   return [...body.querySelectorAll('*')].flatMap((el) => [...el.attributes].map((a) => a.value)).filter((v) => v.trim() && !/^\s*data:/i.test(v)).join('\n');
 }
 
-addEventListener('paste', (e) => {
-  if (!e.isTrusted) return; // a page's own synthetic paste: not the person's clipboard
+// A drop lands where the pointer is. The selection may be the text being dragged, elsewhere on the page, so the caret
+// is put at the drop point (or at the end of the field) before the scrubbed text is typed in.
+function dropAt(e, target) {
+  if (!target?.isContentEditable) return; // a text field types at its own caret
+  const p = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+  const r = document.createRange();
+  if (p && target.contains(p.offsetNode)) r.setStart(p.offsetNode, p.offset); else { r.selectNodeContents(target); r.collapse(false); }
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+}
+
+// Text arrives from outside two ways: the clipboard (paste) and a drag (drop). Both are stopped here, whatever they
+// land on, and only the extension's answer is typed in, so the page never sees the original.
+function guard(e, data) {
+  if (!e.isTrusted) return; // a page's own synthetic paste or drop: not the person's text
   const target = e.composedPath().find(editable) ?? null;
   // a copy from some apps carries only HTML: its text is scrubbed the same way, and pasted as plain text
-  const html = e.clipboardData?.getData('text/html');
+  const html = data?.getData('text/html');
   // a blank plain flavour (one space) must not hide text the HTML flavour would paste
-  const plain = e.clipboardData?.getData('text/plain') ?? '';
+  const plain = data?.getData('text/plain') ?? '';
   if (!plain.trim() && !html) return; // nothing but a file (an image copied as a file): the browser pastes it as before
   // the page never sees the original, and never the HTML: stop the event here, then type in what the extension returns
   e.preventDefault();
   e.stopImmediatePropagation();
   const text = plain.trim() ? plain : fromHtml(html);
   if (!text.trim()) { toast('agent-obf pastes text only, and this paste had none.', 'warn'); return; }
+  if (e.type === 'drop') dropAt(e, target);
   const sel = getSelection();
   const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
   chrome.runtime.sendMessage({ type: 'scrub', text }).then((r) => {
@@ -74,7 +87,9 @@ addEventListener('paste', (e) => {
     const n = Object.values(r.counts ?? {}).reduce((a, b) => a + b, 0);
     if (n) toast(`agent-obf replaced ${n} value${n > 1 ? 's' : ''}${r.weak ? `, ${r.weak} flagged as a guess` : ''}. Open the panel to see the answer with the real names.`);
   }, () => toast('agent-obf could not scrub this paste, so nothing was pasted.', 'warn'));
-}, true);
+}
+addEventListener('paste', (e) => guard(e, e.clipboardData), true);
+addEventListener('drop', (e) => guard(e, e.dataTransfer), true); // a drop is a paste by another name
 
 // the panel asks for the latest answer's text (placeholders and all); nothing real is written back
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
