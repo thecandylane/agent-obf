@@ -73,6 +73,12 @@ test('any capitalized word, a middle initial, then a known surname', () => {
   assert.match(scrub('Plan B. Smith agreed.').text, /^Plan B\. \[PERSON_1\] agreed\.$/);
 });
 
+test('street addresses with the other USPS suffixes, capitalized', () => {
+  for (const [t, gone] of [['The street_address (740 Olson Summit, Apt. 461) was confirmed.', 'Olson Summit'], ['residing at 30376 Burke Curve, North', 'Burke Curve']])
+    assert.ok(!scrub(t).text.includes(gone), `${gone} survived: ${scrub(t).text}`);
+  for (const t of ['Call +1-301-555-0168\nJordan Mills joined.', 'We saw 3 Points of view.']) assert.doesNotMatch(scrub(t).text, /ADDRESS/);
+});
+
 test('a name part inside a longer value keeps that value its own: a Slack id is not the person named elsewhere', () => {
   const r = scrub('followed up with Dave Reinhardt today. also <@U02DAVE_OKAFOR> asked about it');
   const ids = r.spans.map((s) => s.id);
@@ -85,5 +91,6 @@ test('the lower case name rule stays linear', () => {
   fast('Camille "Cam" Dubois (Cam) '.repeat(8000));
   fast('Camille Dubois Camille Dubois (Cam'.repeat(6000));
   fast('a | b | 1\n'.repeat(20000));
+  fast('1 Aa Bb Cc '.repeat(20000));
   fast('a | Employee ID |' + ' x |'.repeat(50000));
 });
