@@ -38,7 +38,8 @@ test('lower case names that are also words, by what is around them', () => {
 test('given names from outside the US lists, and words the dictionary writes capitalized stay', () => {
   for (const [t, gone] of [['Registration desk: Priya Raman from 07:45.', 'Priya'], ['Talk to Günter Ebert today.', 'Günter']])
     assert.ok(!scrub(t).text.includes(gone), `${gone} survived: ${t}`);
-  for (const t of ['We ship to Canada on Tue and Jul 3.', 'Per the contract, rates increase.']) assert.equal(scrub(t).text, t);
+  for (const t of ['We ship to Canada on Tue and Jul 3.', 'Per the contract, rates increase.', 'See the EDI Implementation Guide for ROI.'])
+    assert.equal(scrub(t).text, t);
 });
 
 test('a nickname is the same person: one placeholder, and found again on its own', () => {

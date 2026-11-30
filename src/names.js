@@ -146,7 +146,8 @@ export function detectNames(f, on, spanOf) {
     if (beforePlace(f.text, toks[i].b)) continue;
 
     // First [M.] Last
-    if (isFirst(t) && (!loud || isLast(toks[i + 1]?.t ?? ''))) {
+    // in a text that is not all capitals, EDI and ROI are acronyms, not Edi and Roi
+    if (isFirst(t) && (loud ? isLast(toks[i + 1]?.t ?? '') : !/^\p{Lu}{2,4}\.?$/u.test(t))) {
       let j = i + 1;
       if (j < toks.length && initial(toks[j].t) && joined(i, j)) j++;
       let k = j;
