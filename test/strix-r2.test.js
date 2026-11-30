@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { extract } from '../src/docs.js';
@@ -118,8 +118,7 @@ test('#21: weights that do not match their pinned SHA-256 are refused at load; a
   mkdirSync(join(dir, 'test/pin'), { recursive: true });
   writeFileSync(join(dir, 'test/pin/w.bin'), body);
   await assert.rejects(loadDetector('pin-test', { dir }), (e) => !/pinned SHA-256/.test(e.message));
-  assert.ok(existsSync(join(dir, 'test/pin/w.bin.verified')));
-  writeFileSync(join(dir, 'test/pin/w.bin'), 'swapped weights'); // a new mtime and size: hashed again
+  writeFileSync(join(dir, 'test/pin/w.bin'), 'swapped weights'); // hashed at every load (r5 #26)
   await assert.rejects(loadDetector('pin-test', { dir }), /pinned SHA-256/);
   delete MODELS['pin-test'];
 });

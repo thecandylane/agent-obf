@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // agent-obf: scrub a document before an AI model sees it, and put the real values back into the answer.
 // Nothing leaves this machine except, if you ask for it, a request to the Ollama URL you give (--model).
-import { readFileSync, writeFileSync, existsSync, statSync, lstatSync, readdirSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { readFileSync, writeFileSync, existsSync, statSync, lstatSync, readdirSync, mkdirSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
@@ -10,6 +9,7 @@ import { scrub, restore, CATEGORIES } from '../src/node.js';
 import { extract, decodeText } from '../src/docs.js';
 import { findWithModel } from '../src/llm.js';
 import { MODELS, modelsDir, pullModel, verifyModel, hasModel } from '../src/detect/models.js';
+import { writeNew } from '../src/guard.js';
 
 const HELP = `agent-obf: replace what identifies people and organizations with placeholders, locally.
 
@@ -97,10 +97,10 @@ const write = (file, text) => (file ? writeFileSync(file, text) : process.stdout
 // target, readable only by its owner, and renamed over it
 const writeKey = (file, text) => {
   if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) die(`${file} is a link; the key is not written through it`);
-  const tmp = join(dirname(resolve(file)), `.${basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
-  writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
-  renameSync(tmp, file);
+  writeNew(resolve(file), text);
 };
+// your own words to replace, from --terms or ~/.config/agent-obf/terms.txt
+function termsText() { const f = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt'); return existsSync(f) ? decodeText(readFileSync(f)).text : ''; }
 
 if (cmd === 'feedback') {
   const { feedbackReport, sendFeedback, FEEDBACK_URL } = await import('../src/feedback.js');
@@ -108,7 +108,7 @@ if (cmd === 'feedback') {
   const diag = opts['no-diag'] ? null : { node: process.version, platform: process.platform, arch: process.arch,
     models: Object.keys(MODELS).filter((m) => hasModel(m)).join(',') || 'none', terms: existsSync(join(homedir(), '.config/agent-obf/terms.txt')) };
   let report;
-  try { report = feedbackReport({ surface: 'cli', version, kind: opts.kind ?? 'other', message: pos.join(' '), diag, contact: opts.contact ?? '' }, (t) => scrub(t).text); } catch (e) { die(e.message); }
+  try { report = feedbackReport({ surface: 'cli', version, kind: opts.kind ?? 'other', message: pos.join(' '), diag, contact: opts.contact ?? '' }, (t) => scrub(t, { terms: termsText() }).text); } catch (e) { die(e.message); }
   const url = process.env.AGENT_OBF_FEEDBACK_URL || FEEDBACK_URL;
   process.stderr.write(`This is exactly what goes to ${url}:\n\n${JSON.stringify(report, null, 2)}\n\n`);
   if (!opts.yes) {
@@ -156,8 +156,6 @@ if (cmd === 'restore') {
   } else write(opts.out, restore(text, key));
   process.exit(0);
 }
-
-const termsText = () => { const f = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt'); return existsSync(f) ? decodeText(readFileSync(f)).text : ''; };
 
 if (cmd === 'table') {
   if (!pos[0]) die('table <data.csv>');
@@ -241,9 +239,10 @@ if (cmd === 'scrub-dir') {
     let text = r.text;
     if (map) text = text.replace(/\[([A-Z][A-Z_]*?_\d+)\]/g, (m, id) => map[id] ?? m);
     const dest = join(opts.out, docx && !map ? rel : `${rel}.txt`);
+    // a folder inside --out that is a link would carry the copy out of it; a link at the copy's name is replaced
+    if (!within(realOf(dirname(resolve(dest))), realOut)) die(`${rel} would be written through a link out of --out; stopped there`);
     mkdirSync(dirname(dest), { recursive: true });
-    if (docx && !map) writeFileSync(dest, await (await import('../src/docx-write.js')).scrubDocx(readFileSync(f), r));
-    else writeFileSync(dest, text);
+    writeNew(dest, docx && !map ? await (await import('../src/docx-write.js')).scrubDocx(readFileSync(f), r) : text, 0o666);
     if (opts.jsonl) corpus.push(JSON.stringify({ file: rel, text }));
   }
   if (opts.jsonl) writeFileSync(opts.jsonl, corpus.join('\n') + '\n');

@@ -5,7 +5,7 @@
 // downloads each file at a pinned revision and keeps it only if its SHA-256 matches the one below; loadDetector()
 // never touches the network. Node only for now; the browser build loads the same files in a worker.
 import { createHash } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline as pump } from 'node:stream/promises';
@@ -57,8 +57,9 @@ export async function verifyModel(name, dir = modelsDir()) {
 }
 
 /**
- * Refuse to load a model whose files do not match their pinned SHA-256. A file that matched is remembered beside it
- * (<file>.verified: its size, mtime and pin), so a gigabyte is hashed again only when it changes.
+ * Refuse to load a model whose files do not match their pinned SHA-256. Every file is hashed at every load: a note
+ * that it matched, kept in the same writable folder, would be written as easily as substituted weights.
+ * The daemon loads a model once, so this cost is paid once per daemon, not once per scrub.
  * ponytail: the file is hashed, then reopened by the loader; hashing the very buffer loaded would close that window.
  */
 export async function checkPins(name, dir = modelsDir()) {
@@ -66,11 +67,7 @@ export async function checkPins(name, dir = modelsDir()) {
   const bad = [];
   for (const [file, want] of Object.entries(spec.files)) {
     const path = `${dir}/${spec.repo}/${file}`;
-    const st = statSync(path);
-    const mark = `${st.size}:${st.mtimeMs}:${want}`;
-    try { if (readFileSync(`${path}.verified`, 'utf8') === mark) continue; } catch {}
-    if (!want || (await sha256(path)) !== want) { bad.push(file); continue; }
-    try { writeFileSync(`${path}.verified`, mark); } catch {} // a read-only models folder is hashed at every load instead
+    if (!want || (await sha256(path)) !== want) bad.push(file);
   }
   if (bad.length) throw new Error(`${name}: ${bad.join(', ')} in ${dir} do not match the pinned SHA-256; run: agent-obf models pull ${name}`);
 }

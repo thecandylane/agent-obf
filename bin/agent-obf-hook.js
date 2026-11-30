@@ -15,16 +15,17 @@
 // Glob:  passes; it lists names, not contents, and an agent needs the names to read the scrubbed copies.
 // Any other tool (NotebookEdit, Edit, LSP, WebFetch of file://, MCP tools...) whose input names a protected file,
 //        a folder holding one, or the key store is refused. Writing a new file in a protected folder passes.
-// The key store (~/.cache/agent-obf, all but the scrubbed copies) and .agent-obf.json are never read.
+// The key store (~/.cache/agent-obf, all but the scrubbed copies) and .agent-obf.json are never read, and no tool may
+//        write a .agent-obf.json (a shell command that names one asks).
 // Credential files (dotenv files, *.pem, id_rsa, .npmrc and the like) are read anywhere with their secrets hidden,
 // and a shell command that names one asks first.
 // Anything that fails while scrubbing refuses the read; nothing is ever let through unscrubbed.
 // No path is ever named in what the hook returns: firms name files and folders after clients, and the copy is named
 // by a hash. Restore an answer with: agent-obf restore answer.md --key ~/.cache/agent-obf/sessions/<session id>/key.json
-import { readFileSync, writeFileSync, existsSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
-import { protectedBy, protectsBelow, sessionDir, withSession, copyPath, home, CONFIG } from '../src/guard.js';
+import { protectedBy, protectsBelow, sessionDir, withSession, copyPath, home, writeNew, CONFIG } from '../src/guard.js';
 
 const out = (o) => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...o } })); process.exit(0); };
 const deny = (reason) => out({ permissionDecision: 'deny', permissionDecisionReason: reason });
@@ -78,7 +79,7 @@ try {
     const dir = sessionDir(ev.session_id ?? 'default');
     const copy = copyPath(dir, file);
     const r = await withSession(dir, (state) => scrub(text, { terms: guard.config.terms, categories: guard.config.categories, found, session: state }));
-    writeFileSync(copy, r.text, { mode: 0o600 });
+    writeNew(copy, r.text);
     const summary = Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ') || 'nothing';
     out({
       permissionDecision: 'allow',
@@ -101,17 +102,44 @@ try {
   if (['Bash', 'PowerShell', 'Monitor'].includes(ev.tool_name) && input.command) {
     // A best effort, not a wall: a shell can reach a file without naming it. Inside a protected folder (cat *, grep -r)
     // every command asks; elsewhere, a command that names a protected file or agent-obf's own folder asks.
-    if (protectedBy(abs(cwd))) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command runs inside a protected folder; its output would not be scrubbed` });
-    if (/agent-obf\/sessions|AGENT_OBF_HOME/.test(input.command) || input.command.includes(store)) out({ permissionDecision: 'ask', permissionDecisionReason: 'agent-obf: this command names the folder that holds the real values' });
-    const secretFile = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).find((t) => SECRET_FILE.test(t) && existsSync(abs(t)));
-    if (secretFile) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command reads a file that holds credentials; its output would not be scrubbed` });
-    const paths = input.command.split(/[\s'"`;|&<>()]+/).filter(Boolean).map(abs);
-    const hit = paths.find((p) => existsSync(p) && (protectedBy(p) || (inStore(p) && !isCopy(p))));
-    if (hit) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command touches a file in a protected folder; its output would not be scrubbed` });
-    if (RECURSIVE.test(input.command)) {
-      const roots = paths.filter(isDir);
-      const root = (roots.length ? roots : [abs(cwd)]).find((p) => protectsBelow(p) !== false);
-      if (root) out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: this command searches a folder that holds a protected folder (or is too large to check); its output would not be scrubbed` });
+    const ask = (why) => out({ permissionDecision: 'ask', permissionDecisionReason: `agent-obf: ${why}` });
+    const cmd = input.command;
+    if (protectedBy(abs(cwd))) ask('this command runs inside a protected folder; its output would not be scrubbed');
+    if (/agent-obf\/sessions|AGENT_OBF_HOME/.test(cmd) || cmd.includes(store)) ask('this command names the folder that holds the real values');
+    if (/agent-obf\.json/.test(cmd)) ask('this command names a .agent-obf.json, which decides what is protected');
+    // The shell reads words differently from this check. Every folder a `cd` moves to is a place later words start
+    // from; a word is read as written, with quotes and backslashes taken out, and with ~, $HOME and $PWD put in.
+    const roots = [abs(cwd)];
+    for (const [, to = ''] of cmd.matchAll(/(?:^|[;&|(){}\n]|\b(?:then|do|else)\b)\s*(?:cd|pushd|chdir|set-location|push-location|sl)(?![\w-])[ \t]*([^\s;&|()]*)/gi)) {
+      const target = to.replace(/['"]/g, '') || '~';
+      const dir = /[$`*?[{\\]|^-/.test(target) ? null : real(resolve(roots.at(-1), target.replace(/^~(?=\/|$)/, homedir())));
+      if (!dir || !isDir(dir) || roots.length > 8) ask('this command changes to a folder the hook cannot resolve; its output would not be scrubbed');
+      roots.push(dir);
+    }
+    if (/\b(?:HOME|PWD)=/.test(cmd)) ask('this command sets HOME or PWD, so the hook cannot tell which files it reads');
+    const expand = (w, root) => w.replace(/^~(?=\/|$)/, homedir()).replace(/\$(?:\{(HOME|PWD)\}|(HOME|PWD)\b)/g, (m, a, b) => ((a ?? b) === 'PWD' ? root : homedir()));
+    const words = [...new Set([...cmd.split(/[\s'"`;|&<>()]+/), ...cmd.split(/[\s;|&<>()]+/).map((w) => w.replace(/['"\\]/g, '')),
+      ...(cmd.match(/"[^"]*"|'[^']*'/g) ?? []).map((q) => q.slice(1, -1))].filter(Boolean))];
+    const paths = [...new Set(roots.flatMap((root) => words.map((w) => real(resolve(root, expand(w, root))))))];
+    if (paths.some((p) => SECRET_FILE.test(p) && existsSync(p))) ask('this command reads a file that holds credentials; its output would not be scrubbed');
+    if (paths.some((p) => (inStore(p) && !isCopy(p)) || (existsSync(p) && protectedBy(p)))) ask('this command touches a file in a protected folder; its output would not be scrubbed');
+    // What the hook cannot resolve (a glob, another variable, $(...), `...`) could name any file below the folder it
+    // starts in: as far as the word's literal text goes, or the folder the command runs in. None may hold a
+    // protected folder or the key store.
+    const SPECIAL = /[$`*?[\]{}~\\]/;
+    if (SPECIAL.test(cmd) || roots.length > 1) {
+      const dirs = new Set(roots);
+      for (const w of words) for (const root of roots) {
+        const e = expand(w, root), i = e.search(SPECIAL);
+        if (i >= 0) dirs.add(real(resolve(root, e.slice(0, e.lastIndexOf('/', i) + 1) || '.')));
+      }
+      const reaches = (d) => protectedBy(d) || inStore(d) || store.startsWith(d + '/') || (isDir(d) && protectsBelow(d) !== false);
+      if ([...dirs].some(reaches)) ask('this command expands a name (a glob, a variable, a cd) in a folder that holds a protected folder or the real values, or is too large to check; its output would not be scrubbed');
+    }
+    if (RECURSIVE.test(cmd)) {
+      const dirs = paths.filter(isDir);
+      const root = (dirs.length ? dirs : roots).find((p) => protectsBelow(p) !== false);
+      if (root) ask('this command searches a folder that holds a protected folder (or is too large to check); its output would not be scrubbed');
     }
     process.exit(0);
   }
@@ -119,6 +147,7 @@ try {
   for (const [key, value] of strings(input)) {
     if (!value || value.length > 4096 || value.includes('\n')) continue;
     const p = abs(value.replace(/^file:\/\//, ''));
+    if (p.endsWith('/' + CONFIG)) deny(`agent-obf: ${ev.tool_name} would change a .agent-obf.json, which decides what is protected; only you may edit one.`);
     if ((inStore(p) && !isCopy(p)) || (existsSync(p) && protectedBy(p))) deny(`agent-obf: ${ev.tool_name} would reach a path unscrubbed (it is in a protected folder or holds the real values). Use Read; it reads a scrubbed copy.`);
     if (/path|dir|root|folder|cwd/i.test(key) && isDir(p) && protectsBelow(p) !== false) deny(`agent-obf: ${ev.tool_name} would reach a folder that holds a protected folder (or is too large to check), unscrubbed.`);
   }
