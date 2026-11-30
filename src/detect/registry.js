@@ -31,6 +31,26 @@ export const MODELS = {
     // labels are asked for at run time; these are what the rules miss most
     types: { name: 'PERSON', organization: 'ORG', 'case number': 'ID', username: 'HANDLE', 'employee id': 'ID', 'account number': 'ACCOUNT', 'location address': 'ADDRESS' },
   },
+  // gliner-pii fine-tuned on the train splits of Nemotron-PII, Gretel finance, TAB and PrivacyBench's generated sets
+  // (scripts/finetune-gliner.py). Built on this machine and not published: pullModel refuses it. Opt-in.
+  'gliner-pii-ft': {
+    kind: 'gliner',
+    local: 'scripts/finetune-gliner.py, then scripts/export-gliner-onnx.py (see README)',
+    repo: 'local/gliner-pii-ft',
+    minScore: 0.3,
+    revision: 'local',
+    license: 'Apache-2.0', // the base model's; the training data's attribution is in its NOTICE
+    files: {
+      'tokenizer.json': 'ee028763434d18611c1c36356ea1d050e90a9fa94ede57fac48b39f85f818ad1',
+      'tokenizer_config.json': '3ec8a90d8758fbc56d50831990c3a3a65660f020c5b06534adf43b04091ffa9e',
+      'special_tokens_map.json': 'b2f1b2f15f29a6b6d9d6ea4eca1675d2c231a71477f151d48f79cc83a625ba21',
+      'added_tokens.json': 'c358eb74586ab438484d8acf4534f67283b33041bc5ffee6b20a4a075cdc3cd6',
+      'NOTICE': '58d88edbcfbff7c7dc257bf96a2cf854039d474082cabb1a46e768e420dcb120',
+      'onnx/model_quint8.onnx': 'e9d51ec107bf864146320a03d77e30f770ec5b411baa3b28cb02ba14e4805b7d',
+    },
+    // the stock labels, plus one it was trained on for the other ID numbers (customer, patient, plan, licence)
+    types: { name: 'PERSON', organization: 'ORG', 'case number': 'ID', username: 'HANDLE', 'employee id': 'ID', 'account number': 'ACCOUNT', 'location address': 'ADDRESS', 'id number': 'ID' },
+  },
   // not a detector: speech to text for recordings (src/transcribe.js), so a meeting can be scrubbed like any text
   'whisper-base': {
     kind: 'asr',
