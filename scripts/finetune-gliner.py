@@ -49,9 +49,12 @@ PB_SETS = '''aaron_pfizer camille_nike devon_marriott_international elena_stripe
 PB_HUMAN = 'megan_donovan_eli_lilly morgan_morgan_stanley daniel_lincoln_financial_group isabella_chipotle nora_caterpillar renee_tyson_foods'.split()
 assert not set(PB_SETS) & set(PB_HUMAN)
 
-# The labels registry.js asks for, in its order. Each source is trained only on the labels it annotates, so a value
-# it never labels is not taught as a negative.
-LABELS = ['name', 'organization', 'case number', 'username', 'employee id', 'account number', 'location address']
+# The labels registry.js asks for, in its order, plus 'id number' for the other ID numbers the eval counts as direct.
+# Each source is trained only on the labels it annotates, so a value it never labels is not taught as a negative.
+# (The first run left customer, patient and plan numbers unlabelled; the model then learned to skip them.)
+LABELS = ['name', 'organization', 'case number', 'username', 'employee id', 'account number', 'location address', 'id number']
+IDS = 'customer_id medical_record_number health_plan_beneficiary_number certificate_license_number unique_id tax_id ssn passport_number driver_license_number license_plate vehicle_identifier device_identifier'.split()
+BANK = 'bank_routing_number swift_bic swift_bic_code credit_debit_card credit_card_number'.split()
 MAP = {
     'nemotron': {'first_name': 'name', 'last_name': 'name', 'company_name': 'organization', 'user_name': 'username',
                  'employee_id': 'employee id', 'account_number': 'account number', 'street_address': 'location address'},
@@ -62,6 +65,9 @@ MAP = {
     # TAB: people and application numbers someone must not see; its courts and governments are left out
     'tab': {'PERSON': 'name', 'CODE': 'case number'},
 }
+# the rest of the ID numbers: account-like ones as account numbers, every other one as an ID number
+for k in ('nemotron', 'gretel'):
+    MAP[k].update({x: 'id number' for x in IDS}, **{x: 'account number' for x in BANK})
 SOURCE_LABELS = {k: [l for l in LABELS if l in set(v.values())] for k, v in MAP.items()}
 SOURCE_LABELS['negative'] = LABELS
 
