@@ -32,6 +32,11 @@ test('credential formats are hidden, and restored exactly', () => {
   }
 });
 
+test('a SendGrid key whose halves have no digits', () => {
+  const k = `SG.${'PHfJlrWNNZNJxCVJkeabcd'}.${'ZxUPdnZsjeTiLtLqWQxhilrrUKCYZFRbeGOGtKLFNLp'}`;
+  assert.doesNotMatch(scrub(`config: ${k}`).text, /ZxUPdn/);
+});
+
 test('two secrets that differ only in case stay two secrets', () => {
   const a = `ghp_${r(36)}`, b = a.slice(0, 4) + a.slice(4).toLowerCase();
   const res = scrub(`old ${a} new ${b}`);

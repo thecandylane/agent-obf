@@ -69,6 +69,8 @@ const SECRETS = [
   new RegExp(String.raw`${START}(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})`, 'dg'),
   new RegExp(String.raw`${START}(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])`, 'dg'),
   new RegExp(String.raw`${START}xox[abposr]-[A-Za-z0-9-]{10,250}`, 'dg'),
+  // SendGrid: either half can lack a digit, which the random-token rule below needs
+  new RegExp(String.raw`${START}SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])`, 'dg'),
   new RegExp(String.raw`${START}sk-ant-[A-Za-z0-9_-]{20,250}`, 'dg'),
   new RegExp(String.raw`${START}sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,250}`, 'dg'),
   new RegExp(String.raw`${START}[rs]k_(?:live|test)_[A-Za-z0-9]{16,250}`, 'dg'),
