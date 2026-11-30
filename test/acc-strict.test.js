@@ -69,6 +69,7 @@ test('CLI --strict', () => {
   const run = (args) => spawnSync('node', [cli, 'scrub', '-', '--key', join(home, `k${args.length}.json`), ...args], { input: 'Sent by Okonkwo.', encoding: 'utf8', env: { ...process.env, HOME: home } });
   assert.equal(run([]).stdout, 'Sent by Okonkwo.\n');
   assert.equal(run(['--strict']).stdout, 'Sent by [NAME_1].\n');
+  assert.equal(run(['--stream', '--strict']).stdout, 'Sent by [NAME_1].\n');
 });
 
 test('.agent-obf.json: strict is on when any config above turns it on', () => {

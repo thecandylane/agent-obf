@@ -262,7 +262,7 @@ if (opts.stream) {
   const { createInterface } = await import('node:readline');
   let session;
   for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    const r = scrub(line, { terms: termsText(), categories: Object.fromEntries([...opts.on.map((c) => [c, true]), ...opts.off.map((c) => [c, false])]), session });
+    const r = scrub(line, { terms: termsText(), categories: Object.fromEntries([...opts.on.map((c) => [c, true]), ...opts.off.map((c) => [c, false])]), session, strict: !!opts.strict });
     session = r.session;
     process.stdout.write((opts.redact ? r.text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]') : r.text) + '\n');
     if (!opts.redact) writeKey(opts.key, JSON.stringify(r.key) + '\n');
