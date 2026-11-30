@@ -1,5 +1,6 @@
-// Runs on the chat sites, in every frame (an editor in a frame, or in one the page writes itself). It catches a paste or a drop into the message box before the page sees it, asks the extension to
-// scrub it, and types the scrubbed text in instead. It never holds the key and never writes a real value into the
+// Runs on the chat sites, in every frame (an editor in a frame, or in one the page writes itself). It catches a paste
+// or a drop into the message box before the page sees it, asks the extension to scrub it, and types the scrubbed text
+// in instead. It never holds the key and never writes a real value into the
 // page: restored answers appear only in the extension's own panel, where the site's scripts can't read them.
 // Every field the browser pastes text into. A paste whose target is none of these (a closed shadow root's host, a
 // custom editor) is still stopped and scrubbed: the guard fails closed, and the text is typed where the focus is.
