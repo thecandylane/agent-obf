@@ -66,8 +66,10 @@ const MAX_HELD = 1000;
 const MAX_HELD_VALUES = 200; // values in one held request: more than a reviewer can decide is refused
 const MAX_HELD_TOTAL = 10_000; // values held across all requests
 // held requests per client (a hash of its API key, or its address without one), so one client cannot fill the queue.
-// ponytail: keys are not checked until the provider sees them, so a client inventing keys still meets only MAX_HELD
+// ponytail: keys are not checked until the provider sees them, so a client inventing keys still meets only the global
+// caps (MAX_HELD, MAX_HELD_TOTAL); checking keys at the gateway would close that
 const MAX_HELD_CLIENT = 50;
+const MAX_HELD_CLIENT_VALUES = MAX_HELD_TOTAL / 10; // and a client's share of the held values: 50 requests of 200 would be all of them
 // the only query parameters sent on: Anthropic's SDKs mark beta calls with ?beta=true; Azure OpenAI needs api-version
 const QUERY = { beta: /^true$/, 'api-version': /^\d{4}-\d{2}-\d{2}(?:-preview)?$/ };
 // headers sent on as written, each in the form of what it carries; anything else in them is refused
@@ -488,8 +490,9 @@ export function createGateway(config = {}) {
       }
       const total = [...held.values()].reduce((n, h) => n + h.items.length, 0);
       const client = createHash('sha256').update(String(req.headers['x-api-key'] ?? req.headers.authorization ?? req.socket.remoteAddress)).digest('hex');
-      const mine = [...held.values()].filter((h) => h.client === client).length;
-      if (held.size >= MAX_HELD || mine >= MAX_HELD_CLIENT || total + s.weak.length > MAX_HELD_TOTAL) return fail(res, 429, 'too many requests are waiting for review; try again once some are decided');
+      const mine = [...held.values()].filter((h) => h.client === client);
+      const mineValues = mine.reduce((n, h) => n + h.items.length, 0);
+      if (held.size >= MAX_HELD || mine.length >= MAX_HELD_CLIENT || mineValues + s.weak.length > MAX_HELD_CLIENT_VALUES || total + s.weak.length > MAX_HELD_TOTAL) return fail(res, 429, 'too many requests are waiting for review; try again once some are decided');
       const id = randomBytes(6).toString('hex');
       held.set(id, { at: Date.now(), api, model: s.model, items: s.items, client });
       setTimeout(() => held.delete(id), (config.holdMinutes ?? 30) * 60_000).unref();
