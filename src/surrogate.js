@@ -3,7 +3,7 @@
 // restores. Models write more natural text about people with names, and the output doubles as demo or test data.
 // Stand-ins never repeat a word of any real value in the document, and the same key always gives the same ones.
 import { nameLists } from './names.js';
-import { restore, linkZones } from './engine.js';
+import { restore, linkZones, inZones } from './engine.js';
 
 const ORG_TAIL = /(?:\s+(?:&\s+)?(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|group|partners|holdings|associates|consulting|capital|bank|trust|fund|foundation|energy|marine|services|solutions|technologies|systems|industries|international|shipyards?|fabrication|offshore)\.?)+$/i;
 
@@ -42,7 +42,9 @@ export function surrogates(result, { seed = '' } = {}) {
     } else if (e.type === 'EMAIL') {
       fake = `${pick(lists.first).toLowerCase()}.${pick(lists.last).toLowerCase()}@example.com`;
     } else if (e.type === 'PHONE') {
-      fake = real.replace(/\d{3}([^\d]*)\d{4}$/, (m, sep) => `555${sep}01${String(Math.floor(r() * 100)).padStart(2, '0')}`);
+      // every digit random, then the line made one of the fictional 555-0100 to 555-0199: keeping the real area code
+      // and exchange left eight of a ten-digit number's digits in the stand-in
+      fake = real.replace(/\d/g, () => String(Math.floor(r() * 10))).replace(/\d{3}([^\d]*)\d{4}$/, (m, sep) => `555${sep}01${String(Math.floor(r() * 100)).padStart(2, '0')}`);
       if (fake === real) fake = shape(real, r);
     } else if (e.type === 'PLACE') {
       fake = `${pick(lists.last)}${real.match(/\s+(?:County|Parish|City|Township|Borough)$/)?.[0] ?? ' City'}`;
@@ -70,7 +72,7 @@ export function restoreSurrogates(answer, pairs, key, { links = false } = {}) {
   // one pass, longest stand-in first; inside a link or address the stand-in stays (see restore in engine.js)
   const real = new Map(pairs);
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...real.keys()].sort((a, b) => b.length - a.length).map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'gu');
-  const zones = links ? [] : linkZones(text);
-  const out = text.replace(re, (m, at) => (zones.some(([a, b]) => at >= a && at < b) ? m : real.get(m)));
+  const inLink = inZones(links ? [] : linkZones(text));
+  const out = text.replace(re, (m, at) => (inLink(at) ? m : real.get(m)));
   return key ? restore(out, key, { links }) : out;
 }
