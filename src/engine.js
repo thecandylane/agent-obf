@@ -150,10 +150,9 @@ function findWords(f, list) {
 // Encoded text a model can read back: HTML entities, percent-encoding, \u escapes and base64. Each run is decoded and
 // checked like any text; if the decoded form holds a value, the whole encoded run is replaced.
 const ENCODED = [
-  [/(?:&#(?:x[0-9a-f]{1,6}|\d{1,7});|&[a-z]{2,8};){3,}/gi, (s) => s.replace(/&#(x[0-9a-f]+|\d+);|&([a-z]+);/gi, (m, n, w) => n ? String.fromCodePoint(n[0] === 'x' || n[0] === 'X' ? parseInt(n.slice(1), 16) : +n) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' })[w.toLowerCase()] ?? m)],
-  [/(?:[A-Za-z0-9._~+-]*%[0-9a-f]{2})+[A-Za-z0-9._~+-]*/gi, (s) => decodeURIComponent(s.replace(/\+/g, ' '))],
-  [/(?:[^\s"'\\]*\\(?:u[0-9a-f]{4}|x[0-9a-f]{2})){2,}[^\s"'\\]*/gi, (s) => s.replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, (m, u, x) => String.fromCharCode(parseInt(u ?? x, 16)))],
+  // HTML entities, %XX and \\u escapes are read by fold() one by one; only base64 needs decoding as a whole
   [/(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,}={0,2}(?![A-Za-z0-9+/=_-])/g, (s) => {
+    if (s.length > 65536) return ''; // ponytail: a blob past 64 KB (an attachment) is not decoded; the gateway refuses attachments anyway
     const t = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0)));
     return /^[\p{L}\p{N}\p{P}\p{S}\p{Zs}\n\r\t]{6,}$/u.test(t) ? t : ''; // only text decodes count
   }],
@@ -348,8 +347,12 @@ const LINK_ZONES = [
   /\]\((?:\\.|[^()\n\\]|\n(?![ \t]*\n)|\((?:\\.|[^()\n\\])*\))*\)?/g,
   /^[ \t]{0,3}\[[^\]]+\]:[ \t]*\n?.*/gm, // Markdown reference definitions: the rest of the line, or the next one
   /<(?:https?|ftp|mailto|data):[^>\s]*>/gi, // autolinks
+  // a whole HTML tag, every attribute in it (src, srcset, style with url() or image-set(), onerror, ...), and a tag
+  // still open at the end of what has streamed so far: no list of attributes to keep up to date
+  /<[A-Za-z!\/?][^>]*>?/g,
+  /<(style|script|svg|math|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, // their whole content too
   /\b(?:src|href|action|formaction|srcset|poster|background|data|ping|xlink:href|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, // HTML attributes
-  /\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)?/gi, // CSS url(...)
+  /\b(?:url|image-set|-webkit-image-set|image|cross-fade|element|src)\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)?/gi, // CSS url(...), image-set(...)
   /@import\s+[^;\n]*/gi, // CSS @import
   /\b(?:https?|ftp|wss?|data|javascript):[^\s<>"'`]+/gi, // bare addresses
 ];

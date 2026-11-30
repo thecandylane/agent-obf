@@ -79,7 +79,8 @@ export function detectStructured(f, on, spanOf) {
     out.push({ start, end, type: field.type, category: field.category, source: 'key' });
   }
   // XML elements: <ns:tag attr="…">value</ns:tag>
-  for (const m of text.matchAll(/<([\w:.-]{1,60})(?:\s[^>\n]*)?>([^<\n]{1,300})<\/\1>/dg)) {
+  // attributes stop at the next < and run 2,000 characters at most: "<a <a <a ..." on one line was quadratic
+  for (const m of text.matchAll(/<([\w:.-]{1,60})(?:\s[^<>\n]{0,2000})?>([^<\n]{1,300})<\/\1>/dg)) {
     const field = fieldOf(m[1]);
     if (!field || !on[field.category] || BLANK.test(m[2].trim())) continue;
     const [start, end] = spanOf(f, m.indices[2][0], m.indices[2][1]);
