@@ -396,14 +396,16 @@ const LINK_ZONES = [
   /\b(?:src|href|action|formaction|srcset|poster|background|data|ping|xlink:href|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, // HTML attributes
   /\b(?:url|image-set|-webkit-image-set|image|cross-fade|element|src)\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)?/gi, // CSS url(...), image-set(...)
   /@import\s+[^;\n]*/gi, // CSS @import
-  /\b(?:https?|ftp|wss?|data|javascript):[^\s<>"'`]+/gi, // bare addresses
+  // bare addresses, with a scheme or www.: an autolinker links them after "_" too, and no word boundary is asked for
+  // (xhttps://... keeps its placeholder; that only leaves it unrestored)
+  /(?:(?:https?|ftp|wss?|data|javascript):|www\.)[^\s<>"'`]+/gi,
 ];
 
 /** The link and address zones of text, as [start, end) offsets into text (`before` is the raw text preceding it). */
 export function linkZones(text, before = '') {
   // found in the folded text, so an escaped scheme (&#104;ttp:) or a look-alike letter still opens a zone
   const f = fold(before + text);
-  const zones = [...LINK_ZONES.flatMap((re) => [...f.folded.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(f.folded)];
+  const zones = [...LINK_ZONES.flatMap((re) => [...f.folded.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(f.folded), ...bareHosts(f.folded)];
   const sorted = zones.filter(([a, b]) => b > a).map(([a, b]) => { const [s, e] = span(f, a, b); return [s - before.length, e - before.length]; })
     .sort((x, y) => x[0] - y[0]);
   // sorted, and zones that overlap joined into one, so inZones() can walk them once
@@ -423,6 +425,17 @@ export function inZones(zones) {
     while (k < zones.length && zones[k][1] <= at) k++;
     return k < zones.length && at >= zones[k][0];
   };
+}
+
+/**
+ * Addresses with no scheme that a linkifier still links: a word holding a host and a path, query or port
+ * (evil.example/?a=..., acct-[ACCOUNT_1].evil.example/x). The whole word counts, so a subdomain does too. A test per
+ * word, not one regex for both, so a long word costs linear time.
+ */
+function bareHosts(t) {
+  const out = [];
+  for (const m of t.matchAll(/[^\s<>"'`]+/g)) if (/[\p{L}\p{N}\]]\.[\p{L}\p{N}-]+(?:[/?#]|:\d)/u.test(m[0])) out.push([m.index, m.index + m[0].length]);
+  return out;
 }
 
 /** Markdown link and image addresses, from "](" to the parenthesis that closes it at any depth (or the end). */
