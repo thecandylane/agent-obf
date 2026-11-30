@@ -160,12 +160,14 @@ export function detectNames(f, on, spanOf) {
       if (!AMBIGUOUS.has(lc) && lc.length > 2 && !/^\p{Lu}+$/u.test(t) && !/^\s*:/.test(f.folded.slice(toks[i].b, toks[i].b + 2))) push('PERSON', i, i, 'first-name');
       continue;
     }
-    // Xiomara Ruiz: any capitalized word before a known surname
+    // Xiomara Ruiz: any capitalized word before a known surname; Hansjürgen O. Ebert, with a middle initial between
     const n = toks[i + 1];
+    const mid = n && /^\p{Lu}\.$/u.test(n.t) && toks[i + 2] && joined(i, i + 2) && !/^\p{Lu}+$/u.test(t);
+    const sn = mid ? toks[i + 2] : n;
     // at a sentence's start capitalization says nothing, so the first word must then be a known first name
-    if (n && joined(i, i + 1) && isCap(n.t) && isLast(n.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(n.t)) && !AMBIGUOUS.has(bare(n.t)) && !ORG_SUFFIX.has(bare(n.t)) && lc.length > 1 && !loud && (!toks[i].sentence || isFirst(t))) {
-      push('PERSON', i, i + 1, 'surname');
-      i++;
+    if (sn && (mid || joined(i, i + 1)) && isCap(sn.t) && isLast(sn.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(sn.t)) && !AMBIGUOUS.has(bare(sn.t)) && !ORG_SUFFIX.has(bare(sn.t)) && lc.length > 1 && !loud && (!toks[i].sentence || isFirst(t))) {
+      push('PERSON', i, mid ? i + 2 : i + 1, 'surname');
+      i += mid ? 2 : 1;
       continue;
     }
     // RUIZ, XIOMARA and Ruiz, Xiomara

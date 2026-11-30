@@ -67,6 +67,12 @@ test('a table without outer pipes: its ids and account numbers are taken; "Emplo
   assert.equal(fieldOf('Employee').type, 'PERSON');
 });
 
+test('any capitalized word, a middle initial, then a known surname', () => {
+  assert.ok(!scrub('Insurance Risk Analysis for Hansjürgen O. Ebert\n\nIntroduction').text.includes('Hansjürgen'));
+  assert.equal(scrub('See Appendix B. Summary follows.').text, 'See Appendix B. Summary follows.');
+  assert.match(scrub('Plan B. Smith agreed.').text, /^Plan B\. \[PERSON_1\] agreed\.$/);
+});
+
 test('a name part inside a longer value keeps that value its own: a Slack id is not the person named elsewhere', () => {
   const r = scrub('followed up with Dave Reinhardt today. also <@U02DAVE_OKAFOR> asked about it');
   const ids = r.spans.map((s) => s.id);
