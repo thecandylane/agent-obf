@@ -27,7 +27,8 @@ function show(text, res) {
 async function restoreText(text) { show(text, await send({ type: 'restore', text })); }
 $('answer').addEventListener('input', () => restoreText($('answer').value));
 $('latest').onclick = async () => {
-  const r = await chrome.tabs.sendMessage(tabId, { type: 'latest-answer' }).catch(() => null);
+  // the guard runs in every frame; the answer is read from the page itself, not from a frame inside it
+  const r = await chrome.tabs.sendMessage(tabId, { type: 'latest-answer' }, { frameId: 0 }).catch(() => null);
   if (!r?.text) { $('from').textContent = 'No answer found on this page; select it, or paste it below.'; return; }
   $('from').textContent = r.from === 'selection' ? 'from your selection' : 'from the latest answer';
   $('answer').value = r.text; restoreText(r.text);
