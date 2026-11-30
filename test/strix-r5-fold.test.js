@@ -75,6 +75,9 @@ test('r5 #13 HTML names and quoted-printable bodies are read as the letters they
   assert.match(m, /keep =41 as is/);
   assert.match(m, /<p>Mar\u00eda Thibodeaux<\/p>/);
   hides(m, 'Thibodeaux');
+  const t0 = Date.now();
+  await extract(Buffer.from('Content-Transfer-Encoding: quoted-printable\n'.repeat(50000)), 'x.eml');
+  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
 });
 
 test('r5 #16 look-alike digits outside the BMP keep spans on the value', () => {

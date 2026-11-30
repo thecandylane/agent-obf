@@ -73,8 +73,25 @@ export function foldChar(ch) {
 // Escapes a reader decodes without thinking, read as the character they stand for: &#64; &#x40; &commat; \u0040 \x40
 // %40. One escape is enough: maria&#64;egret-energy.example is an address. \uXXXX is four digits exactly and \u{...} one
 // to six, as JavaScript and JSON read them: \u0069a is "ia".
-const ESCAPE = /&#[xX]([0-9a-fA-F]{1,6});|&#(\d{1,7});|&(commat|period|hyphen|dash|lowbar|num|plus|amp|lt|gt|quot|apos|nbsp|colon|sol|bsol);|\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|%([2-7][0-9a-fA-F])/y;
-const NAMED = { commat: '@', period: '.', hyphen: '-', dash: '-', lowbar: '_', num: '#', plus: '+', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', colon: ':', sol: '/', bsol: '\\' };
+const ESCAPE = /&#[xX]([0-9a-fA-F]{1,6});|&#(\d{1,7});|&([A-Za-z][A-Za-z0-9]{1,31});|\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|%([2-7][0-9a-fA-F])/y;
+// HTML's names: the Latin-1 signs, every accented Latin letter by its letter and accent (&eacute; &Scaron; &Lcaron;), the
+// letters that do not decompose, and the punctuation that sits in names and addresses. Left encoded, Mar&iacute;a is
+// not a name. The document readers decode with the same table.
+const ACCENT = { '\u0300': 'grave', '\u0301': 'acute', '\u0302': 'circ', '\u0303': 'tilde', '\u0304': 'macr', '\u0306': 'breve', '\u0307': 'dot',
+  '\u0308': 'uml', '\u030a': 'ring', '\u030b': 'dblac', '\u030c': 'caron', '\u0327': 'cedil', '\u0328': 'ogon' };
+export const ENTITY = Object.fromEntries('nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest'
+  .split(' ').map((n, i) => [n, String.fromCharCode(160 + i)]));
+for (let c = 0xc0; c < 0x1f00; c = c === 0x24f ? 0x1e00 : c + 1) {
+  const ch = String.fromCharCode(c), d = ch.normalize('NFD');
+  if (d.length === 2 && ACCENT[d[1]] && /[A-Za-z]/.test(d[0])) ENTITY[d[0] + ACCENT[d[1]]] ??= ch;
+}
+Object.assign(ENTITY, Object.fromEntries(Object.entries({ AElig: 198, ETH: 208, times: 215, Oslash: 216, THORN: 222, szlig: 223, aelig: 230, eth: 240, divide: 247,
+  oslash: 248, thorn: 254, Dstrok: 272, dstrok: 273, Hstrok: 294, hstrok: 295, imath: 305, inodot: 305, IJlig: 306, ijlig: 307, kgreen: 312, Lmidot: 319,
+  lmidot: 320, Lstrok: 321, lstrok: 322, napos: 329, ENG: 330, eng: 331, OElig: 338, oelig: 339, Tstrok: 358, tstrok: 359, fnof: 402, ensp: 0x2002,
+  emsp: 0x2003, thinsp: 0x2009, zwnj: 0x200c, zwj: 0x200d, lrm: 0x200e, rlm: 0x200f, ndash: 0x2013, mdash: 0x2014, lsquo: 0x2018, rsquo: 0x2019,
+  sbquo: 0x201a, ldquo: 0x201c, rdquo: 0x201d, bdquo: 0x201e, bull: 0x2022, hellip: 0x2026, prime: 0x2032, Prime: 0x2033, lsaquo: 0x2039,
+  rsaquo: 0x203a, euro: 0x20ac, trade: 0x2122, minus: 0x2212 }).map(([n, c]) => [n, String.fromCodePoint(c)])),
+{ commat: '@', period: '.', hyphen: '-', dash: '-', lowbar: '_', num: '#', plus: '+', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", colon: ':', sol: '/', bsol: '\\' });
 function unescape(text, i) {
   const c = text.charCodeAt(i);
   if (c !== 38 && c !== 92 && c !== 37) return null; // & \ %
@@ -83,7 +100,7 @@ function unescape(text, i) {
   if (!m) return null;
   const hex = m[1] ?? m[4] ?? m[5] ?? m[6] ?? m[7];
   const cp = hex ? parseInt(hex, 16) : m[2] ? +m[2] : null;
-  const ch = m[3] ? NAMED[m[3]] : cp != null && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : null;
+  const ch = m[3] ? (Object.hasOwn(ENTITY, m[3]) ? ENTITY[m[3]] : null) : cp != null && cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : null;
   return ch == null ? null : [ch, m[0].length];
 }
 
