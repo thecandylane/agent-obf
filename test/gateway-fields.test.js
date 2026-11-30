@@ -129,7 +129,8 @@ test('#22 a reviewer decision is a term as written: "#", newlines and "= TYPE" i
   const gw = await serve({ decisions: `${dir}/d.json` });
   await fetch(`${gw}/v1/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'm', messages: [{ role: 'user', content: 'The Suite #400 lease and the Suite down the hall. The END of it.' }] }) });
   const sent = seen.at(-1).body.messages[0].content;
-  // the words around the "#" and inside the key do not become terms of their own
-  assert.ok(!sent.includes('PRIVATE'), sent);
-  assert.match(sent, /the Suite down the hall\. The END of it\./);
+  // the words around the "#" and inside the key do not become terms of their own; the value is hidden whole (r6), and
+  // "Suite" alone with it, as any part of an organisation's name is
+  assert.ok(!sent.includes('PRIVATE') && !sent.includes('#400'), sent);
+  assert.match(sent, /The \[ORG_1\] lease and the \[ORG_1\] down the hall\. The END of it\./);
 });

@@ -127,3 +127,26 @@ test('r6 #9 a streamed block that arrives before the ones ahead of it are done i
   assert.equal(await run([delta(0, 'Account '), stop(0), delta(1, '[ACCOUNT_1] is on file.'), stop(1)]), 'Account 4471920385 is on file.');
   assert.equal(await run([{ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hm' } }, stop(0), delta(1, 'Account [ACCOUNT_1].'), stop(1)]), 'Account 4471920385.');
 });
+
+test('r6 leaks: the last check finds a value with punctuation or separators between its parts', async () => {
+  const { leaks } = await import('../src/gateway.js');
+  const key = { map: { PERSON_1: NAME, ACCOUNT_1: '4471920385', SSN_1: '123-45-6789' } };
+  for (const t of ['to maria,thibodeaux now', 'Maria;Thibodeaux', 'maria|thibodeaux', 'acct 4471;920;385', 'acct 44.71/92-03(85)', 'ssn 123.45.6789', 'ssn 123_45_6789'])
+    assert.equal(leaks({ messages: [{ role: 'user', content: t }] }, key), true, t);
+  for (const t of ['[PERSON_1] wrote about [ACCOUNT_1]', 'Maria wrote it', 'acct 4471 then 9203', 'see 123-45 and 678'])
+    assert.equal(leaks({ messages: [{ role: 'user', content: t }] }, key), false, t);
+});
+
+test('r6 a hide decision for a value with "#" in it hides exactly that value', async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const file = `${mkdtempSync(`${tmpdir()}/agent-obf-r6-`)}/decisions.json`;
+  writeFileSync(file, JSON.stringify({ hide: [{ value: 'Suite #400', type: 'ADDRESS' }, { value: 'Cocodrie #7 / Teche', type: 'ORG' }], keep: [] }));
+  const url = await serve({ decisions: file });
+  for (const [t, v] of [['Send it to Suite #400 today.', 'Suite #400'], ['Ask Cocodrie #7 / Teche about it.', 'Cocodrie #7 / Teche']]) {
+    const n = seen.length;
+    assert.equal((await fetch(`${url}/v1/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'gpt-4o', messages: [{ role: 'user', content: t }] }) })).status, 200);
+    assert.equal(seen.length, n + 1);
+    assert.ok(!seen.at(-1).includes(v), seen.at(-1));
+  }
+});

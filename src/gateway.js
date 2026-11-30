@@ -483,9 +483,11 @@ export function createGateway(config = {}) {
   const hideAt = new Map(decisions.hide.map((d) => [d.value, d.at ?? '']));
   decisions.keep = decisions.keep.filter((d) => !hideAt.has(d.value) || hideAt.get(d.value) < (d.at ?? ''));
   decisions.hide = decisions.hide.filter((d) => !decisions.keep.some((k) => k.value === d.value));
-  // decisions join the word list as terms, never as word-list text: a "#" or a newline in a value is part of the value
+  // decisions join the word list as terms, never as word-list text: a "#" or a newline in a value is part of the value.
+  // Any separator counts between its words ("Suite #400"), as the reviewer saw it. ponytail: not a run of more than
+  // three ("Suite ####400"); a literal search for such values would catch it
   const opts = () => ({ allowAttachments: !!config.allowAttachments, categories: config.categories, keep: decisions.keep.map((d) => d.value),
-    terms: [...(Array.isArray(config.terms) ? config.terms : parseTermList(config.terms)), ...decisions.hide.map((d) => ({ word: d.value, type: d.type }))] });
+    terms: [...(Array.isArray(config.terms) ? config.terms : parseTermList(config.terms)), ...decisions.hide.map((d) => ({ word: d.value, type: d.type, anySep: true }))] });
   const pool = scrubPool({ size: config.scrubWorkers ?? Math.min(4, availableParallelism()), queue: config.scrubQueue ?? 64,
     timeout: config.scrubTimeoutMs ?? 60_000, find: config.find });
   const held = new Map(); // review id → { at, api, model, items: [{ id, type, value, context }] }
