@@ -10,7 +10,7 @@ g.listen(4291, '127.0.0.1'); createAdmin(g, { adminToken: 'tok-123' }).listen(42
 '''], cwd=root, stdout=subprocess.PIPE, text=True)
 srv.stdout.readline()
 try:
-    req = urllib.request.Request('http://127.0.0.1:4291/v1/chat/completions', data=json.dumps({'model': 'x', 'messages': [{'role': 'user', 'content': 'Ask Maria <img src=x onerror=alert(1)> about it.'}]}).encode(), method='POST')
+    req = urllib.request.Request('http://127.0.0.1:4291/v1/chat/completions', data=json.dumps({'model': 'x', 'messages': [{'role': 'user', 'content': 'See [PERSON_1] first. Ask Maria <img src=x onerror=alert(1)> about it.'}]}).encode(), method='POST')
     try: urllib.request.urlopen(req)
     except urllib.error.HTTPError as e: print('gateway said', e.code, json.loads(e.read())['error']['type'])
     with sync_playwright() as p:
@@ -20,6 +20,8 @@ try:
         pg.fill('#token', 'tok-123'); pg.click('#go'); pg.wait_for_selector('.card')
         print('card:', pg.locator('.card').inner_text().replace('\n', ' | ')[:200])
         assert pg.locator('.card img').count() == 0, 'a value was rendered as HTML'
+        # the mark is on the gateway's placeholder, not the one the client wrote first
+        assert pg.evaluate("document.querySelector('.ctx mark').previousSibling.textContent.endsWith('Ask ')"), 'the client chose the mark'
         pg.locator('input[value=hide]').first.check(); pg.click('text=Decide')
         pg.locator('#status', has_text='Nothing is held.').wait_for()
         print('status:', pg.locator('#status').inner_text())

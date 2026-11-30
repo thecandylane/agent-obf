@@ -84,6 +84,20 @@ const MODEL_WORDS = new Set(['gpt', 'chatgpt', 'claude', 'gemini', 'sonnet', 'op
 const auditModel = (m) => m == null ? undefined : typeof m === 'string' && m.length <= 64 && m.split(/[-.:/]/).every((w) => MODEL_WORDS.has(w) || /^[a-z]{0,2}\d[\da-z]{0,7}$/.test(w))
   ? m : `sha256:${createHash('sha256').update(JSON.stringify(m)).digest('hex').slice(0, 12)}`;
 
+// the scrubbed text around spans[i], rebuilt from t and the spans, and where its placeholder starts in it. Never found by
+// searching the output for "[PERSON_1]": the client can write that itself, and the reviewer would read the client's text
+const around = (t, spans, i) => {
+  const a = Math.max(0, spans[i].start - 90), b = spans[i].end + 90;
+  let j = i; while (j > 0 && spans[j - 1].end > a) j--;
+  let context = '', cur = a, at = 0;
+  for (; j < spans.length && spans[j].start < b; j++) {
+    context += t.slice(cur, Math.max(cur, spans[j].start));
+    if (j === i) at = context.length;
+    context += `[${spans[j].id}]`; cur = spans[j].end;
+  }
+  return { context: context + t.slice(cur, Math.max(cur, b)), at };
+};
+
 // does the rules' scrub find a value in t? Not a secret token, which every id looks like; strong: only a value backed by
 // more than thin evidence, since a random id has CamelCase runs
 const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => s.type !== 'SECRET' && !thin.includes(s.id)); };
@@ -91,7 +105,7 @@ const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin =
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
   let session, key = { version: 1, map: {} }, gate = 0;
-  const texts = [];
+  const near = new Map(); // each thin value's first mention, for the reviewer: { context, at }
   const seq = []; // every string sent but numbers ("10" + "Dr. ..." is an address), in order, [text, is it one of the texts]
   const weak = new Set(), counts = {};
   const asWritten = new Set(); // thin ids in fields sent as written: held or refused like any thin value, sent under flag
@@ -102,9 +116,10 @@ export async function scrubRequest(api, body, opts, find = null) {
     if (found.failed?.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
     const r = scrub(t, { ...opts, session, found });
     session = r.session; key = r.key; gate += r.gate.length;
-    if (!quick) texts.push(r.text);
     if (!number && !(quick && API_WORD.test(r.text))) seq.push([r.text, !quick]);
-    for (const id of weakIds(r)) weak.add(id);
+    const fresh = new Set(weakIds(r).filter((id) => !weak.has(id)));
+    for (const id of fresh) weak.add(id);
+    r.spans.forEach((sp, i) => { if (fresh.delete(sp.id)) near.set(sp.id, around(t, r.spans, i)); });
     for (const [k, n] of Object.entries(r.counts)) counts[k] = (counts[k] ?? 0) + n;
     return r.text;
   };
@@ -144,9 +159,12 @@ export async function scrubRequest(api, body, opts, find = null) {
       if (found.some((s) => !thin.includes(s.id))) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
       if (found.length) {
         session = r.session; key = r.key;
-        for (const s of found) { weak.add(s.id); asWritten.add(s.id); counts[s.type] = (counts[s.type] ?? 0) + 1; }
-        // the reviewer sees where it was
-        texts.push(`a "${k}" field, sent as written: ${found.map((s) => `[${s.id}]`).join(' ')}`);
+        for (const s of found) {
+          weak.add(s.id); asWritten.add(s.id); counts[s.type] = (counts[s.type] ?? 0) + 1;
+          // the reviewer sees where it was
+          const context = `a "${k}" field, sent as written: [${s.id}]`;
+          if (!near.has(s.id)) near.set(s.id, { context, at: context.length - s.id.length - 2 });
+        }
       }
     }
     // ciphertext and long opaque ids (a thinking signature) stay out of the split check: glued to a word they read as a
@@ -198,7 +216,7 @@ export async function scrubRequest(api, body, opts, find = null) {
   const message = (m) => m && typeof m === 'object' && !Array.isArray(m) ? fields(m, { content, name: (v) => walk(v) }) : walk(m);
   const messages = async (ms) => { if (!Array.isArray(ms)) return walk(ms); const o = []; for (const m of ms) o.push(await message(m)); return o; };
   const out = await fields(body, { system: content, messages });
-  return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, texts, split: splits(seq, { ...opts, session }) };
+  return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, near, split: splits(seq, { ...opts, session }) };
 }
 
 /**
@@ -211,12 +229,8 @@ export async function scrubBody(api, bytes, opts, find = null) {
   const model = body?.model;
   let s, leak;
   try { s = await scrubRequest(api, body, opts, find); leak = leaks(s.body, s.key); } catch (e) { return { model, error: e.message }; }
-  // the reviewer sees each thin value with the scrubbed text around its first mention
-  const items = s.weak.map((w) => {
-    const t = s.texts.find((x) => x.includes(`[${w}]`)) ?? '';
-    const at = t.indexOf(`[${w}]`);
-    return { id: w, type: w.replace(/_\d+$/, ''), value: s.key.map[w], context: at < 0 ? '' : t.slice(Math.max(0, at - 90), at + w.length + 92) };
-  });
+  // the reviewer sees each thin value with the scrubbed text around its first mention; at: where its placeholder is
+  const items = s.weak.map((w) => ({ id: w, type: w.replace(/_\d+$/, ''), value: s.key.map[w], ...(s.near.get(w) ?? { context: '', at: -1 }) }));
   return { model, out: JSON.stringify(s.body), key: s.key, weak: s.weak, asWritten: s.asWritten, counts: s.counts, gate: s.gate, split: s.split, items, leak };
 }
 

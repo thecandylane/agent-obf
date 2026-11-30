@@ -36,9 +36,10 @@ const call = async (path, init = {}) => {
   const body = await r.json(); if (!r.ok) throw new Error(body.error || r.statusText); return body;
 };
 const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
-function context(text, id) {
-  const p = el('p', null, 'ctx'); const at = text.indexOf('[' + id + ']');
-  if (at < 0) { p.textContent = text; return p; }
+// at: where the gateway put this value's placeholder; the client may have written "[PERSON_1]" elsewhere in the text
+function context(text, id, at) {
+  const p = el('p', null, 'ctx');
+  if (!(at >= 0) || text.slice(at, at + id.length + 2) !== '[' + id + ']') { p.textContent = text; return p; }
   p.append(text.slice(0, at), el('mark', '[' + id + ']'), text.slice(at + id.length + 2)); return p;
 }
 async function load() {
@@ -50,7 +51,7 @@ async function load() {
       const card = el('div', null, 'card'); card.append(el('p', new Date(h.at).toLocaleString() + ' · ' + (h.model || h.api), 'muted'));
       for (const it of h.items) {
         const row = el('div'); const v = el('p'); v.append(el('span', it.value, 'val'), ' ', el('code', it.id));
-        row.append(v, context(it.context, it.id));
+        row.append(v, context(it.context, it.id, it.at));
         for (const [val, label] of [['hide', 'Hide it'], ['keep', 'Leave it as written']]) {
           const l = el('label'); const r = el('input'); r.type = 'radio'; r.name = h.id + ':' + it.id; r.value = val; l.append(r, ' ' + label); row.append(l);
         }
