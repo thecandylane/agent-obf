@@ -3,7 +3,7 @@
 // every number is looked for again in the output, through the same folding, and replaced if it survived (the leak gate).
 // restore(): put the real values back into an answer that uses the placeholders. The key never leaves the caller.
 
-import { fold, span, key, digitFold } from './fold.js';
+import { fold, deepFold, span, key, digitFold } from './fold.js';
 import { CATEGORIES, detectPatterns } from './patterns.js';
 import { detectNames, detectHandles, detectStrict, nameParts, isNamePart, beforePlace } from './names.js';
 import { termMatcher, parseTermList } from './terms.js';
@@ -201,16 +201,23 @@ const ENCODED = [
   // base64 wrapped over lines: no line alone holds the value. Every line after the first is a whole line of it.
   [/(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{4,}={0,2}(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/_-]{2,}={0,2}(?=[ \t]*(?:\r?\n|$)))+/g, base64Text],
 ];
+// An encoding inside an encoding (hex of base64, base64 of base64) is read one layer per scrub of the decoded text, up
+// to DEPTH layers and DEPTH times the text's length in decoded text all told, so the cost stays linear. A run past
+// either bound that still decodes to text is not read but hidden: a value may be inside it.
+const DEPTH = 4;
 function encodedSpans(text, opts) {
   const out = [];
+  const depth = opts.decoded ?? 0;
+  const work = opts.work ?? { left: DEPTH * text.length + 4096 };
   for (const [re, decode] of ENCODED) {
     for (const m of text.matchAll(re)) {
       let plain;
       try { plain = decode(m[0]); } catch { continue; }
       if (!plain || plain === m[0]) continue;
-      const inner = scrub(plain, { ...opts, session: undefined, decoded: true });
-      if (!inner.spans.length) continue;
-      const top = inner.spans.reduce((a, b) => ((PRIORITY[b.type] ?? 0) > (PRIORITY[a.type] ?? 0) ? b : a));
+      work.left -= plain.length;
+      const inner = depth < DEPTH && work.left >= 0 ? scrub(plain, { ...opts, session: undefined, decoded: depth + 1, work }) : null;
+      if (inner && !inner.spans.length) continue;
+      const top = inner ? inner.spans.reduce((a, b) => ((PRIORITY[b.type] ?? 0) > (PRIORITY[a.type] ?? 0) ? b : a)) : { type: 'SECRET' };
       out.push({ start: m.index, end: m.index + m[0].length, type: top.type, category: top.category ?? 'secrets', source: 'encoded' });
     }
   }
@@ -221,7 +228,7 @@ export function scrub(text, opts = {}) {
   const on = Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, opts.categories?.[k] ?? v.on]));
   const keep = new Set(opts.keep ?? []);
   const terms = Array.isArray(opts.terms) ? opts.terms : parseTermList(opts.terms);
-  const f = fold(text, { markup: true });
+  const f = deepFold(text, { markup: true });
 
   // numbers written with letters drawn like digits (ЗЗ7-555-0142, l23-45-6789): the number rules run again on a copy
   // where those letters read as digits; only number-shaped findings are taken from it
@@ -240,7 +247,9 @@ export function scrub(text, opts = {}) {
       .filter((v) => v.trim().length >= 2).map((v) => ({ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }))), fold)(f, span),
     ...termMatcher((opts.found ?? []).filter((x) => x?.text && x.text.trim().length >= 2)
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
-    ...(opts.decoded ? [] : encodedSpans(text, opts)),
+    ...encodedSpans(text, opts),
+    // escapes nested deeper than deepFold reads: not read, hidden
+    ...f.deeper.map(([start, end]) => ({ start, end, type: 'SECRET', category: 'secrets', source: 'encoded' })),
   ];
   for (const s of spans) s.entity ??= canonical(s.type, s.name ?? text.slice(s.start, s.end)); // a nickname's `name` is the full name
 
@@ -322,7 +331,7 @@ export function scrub(text, opts = {}) {
 
 /** One pass of the leak gate: every entity's values, name parts and numbers looked for in the text. */
 function leakPass(out, entities, aliases, keep) {
-  const f = fold(out, { markup: true });
+  const f = deepFold(out, { markup: true });
   const needles = [];
   for (const e of entities.values()) {
     for (const v of e.values) {

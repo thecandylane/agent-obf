@@ -138,6 +138,33 @@ export function span(f, a, b) {
   return [f.from[a], last + (f.text.codePointAt(last) > 0xffff ? 2 : 1)];
 }
 
+/**
+ * fold(), then fold() again on its own output while that still changes, up to DEEP more times: an escape inside an
+ * escape (%2540, &#x26;#x34;0, &amp;#64;) reads as the character it stands for, and the maps still point into the
+ * original text. `deeper`: the original spans of escapes still left after the last pass, for the caller to hide.
+ */
+const DEEP = 4;
+export function deepFold(text, opts) {
+  let f = fold(text, opts);
+  for (let k = 0; k <= DEEP && /[%&\\<]/.test(f.folded); k++) {
+    const g = fold(f.folded, opts);
+    if (g.folded === f.folded) break;
+    if (k === DEEP) {
+      // past the bound: the escapes the next pass would read, joined into runs
+      const deeper = [];
+      for (let i = 0; i < g.folded.length; i++) {
+        if (g.to[i] - g.from[i] < 2 || !'%&\\'.includes(f.folded[g.from[i]])) continue;
+        const [a, b] = span(f, g.from[i], g.to[i]);
+        const last = deeper[deeper.length - 1];
+        if (last && a <= last[1]) last[1] = Math.max(last[1], b); else deeper.push([a, b]);
+      }
+      return { ...f, deeper };
+    }
+    f = { folded: g.folded, from: g.from.map((i) => f.from[i]), to: g.to.map((e) => f.to[e - 1]), text };
+  }
+  return { ...f, deeper: [] };
+}
+
 /** A value folded for comparing: lower case, letters and digits only. */
 export const key = (s) => fold(s).folded.toLowerCase().replace(/[^a-z0-9]+/g, '');
 
