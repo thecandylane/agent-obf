@@ -1,7 +1,7 @@
 # Fine-tunes knowledgator/gliner-pii-base-v1.0 on the TRAIN splits of four openly licensed PII datasets, so it misses
 # fewer organisations and people. Seeded; the weights stay on this machine and are never uploaded.
 #
-#   python3 -m venv .venv && .venv/bin/pip install torch gliner onnx onnxruntime pyarrow pandas
+#   python3 -m venv .venv && .venv/bin/pip install torch gliner accelerate onnx onnxruntime pyarrow pandas
 #   .venv/bin/python -I scripts/finetune-gliner.py            fetch, build, check overlap, train
 #   .venv/bin/python -I scripts/finetune-gliner.py --check    fetch, build and check overlap only
 #   then: .venv/bin/python -I scripts/export-gliner-onnx.py
