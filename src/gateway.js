@@ -43,6 +43,11 @@ const NUMBERS = { max_tokens: [0, 2 ** 21, true], max_completion_tokens: [0, 2 *
   start_char_index: [0, 32 * 1024 * 1024, true], end_char_index: [0, 32 * 1024 * 1024, true] };
 const ROLES = new Set(['system', 'developer', 'user', 'assistant', 'tool', 'function']);
 const SHAPE = /^[\w.:/+=-]+$/; // ids, enums, model and tool names: no spaces, no "@"
+// an id or a name never carries a number: nine digits in a row, or a phone- or SSN-shaped group, is a value even glued to
+// letters ("call_4471920385", which the rules do not see) or inside a token the rules call a secret. A model's date has
+// eight digits. ponytail: a random id with nine digits in a row is refused too: rare in base62 (OpenAI, Anthropic), but
+// about 1 in 7 for a 32-hex id (vLLM). If that bites, swap such ids for keyed hashes, the same in tool_call_id
+const NUMBER_IN_ID = /\d{9,}|\d{3}[-._/:+]\d{2}[-._/:+]\d{4}|\d{3}[-._/:+]\d{3}[-._/:+]\d{4}/;
 // plain text inside ciphertext, read leniently: a run this long is not chance in random bytes (none in 2000 8 KB samples)
 // ponytail: a value cut into shorter runs by junk bytes is not seen; only checking provenance would catch it
 const TEXT_RUN_8 = /[\t\n\r\x20-\x7E\u00A0-\u052F\u2010-\u205F]{16,}/g, TEXT_RUN_16 = /[\t\n\r\x20-\x7E\u00A0-\u052F\u2010-\u205F]{6,}/g;
@@ -133,6 +138,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     if (k === 'role' ? !ROLES.has(v) : !SHAPE.test(v)) throw new Error(`a "${k}" field is not in the form the API expects, so the request was not sent`);
     if (k === 'signature') cipher('signature', v);
     else {
+      if (NUMBER_IN_ID.test(v)) throw new Error(`a "${k}" field holds a number, so the request was not sent`);
       const r = scrub(v, { ...opts, session });
       const thin = weakIds(r), found = r.spans.filter((s) => s.type !== 'SECRET');
       if (found.some((s) => !thin.includes(s.id))) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
