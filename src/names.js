@@ -55,6 +55,7 @@ const LABEL = String.raw`(?:name|full name|legal name|from|to|cc|bcc|attn|attent
 // what a person does in a sentence: "Thibodeaux said", "mike asked"
 const SAID_WORDS = 'said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted';
 const SAID = new RegExp(`^(?:${SAID_WORDS})$`);
+const CUE_BEFORE = /^(?:from|with|cc|ask|asked|ping|pinged|tell|told|thanks|thx|hey|hi|hello|yo|dear|w\/)$/;
 const DETERMINER = /^(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|each|every|any|some|no)$/i;
 
 const TOKEN = /[\p{L}][\p{L}'’.-]*/gu;
@@ -126,15 +127,25 @@ export function detectNames(f, on, spanOf) {
     }
 
     // chat is often all lower case: "greg said", "loop in sam and marcus". There a known first name counts when it is
-    // not also a word. One that is a word ("mike", "jordan") counts before a known surname that is not ("mike
-    // donnelly") or before "said" and the like ("mike said"). A known surname right after joins it ("kate russo").
-    if (/^\p{Ll}+(?:['’]s)?\.?$/u.test(t) && lc.length > 2 && LISTS.first.has(lc)) {
-      const n = toks[i + 1];
+    // not also a word. One that is a word ("mike", "ray") counts by what is around it: a known surname that is not a
+    // word after it ("mike donnelly"), "said" and the like ("mike said"), a possessive ("mike's team"), a greeting or
+    // "from", "with", "ask" before it ("hey ben", "email from mike"), "to" with nothing after it ("escalate to mike"),
+    // or "can you" after it at the start ("kat can you"). A known surname right after joins it ("kate russo").
+    if (/^\p{Ll}+(?:['’]s)?\.?$/u.test(t) && lc.length > 1 && LISTS.first.has(lc) && (lc.length > 2 || !WORDISH.has(lc))) {
+      const n = toks[i + 1], p = i > 0 && /^[ \t]+$/.test(f.folded.slice(toks[i - 1].b, toks[i].a)) ? toks[i - 1].t : '';
       const close = n && joined(i, i + 1) && /\p{Ll}$/u.test(t);
-      const surname = close && /^\p{Ll}+\.?$/u.test(n.t) && LISTS.last.has(bare(n.t)) && !WORDISH.has(bare(n.t)) && !AMBIGUOUS.has(bare(n.t));
-      const plain = !WORDISH.has(lc) && !AMBIGUOUS.has(lc);
-      // "the judge noted" is a judge
-      if (plain || surname || (close && SAID.test(n.t) && !AMBIGUOUS.has(lc) && !(i > 0 && DETERMINER.test(toks[i - 1].t)))) {
+      const surname = close && /^\p{Ll}+(?:['’]s)?\.?$/u.test(n.t) && LISTS.last.has(bare(n.t)) && !WORDISH.has(bare(n.t)) && !AMBIGUOUS.has(bare(n.t));
+      const plain = !WORDISH.has(lc) && !AMBIGUOUS.has(lc) && lc.length > 2;
+      const after = f.folded.slice(toks[i].b, toks[i].b + 12);
+      // a title in lower case ("the judge's ruling") is a title
+      const cued = !AMBIGUOUS.has(lc) && !HONORIFIC.has(lc) && (/['’]s$/.test(t)
+        || (close && SAID.test(n.t) && !DETERMINER.test(p))
+        || CUE_BEFORE.test(p)
+        || (p === 'to' && /^(?:[ \t]*(?:[.?!,;:)]|$|\n)|[ \t]+and\b)/.test(after))
+        || (toks[i].sentence && close && /^(?:can|could|would|did|do|are|you|u)$/.test(n.t)));
+      // a greeting names whoever follows it, even "hey jordan"
+      const greeted = /^(?:hey|hi|hello|yo|dear)$/.test(p) && !NOT_FIRST.has(lc);
+      if (plain || surname || cued || greeted) {
         push('PERSON', i, surname ? i + 1 : i, 'first-name');
         if (surname) i++;
         continue;

@@ -30,9 +30,16 @@ test('lower case names that are also words, by what is around them', () => {
     ['my name is maria thibodeaux and i work here', 'thibodeaux'],
     ['hi maria, can you send it', 'maria'],
     ['cc: remy', 'remy'],
+    ["mike's team keeps moving the goalposts", 'mike'],
+    ['did you see that email from mike about the deal?', 'mike'],
+    ['gonna touch base with you first, then escalate to mike', 'mike'],
+    ['hey ben lol just got out of a meeting', 'ben'],
+    ['mike can you cc me on the docs', 'mike'],
+    ["it's just their renewal. mike sorensen's swamped", 'sorensen'],
   ]) assert.ok(!scrub(t).text.includes(gone), `${gone} survived: ${t}`);
   assert.match(scrub('my name is maria thibodeaux and i work here').text, /\] and i work here$/);
-  for (const t of ['hey team, quick q', 'hi there, any news?', 'check the mike before the call']) assert.equal(scrub(t).text, t);
+  for (const t of ['hey team, quick q', 'hi there, any news?', 'check the mike before the call', 'he tried to rob the store',
+    "the trial judge's ruling stands"]) assert.equal(scrub(t).text, t);
 });
 
 test('given names from outside the US lists, and words the dictionary writes capitalized stay', () => {
