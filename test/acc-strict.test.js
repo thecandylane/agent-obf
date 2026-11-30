@@ -23,21 +23,22 @@ test('ordinary words stay, capitalized or not, at the start of a sentence or ins
     assert.equal(strict(t), t);
 });
 
+// where the default name rules already find a name, it keeps their type, PERSON; strict mode's own is NAME
 test('a name on the lists written in lower case is hidden; one that is a common word is not', () => {
-  assert.equal(strict('ask maria about it'), 'ask [NAME_1] about it');
+  assert.equal(strict('ask maria about it'), 'ask [PERSON_1] about it');
   assert.equal(strict('she will drew the line'), 'she will drew the line');
 });
 
 test('a first name that is also a word is hidden where a capital means a name', () => {
   assert.equal(strict('Looping in Ray here.'), 'Looping in [NAME_1] here.');
-  assert.equal(strict('Thanks for this.\n\nRay'), 'Thanks for this.\n\n[NAME_1]');
-  assert.equal(strict('Ray,\n\nthe memo is done.'), '[NAME_1],\n\nthe memo is done.');
+  assert.equal(strict('Thanks for this.\n\nRay'), 'Thanks for this.\n\n[PERSON_1]');
+  assert.equal(strict('Ray,\n\nthe memo is done.'), '[PERSON_1],\n\nthe memo is done.');
 });
 
 test('words next to each other are one value, and restore exactly', () => {
   const t = 'Payment from Xiomara Kpodo and A. D. Goldberg, then Jean-Luc Okafor-Mwangi.';
   const r = scrub(t, { strict: true });
-  assert.equal(r.text, 'Payment from [PERSON_1] and [NAME_1], then [NAME_2].');
+  assert.equal(r.text, 'Payment from [PERSON_1] and [NAME_1], then [PERSON_2].');
   assert.equal(restore(r.text, r.key), t);
   const m = scrub('Maria Thibodeaux called. Maria Thibodeaux left.', { strict: true });
   assert.equal(m.text, '[PERSON_1] called. [PERSON_1] left.');
