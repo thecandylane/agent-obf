@@ -131,8 +131,8 @@ function aliasesOf(spans, text) {
 }
 
 /** Spans for a list of { word, type, entity, capsOnly }: capsOnly ones count only where the text writes them capitalized. */
-function findWords(f, list) {
-  const out = termMatcher(list, fold)(f, span);
+function findWords(f, list, opts) {
+  const out = termMatcher(list, fold, opts)(f, span);
   // word → entity → its item (a find per hit was quadratic on long documents). Nested, not one joined key: an entity
   // can be a whole long value, and a joined key copies and hashes it again for every hit.
   const items = new Map();
@@ -319,13 +319,23 @@ function leakPass(out, entities, aliases, keep) {
   for (const e of entities.values()) {
     for (const v of e.values) {
       if (keep.has(v)) continue;
-      // a word only counts where it is written capitalized, unless the user listed it or it is a username
-      needles.push({ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' });
-      if (WORDY.has(e.type)) for (const p of nameParts(v)) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' });
+      // a word only counts where it is written capitalized, unless the user listed it or it is a username. A value of
+      // two or more words counts in any case and with any separator (maria-thibodeaux.docx, cocodrie_holdings), as do
+      // its forms: without its legal form, and first and last name either way round. One word still needs its
+      // capital: it may be a common word.
+      const parts = WORDY.has(e.type) ? nameParts(v) : [];
+      const bare = v.replace(LEGAL_FORM, '');
+      const multi = bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean).length >= 2;
+      needles.push({ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !multi });
+      for (const p of parts) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' });
+      if (multi && WORDY.has(e.type)) {
+        const forms = parts.length >= 2 ? [bare, parts.join(' '), `${parts[0]} ${parts.at(-1)}`, `${parts.at(-1)} ${parts[0]}`] : [bare];
+        for (const w of forms) needles.push({ word: w, type: e.type, entity: e.key, capsOnly: false });
+      }
     }
   }
   for (const a of aliases) if (entities.has(a.entity)) needles.push(a);
-  let hits = findWords(f, needles);
+  let hits = findWords(f, needles, { anySep: true });
   // numbers: the same digits with any spacing or punctuation between them. One scan of the text's digit runs, then
   // a substring search per value in each run, so the work stays linear in the text (a regex per value was not).
   const nums = [];

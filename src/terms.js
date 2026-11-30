@@ -34,8 +34,13 @@ export function pieces(f) {
 /** A word's key: its pieces joined, as pieces() would fold it. */
 const keyOf = (s, fold) => pieces(fold(s)).map((p) => p.w).join('');
 
-/** A matcher for a list of { word, type, entity? }. Returns find(f, spanOf) → spans. */
-export function termMatcher(list, fold) {
+/**
+ * A matcher for a list of { word, type, entity? }. Returns find(f, spanOf) → spans. `anySep`: the words of a term may
+ * have any three characters but letters and digits between them (a comma in a CSV row: maria,thibodeaux), for values
+ * already found; a word list keeps the usual separators.
+ */
+export function termMatcher(list, fold, { anySep = false } = {}) {
+  const gap = anySep ? /^[^\p{L}\p{N}]{0,3}$/u : /^[\s._'’&/-]{0,3}$/u;
   const map = new Map(); // key → the item
   let longest = 0;
   for (const item of list) {
@@ -61,7 +66,7 @@ export function termMatcher(list, fold) {
     for (let i = 0; i < ps.length; i++) {
       let run = '';
       for (let j = i; j < ps.length && run.length <= longest + 2; j++) {
-        if (j > i && !/^[\s._'’&/-]{0,3}$/u.test(f.folded.slice(ps[j - 1].b, ps[j].a))) break; // words of one name sit close
+        if (j > i && !gap.test(f.folded.slice(ps[j - 1].b, ps[j].a))) break; // words of one name sit close
         run += ps[j].w;
         // "Teche's" is teche + s; "Teches" ends in s; "Techeses" never happens, so one strip is enough
         const item = map.get(run) || (/s$/.test(run) && map.get(run.slice(0, -1))) || (/es$/.test(run) && map.get(run.slice(0, -2)));
