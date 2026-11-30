@@ -240,7 +240,7 @@ export async function scrubRequest(api, body, opts, find = null) {
   const message = (m) => m && typeof m === 'object' && !Array.isArray(m) ? fields(m, { content, name: (v) => walk(v) }) : walk(m);
   const messages = async (ms) => { if (!Array.isArray(ms)) return walk(ms); const o = []; for (const m of ms) o.push(await message(m)); return o; };
   const out = await fields(body, { system: content, messages });
-  return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, near, split: splits(seq, { ...opts, session }) };
+  return { body: out, key, weak: [...weak], asWritten: [...asWritten], counts, gate, near, split: splits(seq, { ...opts, session }, key) };
 }
 
 /**
@@ -321,7 +321,7 @@ export function scrubPool({ size, queue: maxQueue, timeout, find }) {
  * between them is short ("maria@" + "ok" + "egret-energy.example"). A line break inside one string is a join too. The
  * texts are already scrubbed: a value wholly on one side is a placeholder by now, so it is not found again.
  */
-function splits(seq, opts) {
+function splits(seq, opts, key) {
   const out = new Set();
   // token: one side is an id or key, which glued to a word always looks like a secret token; that is not a split
   const seam = (a, b, token) => {
@@ -359,7 +359,41 @@ function splits(seq, opts) {
     if (seq[i][0].includes('\n')) wrapped(seq[i][0]);
     if (seq[i][1]) text = i;
   }
+  halves(seq, key, out);
   return [...out];
+}
+
+// The halves of a value the scrub found elsewhere in the request, at the end of one string and the start of any later
+// one, however much sits between them ("mthibodeaux@", a paragraph, "egret-energy.example"). Read in letters and digits,
+// as leaks() reads. Each string's last and first EDGE of them are looked up in the values' cut points, so the work is
+// linear in the strings. ponytail: a value cut more than EDGE from both ends is matched on the EDGE either side of the
+// cut, which can only refuse more
+const EDGE = 32;
+const alnum = (t) => fold(t).folded.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+function halves(seq, key, out) {
+  const ends = new Map(); // the EDGE before each cut point → the EDGE after it, with the value's type
+  for (const [id, raw] of Object.entries(key.map)) {
+    const a = alnum(raw), type = id.replace(/_\d+$/, '');
+    if (a.length < 6) continue; // as leaks(): a shorter value is in too many words
+    for (let k = 1; k < a.length; k++) {
+      const e = a.slice(Math.max(0, k - EDGE), k);
+      if (!ends.has(e)) ends.set(e, []);
+      ends.get(e).push([a.slice(k, k + EDGE), type]);
+    }
+  }
+  // the second halves whose first half ends an earlier string. Each first half is taken once, so a common ending ("1")
+  // does not cost every value again
+  const armed = new Map();
+  for (const [t] of seq) {
+    if (!ends.size && !armed.size) return;
+    const head = alnum(t.slice(0, SPLIT_WINDOW)).slice(0, EDGE), tail = alnum(t.slice(-SPLIT_WINDOW)).slice(-EDGE);
+    for (let l = 1; l <= head.length && armed.size; l++) { const type = armed.get(head.slice(0, l)); if (type) out.add(type); }
+    for (let l = 1; l <= tail.length && ends.size; l++) {
+      const e = tail.slice(-l);
+      for (const [b, type] of ends.get(e) ?? []) if (!armed.has(b)) armed.set(b, type);
+      ends.delete(e);
+    }
+  }
 }
 
 /** Is any real value still in what goes out? The last check before a request leaves; true means refuse. */
