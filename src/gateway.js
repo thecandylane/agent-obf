@@ -356,12 +356,16 @@ export function leaks(body, key) {
   // Other whitespace is too: any run of it (escaped \n, \t, \r in the JSON too) is one space on both sides
   const s = fold(JSON.stringify(body)).folded.replace(/(?:\s|\\[nrtf])+/g, ' ');
   const low = s.toLowerCase(), bare = s.replace(/ /g, '').toLowerCase();
+  // and letters and digits only: "maria,thibodeaux" and "4471;920;385" are the value with other separators
+  const alnum = low.replace(/[^\p{L}\p{N}]+/gu, '');
   return Object.values(key.map).some((raw) => {
     const v = fold(raw).folded;
     const spaced = JSON.stringify(v.replace(/\s+/g, ' ')).slice(1, -1).toLowerCase(), none = JSON.stringify(v.replace(/\s+/g, '')).slice(1, -1).toLowerCase();
-    // whole words only: "Ann" must not trip on "annual", "Li" not on "link"; a longer value also with no spaces at all.
-    // Plain search, not a regular expression built from the value: a value of any length is fine
-    return (spaced.length >= 2 && word(low, spaced)) || (none.length >= 6 && bare.includes(none));
+    // whole words only: "Ann" must not trip on "annual", "Li" not on "link"; a longer value also with no spaces at all,
+    // and with nothing but its letters and digits. Plain search, not a regular expression built from the value: a value
+    // of any length is fine
+    const an = v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    return (spaced.length >= 2 && word(low, spaced)) || (none.length >= 6 && bare.includes(none)) || (an.length >= 6 && alnum.includes(an));
   });
 }
 
