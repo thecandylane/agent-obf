@@ -54,6 +54,7 @@ const LABEL = String.raw`(?:name|full name|legal name|from|to|cc|bcc|attn|attent
 // what a person does in a sentence: "Thibodeaux said", "mike asked"
 const SAID_WORDS = 'said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted';
 const SAID = new RegExp(`^(?:${SAID_WORDS})$`);
+const DETERMINER = /^(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|each|every|any|some|no)$/i;
 
 const TOKEN = /[\p{L}][\p{L}'’.-]*/gu;
 const isCap = (t) => /^\p{Lu}/u.test(t);
@@ -126,12 +127,13 @@ export function detectNames(f, on, spanOf) {
     // chat is often all lower case: "greg said", "loop in sam and marcus". There a known first name counts when it is
     // not also a word. One that is a word ("mike", "jordan") counts before a known surname that is not ("mike
     // donnelly") or before "said" and the like ("mike said"). A known surname right after joins it ("kate russo").
-    if (/^\p{Ll}+(?:['’]s)?$/u.test(t) && lc.length > 2 && LISTS.first.has(lc)) {
+    if (/^\p{Ll}+(?:['’]s)?\.?$/u.test(t) && lc.length > 2 && LISTS.first.has(lc)) {
       const n = toks[i + 1];
-      const close = n && joined(i, i + 1) && !/['’]s$/.test(t);
-      const surname = close && /^\p{Ll}+$/u.test(n.t) && LISTS.last.has(n.t) && !WORDISH.has(n.t) && !AMBIGUOUS.has(n.t);
+      const close = n && joined(i, i + 1) && /\p{Ll}$/u.test(t);
+      const surname = close && /^\p{Ll}+\.?$/u.test(n.t) && LISTS.last.has(bare(n.t)) && !WORDISH.has(bare(n.t)) && !AMBIGUOUS.has(bare(n.t));
       const plain = !WORDISH.has(lc) && !AMBIGUOUS.has(lc);
-      if (plain || surname || (close && SAID.test(n.t) && !AMBIGUOUS.has(lc))) {
+      // "the judge noted" is a judge
+      if (plain || surname || (close && SAID.test(n.t) && !AMBIGUOUS.has(lc) && !(i > 0 && DETERMINER.test(toks[i - 1].t)))) {
         push('PERSON', i, surname ? i + 1 : i, 'first-name');
         if (surname) i++;
         continue;

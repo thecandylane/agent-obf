@@ -13,9 +13,11 @@ test('chat in lower case: a known first name that is not also a word, with a kno
     ['loop in sarah and marcus before friday', 'marcus'],
     ["theo's numbers look off", 'theo'],
     ['also kate russo from the bank reached out', 'russo'],
+    ['need to vent about sarah. she is being weird', 'sarah'],
+    ['send it to john, he does the walkthrough', 'john'],
   ]) assert.ok(!scrub(t).text.includes(gone), `${gone} survived: ${t}`);
   // names that are also words stay words; so do Latin and NaN
-  for (const t of ['will you mark the rose bed', 'the court found, inter alia, a breach', 'value was nan after the cast'])
+  for (const t of ['will you mark the rose bed', 'the court found, inter alia, a breach', 'value was nan after the cast', 'the judge noted the delay'])
     assert.equal(scrub(t).text, t);
 });
 
