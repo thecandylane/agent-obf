@@ -83,7 +83,9 @@ export function termMatcher(list, fold, { anySep = false } = {}) {
         }
         run += ps[j].w;
         // "Teche's" is teche + s; "Teches" ends in s; "Techeses" never happens, so one strip is enough
-        const item = map.get(run) || (/s$/.test(run) && map.get(run.slice(0, -1))) || (/es$/.test(run) && map.get(run.slice(0, -2)));
+        // an "s" written apart is a possessive only after an apostrophe: "Goldberg / S. Halloran" is not "Goldbergs"
+        const apart = j > i && ps[j].w.length <= 2 && !/^['’]$/.test(f.folded.slice(ps[j - 1].b, ps[j].a));
+        const item = map.get(run) || (!apart && ((/s$/.test(run) && map.get(run.slice(0, -1))) || (/es$/.test(run) && map.get(run.slice(0, -2)))));
         if (item && (usual || item.anySep)) {
           const plural = j + 1 < ps.length && ps[j + 1].w === 's' && /^['’]$/.test(f.folded.slice(ps[j].b, ps[j + 1].a));
           hit(item, ps[i].a, plural ? ps[j + 1].b : ps[j].b);

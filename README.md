@@ -306,7 +306,12 @@ Secrets agent-obf recognises include:
    names. Chat in lower case counts too: a first name that is not an English word ("greg said"), and one that is
    ("mike") where what is around it says it is a name: a surname after it, "said", a possessive, a greeting, "from".
 4. **Mentions:** once "Maria Thibodeaux" is found, "Maria", "Maria's" and "Thibodeaux" are the same `[PERSON_1]`.
-   An email's name and domain and an acronym in parentheses are found again elsewhere.
+   An email's name and domain and an acronym in parentheses are found again elsewhere. So are what a long document
+   writes for a name it gave in full: initials (`M.T.`, `A. D. Thibodeaux`), an organization's acronym in capitals
+   (`TCH` for Teche Clinical Hospital, `C&H`), and a short name in the table cell or bracket after it
+   (`Rajesh Thibodeaux | Raj |`). A nickname ("Mike", "Mike Thibodeaux") gets the placeholder of the one person
+   named in full it may stand for ("Michael Thibodeaux"); when two could be meant, it keeps its own. Nicknames come
+   from Carlton Northern's list (Apache-2.0, `scripts/build-nicknames.mjs`).
 5. **Folding:** every match runs on a folded copy of the text, so look-alike Cyrillic or Greek letters, full-width
    and foreign digits, odd dashes and invisible characters hide nothing. This is ported from ref-radar.
 6. **The leak gate:** after replacing, every value, name part and number is looked for again in the result through
@@ -361,6 +366,7 @@ only cardiologist in Opelousas"), and no tool removes that.
 npm test          # the engine, documents and model client, including look-alike and invisible-character tricks
 node eval/run.js          # the dev split; --model qwen3:8b adds a local model, --misses <label> shows what it missed
 node eval/run.js --check  # fails if the rules got worse than eval/baseline-dev.json
+node eval/run.js --set privacybench --kind pdf,docx  # only PrivacyBench's long pages
 node eval/run.js --strict # the same with strict mode on
 ```
 
@@ -369,7 +375,8 @@ node eval/run.js --strict # the same with strict mode on
 MIT. The name lists in `data/names.json` come from the Social Security Administration's baby-name counts and the
 Census Bureau's 2000 surname list, both public domain. `src/name-words.js` is built by `scripts/build-name-words.mjs`
 from SCOWL's English word lists (Copyright 2000-2026 Kevin Atkinson, a permissive license reproduced in that file)
-and Wikidata's given names and companies (CC0). The benchmark documents are not in this repo; `eval/fetch.py`
+and Wikidata's given names and companies (CC0). `src/nicknames.js` is built from Carlton Northern's nickname list
+(github.com/carltonnorthern/nicknames, Apache-2.0). The benchmark documents are not in this repo; `eval/fetch.py`
 downloads them under their own licenses: Nemotron-PII (NVIDIA, CC-BY-4.0), Gretel synthetic PII finance (Apache-2.0),
 TAB (Norwegian Computing Center and University of Oslo, MIT) and PrivacyBench (Tonic AI, CC-BY-4.0). The firms and people in the tests and examples are
 made up.
