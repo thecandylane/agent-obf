@@ -70,12 +70,19 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
   and initials in front of one, go with it. Words side by side are one value, so "Maria Thibodeaux" stays one
   placeholder. The ordinary words come from SCOWL's common-word lists (`scripts/build-common-words.mjs`). Turn it on
   with `--strict`, `scrub(text, { strict: true })`, `"strict": true` in `.agent-obf.json` or the gateway's config,
-  or the Strict box in the extension and the Word add-in. On the dev split, missed names fall from 526 to 42 on
-  PrivacyBench, 41 to 1 on Nemotron-PII and 4 to 0 on TAB (Gretel: 58 to 33, nearly all of those template blanks
-  such as "[Client Name]" that are labelled as names), and about half again as much ordinary text is replaced
-  (Gretel 7.4% to 11.6%, PrivacyBench 4.7% to 7.2%, Nemotron-PII 3.2% to 4.9%). It still misses names in lower
-  case that are not on the US name lists (priya, okonkwo), first names that are common words written in lower case
-  (ray, bob), and surnames that are common words (Doe, Porter-Black).
+  or the Strict box in the extension and the Word add-in. On the dev split it roughly halves the leak rate, and
+  about half again as much ordinary text is replaced:
+
+  | set | leak rate, default → strict | ordinary text replaced, default → strict |
+  |---|---|---|
+  | Gretel finance | 20.3% → 10.3% | 7.4% → 11.6% |
+  | Nemotron-PII | 10.5% → 6.2% | 3.2% → 4.9% |
+  | PrivacyBench | 29.3% → 20.3% | 4.8% → 7.2% |
+  | TAB | 7.9% → 5.5% | 2.4% → 3.2% |
+
+  Most of Gretel's remaining misses are template blanks labelled as names ("[Client Name]"). Strict mode still
+  misses surnames in lower case that are on no list (okonkwo), first names that are common words written in lower
+  case (ray), and surnames that are common words (Doe, Porter-Black).
 
 - **Table mode** is for microdata. Direct identifier columns (name, email, account, address) are dropped, or turned
   into a stable `R0001` id with `--keep-ids`. Quasi-identifiers (age, birth date, ZIP, sex, occupation, county) are
