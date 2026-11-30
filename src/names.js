@@ -428,3 +428,6 @@ export const beforePlace = (text, end) => {
 export const nameLists = () => (LISTS ? { first: [...LISTS.first], last: [...LISTS.last] } : null);
 
 export const isNamePart = (w) => LISTS && (LISTS.first.has(w) || LISTS.last.has(w));
+
+/** Whether a lower-case word is an ordinary English word (or one the rules know as a word): may, grace, hunter, holdings. */
+export const isOrdinaryWord = (w) => { const { known, core, common } = wordSets(); return known.has(w) || core.has(w) || common.has(w); };

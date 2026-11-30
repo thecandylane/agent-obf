@@ -5,7 +5,7 @@
 
 import { fold, deepFold, span, key, digitFold } from './fold.js';
 import { CATEGORIES, detectPatterns } from './patterns.js';
-import { detectNames, detectHandles, detectStrict, nameParts, isNamePart, beforePlace } from './names.js';
+import { detectNames, detectHandles, detectStrict, nameParts, isNamePart, isOrdinaryWord, beforePlace } from './names.js';
 import { termMatcher, parseTermList } from './terms.js';
 import { detectStructured, transcriptSpeakers } from './structure.js';
 
@@ -27,6 +27,12 @@ const digitsOf = (s) => s.replace(/[^0-9]/g, '');
 
 // legal forms at the end of a company name: "Teche Marine" and "Teche Marine LLC" are one company
 const LEGAL_FORM = /(?:[,\s]+(?:inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|co|lp|llp|lllp|pllc|plc|gmbh|ag|sa|nv|bv)\.?)+$/i;
+
+// A part of a name of two or more words that is not an ordinary word (thibodeaux of Maria Thibodeaux, cocodrie of
+// Cocodrie Holdings) is that name in any case. A part that is one (will, hunter, holdings), or a one-word name (May,
+// Grace), still needs its capital.
+const wordCount = (v) => v.replace(LEGAL_FORM, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).length;
+const anyCase = (part, value) => !isOrdinaryWord(part) && wordCount(value) >= 2;
 
 function canonical(type, value) {
   if (type === 'ORG') return `w:${key(value.replace(/['’]s\b/gi, '').replace(LEGAL_FORM, ''))}`;
@@ -115,7 +121,7 @@ function aliasesOf(spans, text) {
       // a part two entities share is still found everywhere, but as its own entity. A person the text names in lower
       // case ("mike donnelly") is found in lower case too ("ask mike").
       const caps = s.type !== 'PRIVATE' && !(s.source === 'first-name' && /^\p{Ll}/u.test(v));
-      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps });
+      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps && !anyCase(p, v) });
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
       if (ac) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });
@@ -254,11 +260,13 @@ export function scrub(text, opts = {}) {
   for (const s of spans) s.entity ??= canonical(s.type, s.name ?? text.slice(s.start, s.end)); // a nickname's `name` is the full name
 
   // the parts of a session's earlier names ("Maria", "Thibodeaux"), each only if one earlier entity has it
-  const sessionParts = new Map();
+  const sessionParts = new Map(), multi = new Set();
   for (const e of opts.session?.entities ?? []) if (WORDY.has(e.type)) {
+    if (e.values.some((v) => wordCount(v) >= 2)) multi.add(e);
     for (const p of new Set(e.values.flatMap((v) => nameParts(v)))) sessionParts.set(p, sessionParts.has(p) ? null : e);
   }
-  spans = spans.concat(findWords(f, [...sessionParts].filter(([, e]) => e).map(([p, e]) => ({ word: p, type: e.type, entity: e.key, source: 'session', capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' }))));
+  spans = spans.concat(findWords(f, [...sessionParts].filter(([, e]) => e).map(([p, e]) => ({ word: p, type: e.type, entity: e.key, source: 'session',
+    capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !(multi.has(e) && !isOrdinaryWord(p)) }))));
 
   // aliases: the parts of every name, the name in every email address and domain, acronyms
   const aliases = aliasesOf(spans, text);
@@ -344,7 +352,7 @@ function leakPass(out, entities, aliases, keep) {
       const bare = v.replace(LEGAL_FORM, '');
       const multi = bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean).length >= 2;
       needles.push({ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !multi });
-      for (const p of parts) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' });
+      for (const p of parts) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' && !(multi && !isOrdinaryWord(p)) });
       if (multi && WORDY.has(e.type)) {
         const forms = parts.length >= 2 ? [bare, parts.join(' '), `${parts[0]} ${parts.at(-1)}`, `${parts.at(-1)} ${parts[0]}`] : [bare];
         for (const w of forms) needles.push({ word: w, type: e.type, entity: e.key, capsOnly: false });
