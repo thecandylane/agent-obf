@@ -77,6 +77,10 @@ const HEADERS = { 'anthropic-version': /^\d{4}-\d{2}-\d{2}$/, 'anthropic-beta': 
   'openai-organization': /^[\w-]{1,128}$/, 'openai-project': /^[\w-]{1,128}$/ };
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
 const SPLIT_WINDOW = 300; // ponytail: a split value reaching further than this either side of the join is not seen
+const SPLIT_BACK = 4; // strings before one that it is joined with, while the strings between them are short
+// what a line break inside one string can cut: a number or an address, which a hard wrap breaks at a connector or a digit
+const WRAPPED = new Set(['EMAIL', 'PHONE', 'SSN', 'CARD', 'IBAN', 'ROUTING', 'ACCOUNT', 'TAX_ID', 'PASSPORT', 'LICENSE']);
+const GLUE = /[-@._/+]/;
 const RAW_TAIL = 2000; // streamed text kept unrestored, so restore can tell a placeholder inside a link
 const RAW_CAP = 16 * 1024; // a link still open after this much: the rest of the answer is not restored
 // the audit keeps a model name only when every part of it is a known word or a short version; otherwise its hash
@@ -100,12 +104,17 @@ const around = (t, spans, i) => {
   return { context: context + t.slice(cur, Math.max(cur, b)), at };
 };
 
-// does the rules' scrub find a value in t? Not a secret token, which every id looks like; strong: only a value backed by
-// more than thin evidence, since a random id has CamelCase runs
-const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => s.type !== 'SECRET' && !thin.includes(s.id)); };
+// a span that is a value. Not a secret token, which every id looks like, unless the rules read a value out of it: base64
+// of an email is a secret token by its shape, and takes that type when the two spans merge
+const isValue = (s) => s.type !== 'SECRET' || s.sources.includes('encoded');
+// does the rules' scrub find a value in t? strong: only a value backed by more than thin evidence, since a random id
+// has CamelCase runs
+const holdsValue = (t, opts, strong) => { const r = scrub(t, opts); const thin = strong ? weakIds(r) : []; return r.spans.some((s) => isValue(s) && !thin.includes(s.id)); };
 
 /** Scrub every text in a request, in order, with one session. Returns the new body and that request's key. */
 export async function scrubRequest(api, body, opts, find = null) {
+  // the APIs take an object: anything else has no fields to walk, and a string's entries are its characters, one each
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('the request body is not a JSON object, so the request was not sent');
   let session, key = { version: 1, map: {} }, gate = 0;
   const near = new Map(); // each thin value's first mention, for the reviewer: { context, at }
   const seq = []; // every string sent but numbers ("10" + "Dr. ..." is an address), in order, [text, is it one of the texts]
@@ -157,7 +166,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     else {
       if (NUMBER_IN_ID.test(v)) throw new Error(`a "${k}" field holds a number, so the request was not sent`);
       const r = scrub(v, { ...opts, session });
-      const thin = weakIds(r), found = r.spans.filter((s) => s.type !== 'SECRET');
+      const thin = weakIds(r), found = r.spans.filter(isValue);
       if (found.some((s) => !thin.includes(s.id))) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
       if (found.length) {
         session = r.session; key = r.key;
@@ -180,6 +189,8 @@ export async function scrubRequest(api, body, opts, find = null) {
   // ponytail: a client's own transform (xor, gzip) before base64 is not undone; only checking provenance would catch it
   const cipher = (what, v) => {
     if (typeof v !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(v)) throw new Error(`a ${what} is not base64, so the request was not sent`);
+    // hex and base32 are base64 characters too, and read as base64 they are not text: the rules read every encoding
+    if (scrub(v, { ...opts, session }).spans.some((s) => s.sources.includes('encoded'))) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
     const bytes = Buffer.from(v, 'base64');
     for (const enc of ['utf-8', 'utf-16le', 'utf-16be']) {
       let t; try { t = new TextDecoder(enc, { fatal: true }).decode(bytes); } catch { continue; }
@@ -223,11 +234,13 @@ export async function scrubRequest(api, body, opts, find = null) {
 
 /**
  * Everything a request costs in CPU, run in a scrub worker: parse the body, scrub it, run the last check. Returns what
- * the handler needs, the outgoing body already as JSON; { notJson } or { error } when it cannot be sent.
+ * the handler needs, the outgoing body already as JSON; { notJson } (not JSON, or not an object) or { error } when it
+ * cannot be sent.
  */
 export async function scrubBody(api, bytes, opts, find = null) {
   let body;
   try { body = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')); } catch { return { notJson: true }; }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { notJson: true };
   const model = body?.model;
   let s, leak;
   try { s = await scrubRequest(api, body, opts, find); leak = leaks(s.body, s.key); } catch (e) { return { model, error: e.message }; }
@@ -293,8 +306,9 @@ function scrubPool({ size, queue: maxQueue, timeout, find }) {
  * neighbouring strings joined, with and without a space, as written and with the whitespace, commas, pipes and
  * semicolons at the join taken out, and return the types found across the join. The strings are the texts plus
  * every key and field sent as written (not numbers or API words); one of those sits between two texts without
- * cutting them apart, so each string also meets the last text before it. The texts are already scrubbed: a value wholly on one side is a
- * placeholder by now, so it is not found again.
+ * cutting them apart, so each string also meets the last text before it, and the strings before it while what sits
+ * between them is short ("maria@" + "ok" + "egret-energy.example"). A line break inside one string is a join too. The
+ * texts are already scrubbed: a value wholly on one side is a placeholder by now, so it is not found again.
  */
 function splits(seq, opts) {
   const out = new Set();
@@ -304,11 +318,33 @@ function splits(seq, opts) {
     for (const [x, y] of A === a && B === b ? [[a, b]] : [[a, b], [A, B]]) for (const sep of ['', ' '])
       for (const s of scrub(x + sep + y, opts).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
   };
+  // a value broken by a line break ("maria@egret-\nenergy.example", "123-45-\n6789"): the lines are joined where a break
+  // sits at a connector or between two digits, and the string scrubbed once more. ponytail: a value wrapped between two
+  // letters is not seen; joining at every break refuses numbered lists ("License\n2. Copy") and tables
+  const wrapped = (t) => {
+    let joined = '';
+    const breaks = [];
+    for (const line of t.split('\n')) {
+      const p = line.trim(), c = joined.at(-1) ?? '', d = p[0] ?? '';
+      if (joined && (GLUE.test(c) || GLUE.test(d) || (/\d/.test(c) && /\d/.test(d)))) breaks.push(joined.length);
+      else if (joined) joined += '\n';
+      joined += p;
+    }
+    if (!breaks.length) return;
+    let k = 0;
+    for (const s of scrub(joined, opts).spans) {
+      while (k < breaks.length && breaks[k] <= s.start) k++;
+      if (WRAPPED.has(s.type) && k < breaks.length && breaks[k] < s.end) out.add(s.type);
+    }
+  };
   let text = -1;
   for (let i = 0; i < seq.length; i++) {
     const b = seq[i][0].slice(0, SPLIT_WINDOW);
-    if (i > 0) seam(seq[i - 1][0].slice(-SPLIT_WINDOW), b, !seq[i - 1][1] || !seq[i][1]);
-    if (text >= 0 && text < i - 1) seam(seq[text][0].slice(-SPLIT_WINDOW), b, !seq[i][1]);
+    let j = i - 1;
+    for (let between = 0; j >= 0 && i - j <= SPLIT_BACK && between < SPLIT_WINDOW; between += seq[j--][0].length)
+      seam(seq[j][0].slice(-SPLIT_WINDOW), b, !seq[j][1] || !seq[i][1]);
+    if (text >= 0 && text <= j) seam(seq[text][0].slice(-SPLIT_WINDOW), b, !seq[i][1]);
+    if (seq[i][0].includes('\n')) wrapped(seq[i][0]);
     if (seq[i][1]) text = i;
   }
   return [...out];
@@ -320,12 +356,16 @@ export function leaks(body, key) {
   // Other whitespace is too: any run of it (escaped \n, \t, \r in the JSON too) is one space on both sides
   const s = fold(JSON.stringify(body)).folded.replace(/(?:\s|\\[nrtf])+/g, ' ');
   const low = s.toLowerCase(), bare = s.replace(/ /g, '').toLowerCase();
+  // and letters and digits only: "maria,thibodeaux" and "4471;920;385" are the value with other separators
+  const alnum = low.replace(/[^\p{L}\p{N}]+/gu, '');
   return Object.values(key.map).some((raw) => {
     const v = fold(raw).folded;
     const spaced = JSON.stringify(v.replace(/\s+/g, ' ')).slice(1, -1).toLowerCase(), none = JSON.stringify(v.replace(/\s+/g, '')).slice(1, -1).toLowerCase();
-    // whole words only: "Ann" must not trip on "annual", "Li" not on "link"; a longer value also with no spaces at all.
-    // Plain search, not a regular expression built from the value: a value of any length is fine
-    return (spaced.length >= 2 && word(low, spaced)) || (none.length >= 6 && bare.includes(none));
+    // whole words only: "Ann" must not trip on "annual", "Li" not on "link"; a longer value also with no spaces at all,
+    // and with nothing but its letters and digits. Plain search, not a regular expression built from the value: a value
+    // of any length is fine
+    const an = v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    return (spaced.length >= 2 && word(low, spaced)) || (none.length >= 6 && bare.includes(none)) || (an.length >= 6 && alnum.includes(an));
   });
 }
 
@@ -387,6 +427,11 @@ async function pipeStream(api, upstream, res, key) {
   const restorers = new Map();
   // Anthropic's blocks come one after another and are read as one text; OpenAI's choices are separate answers
   const shared = { raw: '' };
+  // a client joins the blocks by index, so restoring in arrival order is only right while they arrive in order: blocks
+  // below `done` have all stopped, and text for a later block stops the restoring. Text for a block that has stopped
+  // would land before text already restored, so it is left out
+  const stopped = new Set();
+  let done = 0;
   const r = (i) => { if (!restorers.has(i)) restorers.set(i, streamRestorer(key, api === 'anthropic' ? shared : undefined)); return restorers.get(i); };
   const dec = new TextDecoder();
   let buf = '';
@@ -406,10 +451,15 @@ async function pipeStream(api, upstream, res, key) {
     if (api === 'openai') {
       for (const c of j.choices ?? []) if (typeof c.delta?.content === 'string') c.delta.content = r(c.index ?? 0).push(c.delta.content);
     } else if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') {
-      j.delta.text = r(j.index ?? 0).push(j.delta.text);
-    } else if (j.type === 'content_block_stop' && restorers.has(j.index)) {
-      const t = restorers.get(j.index).flush(); restorers.delete(j.index);
-      if (t) emit(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: j.index, delta: { type: 'text_delta', text: t } })}`);
+      if (stopped.has(j.index ?? 0)) j.delta.text = '';
+      else { if ((j.index ?? 0) !== done) shared.lost = true; j.delta.text = r(j.index ?? 0).push(j.delta.text); }
+    } else if (j.type === 'content_block_stop') {
+      if (restorers.has(j.index)) {
+        const t = restorers.get(j.index).flush(); restorers.delete(j.index);
+        if (t) emit(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: j.index, delta: { type: 'text_delta', text: t } })}`);
+      }
+      stopped.add(j.index);
+      while (stopped.has(done)) done++;
     }
     lines[di] = `data: ${JSON.stringify(j)}`;
     emit(lines.join('\n'));
@@ -433,9 +483,11 @@ export function createGateway(config = {}) {
   const hideAt = new Map(decisions.hide.map((d) => [d.value, d.at ?? '']));
   decisions.keep = decisions.keep.filter((d) => !hideAt.has(d.value) || hideAt.get(d.value) < (d.at ?? ''));
   decisions.hide = decisions.hide.filter((d) => !decisions.keep.some((k) => k.value === d.value));
-  // decisions join the word list as terms, never as word-list text: a "#" or a newline in a value is part of the value
+  // decisions join the word list as terms, never as word-list text: a "#" or a newline in a value is part of the value.
+  // Any separator counts between its words ("Suite #400"), as the reviewer saw it. ponytail: not a run of more than
+  // three ("Suite ####400"); a literal search for such values would catch it
   const opts = () => ({ allowAttachments: !!config.allowAttachments, categories: config.categories, keep: decisions.keep.map((d) => d.value),
-    terms: [...(Array.isArray(config.terms) ? config.terms : parseTermList(config.terms)), ...decisions.hide.map((d) => ({ word: d.value, type: d.type }))] });
+    terms: [...(Array.isArray(config.terms) ? config.terms : parseTermList(config.terms)), ...decisions.hide.map((d) => ({ word: d.value, type: d.type, anySep: true }))] });
   const pool = scrubPool({ size: config.scrubWorkers ?? Math.min(4, availableParallelism()), queue: config.scrubQueue ?? 64,
     timeout: config.scrubTimeoutMs ?? 60_000, find: config.find });
   const held = new Map(); // review id → { at, api, model, items: [{ id, type, value, context }] }
@@ -473,7 +525,7 @@ export function createGateway(config = {}) {
     } catch { return fail(res, 400, 'the request body is not JSON'); }
     const s = await pool.scrub(api, bytes, opts());
     if (s.busy) { audit({ api, outcome: 'busy' }); return fail(res, 503, `the gateway is busy (${s.busy}), so the request was not sent; try again shortly`); }
-    if (s.notJson) return fail(res, 400, 'the request body is not JSON');
+    if (s.notJson) return fail(res, 400, 'the request body is not a JSON object');
     if (s.error) { audit({ api, outcome: 'error' }); return fail(res, 500, `could not scrub the request, so it was not sent: ${s.error}`); }
     if (s.split.length) {
       audit({ api, model: auditModel(s.model), outcome: 'refused-split', split: s.split });

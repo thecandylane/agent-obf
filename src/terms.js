@@ -35,18 +35,20 @@ export function pieces(f) {
 const keyOf = (s, fold) => pieces(fold(s)).map((p) => p.w).join('');
 
 /**
- * A matcher for a list of { word, type, entity? }. Returns find(f, spanOf) → spans. `anySep`: the words of a term may
- * have any three characters but letters and digits between them (a comma in a CSV row: maria,thibodeaux), for values
- * already found; a word list keeps the usual separators.
+ * A matcher for a list of { word, type, entity?, anySep? }. Returns find(f, spanOf) → spans. `anySep`: the words of a
+ * term may have any three characters but letters and digits between them (a comma in a CSV row: maria,thibodeaux), for
+ * values already found (all of them, or one item: a reviewer's decision, "Suite #400"); a word list keeps the usual
+ * separators.
  */
 export function termMatcher(list, fold, { anySep = false } = {}) {
-  const gap = anySep ? /^[^\p{L}\p{N}]{0,3}$/u : /^[\s._'’&/-]{0,3}$/u;
+  const loose = /^[^\p{L}\p{N}]{0,3}$/u, strict = /^[\s._'’&/-]{0,3}$/u;
+  const gap = anySep || list.some((t) => t.anySep) ? loose : strict;
   const map = new Map(); // key → the item
   let longest = 0;
   for (const item of list) {
     const k = keyOf(item.word, fold);
     if (k.length < 2) continue;
-    if (!map.has(k)) map.set(k, item);
+    if (!map.has(k) || (item.anySep && !map.get(k).anySep)) map.set(k, item);
     longest = Math.max(longest, k.length);
   }
   const inner = [...map.keys()].filter((k) => k.length >= INNER_MIN);
@@ -64,13 +66,17 @@ export function termMatcher(list, fold, { anySep = false } = {}) {
       out.push({ start, end, type: item.type, category: item.category ?? 'terms', source: item.source ?? 'term', entity: item.entity, word: item.word });
     };
     for (let i = 0; i < ps.length; i++) {
-      let run = '';
+      let run = '', usual = true; // usual: only the usual separators so far
       for (let j = i; j < ps.length && run.length <= longest + 2; j++) {
-        if (j > i && !gap.test(f.folded.slice(ps[j - 1].b, ps[j].a))) break; // words of one name sit close
+        if (j > i) { // words of one name sit close
+          const g = f.folded.slice(ps[j - 1].b, ps[j].a);
+          if (!gap.test(g)) break;
+          if (usual && !anySep && !strict.test(g)) usual = false;
+        }
         run += ps[j].w;
         // "Teche's" is teche + s; "Teches" ends in s; "Techeses" never happens, so one strip is enough
         const item = map.get(run) || (/s$/.test(run) && map.get(run.slice(0, -1))) || (/es$/.test(run) && map.get(run.slice(0, -2)));
-        if (item) {
+        if (item && (usual || item.anySep)) {
           const plural = j + 1 < ps.length && ps[j + 1].w === 's' && /^['’]$/.test(f.folded.slice(ps[j].b, ps[j + 1].a));
           hit(item, ps[i].a, plural ? ps[j + 1].b : ps[j].b);
         }
