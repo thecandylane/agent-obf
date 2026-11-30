@@ -77,7 +77,7 @@ const HEADERS = { 'anthropic-version': /^\d{4}-\d{2}-\d{2}$/, 'anthropic-beta': 
   'openai-organization': /^[\w-]{1,128}$/, 'openai-project': /^[\w-]{1,128}$/ };
 const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
 const SPLIT_WINDOW = 300; // ponytail: a split value reaching further than this either side of the join is not seen
-const SPLIT_BACK = 8; // strings before one that it is joined with, while the strings between them are short
+const SPLIT_BACK = 4; // strings before one that it is joined with, while the strings between them are short
 // what a line break inside one string can cut: a number or an address, which a hard wrap breaks at a connector or a digit
 const WRAPPED = new Set(['EMAIL', 'PHONE', 'SSN', 'CARD', 'IBAN', 'ROUTING', 'ACCOUNT', 'TAX_ID', 'PASSPORT', 'LICENSE']);
 const GLUE = /[-@._/+]/;
