@@ -3,6 +3,7 @@
 //   node eval/run.js                      dev split, every set
 //   node eval/run.js --set tab --misses PERSON
 //   node eval/run.js --model qwen3:8b --limit 50
+//   node eval/run.js --set privacybench --kind pdf,docx   only rows of those kinds (PrivacyBench's pages)
 //   node eval/run.js --detectors privacy-filter   local model detectors, each in its own worker thread
 //   node eval/run.js --detectors gliner-pii --min-score 0.3   a different score cut-off (dev only, to calibrate)
 //   node eval/run.js --strict             strict mode (scrub's strict option): every word that may be a name
@@ -31,6 +32,7 @@ const only = opt('--set');
 const model = opt('--model');
 const detectors = opt('--detectors', '').split(',').filter(Boolean);
 const limit = +opt('--limit', 1e9);
+const kinds = opt('--kind', '').split(',').filter(Boolean);
 const minScore = opt('--min-score'); // a detector's score cut-off (default 0.5), for calibration on dev
 const showMisses = opt('--misses');
 const reason = opt('--reason');
@@ -66,7 +68,7 @@ for (const file of files) {
   if (!want || want.sha256 !== createHash('sha256').update(raw).digest('hex')) {
     console.error(`WARNING ${split}/${file} does not match eval/splits.json: these numbers are not comparable to earlier runs`);
   }
-  const rows = raw.toString('utf8').trim().split('\n').map((l) => JSON.parse(l)).slice(0, limit);
+  const rows = raw.toString('utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((r) => !kinds.length || kinds.includes(r.kind)).slice(0, limit);
   const docs = [];
   for (const row of rows) {
     const t0 = performance.now();
@@ -126,7 +128,7 @@ if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ ...run, results }, null, 2)
 if (split === 'holdout') appendFileSync(`${here}holdout-log.jsonl`, JSON.stringify({ ...run, reason }) + '\n');
 
 const basePath = `${here}baseline-dev.json`;
-const comparable = split === 'dev' && !model && !detectors.length && !allOn && !strict && limit >= 1e9 && !only;
+const comparable = split === 'dev' && !model && !detectors.length && !allOn && !strict && limit >= 1e9 && !only && !kinds.length;
 if (save) {
   if (!comparable) { console.error('--save needs a full rules-only dev run'); process.exit(2); }
   writeFileSync(basePath, JSON.stringify(run, null, 2) + '\n');
