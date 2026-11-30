@@ -41,23 +41,25 @@ async function background(managed) {
 }
 
 const FIRM = { locked: true, policy: 'block', terms: 'Cocodrie Holdings = ORG' };
-const MEMO = 'The Cocodrie Holdings engagement is ready for Dr. Maria Thibodeaux, acct 4471920385.';
 const later = (ms, v) => () => new Promise((r) => setTimeout(r, ms, v));
 
 test('r6 #1 a firm policy that answers late is never replaced by the loose defaults', async () => {
   const { ask, rejected } = await background(later(900, FIRM));
   assert.deepEqual(rejected, [], 'the startup settings() call failed');
+  // the panel, asked before the policy answers: unknown, so locked and strict
   const status = await ask({ type: 'status' });
-  assert.equal(status.locked, true, 'the on/off switch was unlocked while the firm policy was unknown');
-  assert.equal(status.policy, 'block');
-  const early = await ask({ type: 'scrub', text: MEMO });
-  // while the policy is unknown the paste is refused (no text), or scrubbed with the firm's words: never without them
-  assert.ok(typeof early.text !== 'string' || !early.text.includes('Cocodrie'), early.text);
-  await new Promise((r) => setTimeout(r, 900));
+  assert.deepEqual([status.unknown, status.locked, status.enabled, status.policy], [true, true, true, 'block']);
+  // a paste waits for the policy and is scrubbed with the firm's words
+  const early = await ask({ type: 'scrub', text: 'Cocodrie Holdings signs today.' });
+  assert.equal(early.text, '[ORG_1] signs today.', 'the paste went out without the firm policy');
   const s = await ask({ type: 'status' });
-  assert.equal(s.locked, true); assert.equal(s.policy, 'block');
-  const r = await ask({ type: 'scrub', text: 'Cocodrie Holdings signs today.' });
-  assert.equal(r.text, '[ORG_1] signs today.', 'the firm policy was not used once it answered');
+  assert.deepEqual([s.unknown, s.locked, s.policy], [false, true, 'block']);
+});
+
+test('r6 #1 a policy read that never answers keeps the panel locked and strict', async () => {
+  const { ask } = await background(() => new Promise(() => {}));
+  const s = await ask({ type: 'status' });
+  assert.deepEqual([s.unknown, s.locked, s.enabled, s.policy, s.feedback], [true, true, true, 'block', false]);
 });
 
 test('r6 #1 a browser no admin manages keeps working: empty or refused managed storage', async () => {

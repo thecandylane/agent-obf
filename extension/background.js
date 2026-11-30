@@ -11,16 +11,17 @@ chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() =>
 if (chrome.sidebarAction) chrome.action.onClicked.addListener(() => chrome.sidebarAction.open());
 
 // The firm's policy, read once per worker start. A browser no admin manages answers {} (Chrome) or refuses (Firefox):
-// no policy. A read that has not answered yet is not "no policy": settings() waits half a second, then reports the
-// policy as unknown, locked and strict, and the scrub refuses the paste until the read answers.
+// no policy. A read that has not answered yet is not "no policy": settings() waits (half a second for the panel, ten
+// for a paste; a cold start can take a second), then reports the policy as unknown, locked and strict, and the scrub
+// refuses the paste until the read answers.
 let managedRead = null;
 chrome.storage.onChanged.addListener((_, area) => { if (area === 'managed') managedRead = null; });
 const UNKNOWN = { unknown: true, locked: true, policy: 'block', feedback: false };
 settings();
-async function settings() {
+async function settings(wait = 500) {
   managedRead ??= chrome.storage.managed.get(null).then((m) => m ?? {}, () => ({}));
   let timer;
-  const managed = await Promise.race([managedRead, new Promise((r) => { timer = setTimeout(r, 500, UNKNOWN); })]);
+  const managed = await Promise.race([managedRead, new Promise((r) => { timer = setTimeout(r, wait, UNKNOWN); })]);
   clearTimeout(timer);
   const user = await chrome.storage.local.get(['enabled', 'policy', 'terms', 'detect', 'model']);
   const locked = !!managed.locked;
@@ -59,7 +60,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const tabId = fromPage ? msg.tabId : sender.tab?.id;
     if (tabId == null) return reply({ error: 'no tab' });
     if (msg.type === 'scrub') {
-      const s = await settings();
+      const s = await settings(10_000);
       // without the firm's word list the paste would go out less scrubbed than the firm asked for
       if (s.unknown) return reply({ error: "your firm's policy has not been read yet; paste again in a moment" });
       if (!s.enabled) return reply({ text: msg.text, counts: {}, off: true });
