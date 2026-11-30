@@ -151,3 +151,13 @@ test('r5 #17 a value in a review note or a filled-in form field is blacked out l
     assert.ok(box && dark(box) > 0.95, `${v} covered`);
   }
 });
+
+// the pane itself runs in Word (test/browser/office.py drives it); here, that no scrub in it goes without the list
+test('r5 #28 every scrub in the Word pane uses the firm\'s word list', () => {
+  const src = readFileSync(new URL('../office/taskpane.js', import.meta.url), 'utf8');
+  const calls = [...src.matchAll(/\bscrub\(([^)]*)\)/g)];
+  assert.ok(calls.length >= 3, 'scrub calls');
+  for (const [call, args] of calls) assert.match(args, /\bterms: /, call);
+  assert.match(src, /fetch\('terms\.txt'/);
+  assert.doesNotMatch(src, /document\.settings/, 'the word list must never travel with the document');
+});

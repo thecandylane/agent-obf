@@ -92,7 +92,7 @@ agent-obf daemon                               # keep the model detectors loaded
   - Embed it with `review.html?parent=<your origin>`: your app sends `agent-obf:load` and receives
     `agent-obf:scrubbed`. The key never leaves the frame.
 - **Browser extension (Chrome, Edge):** `npm run build:extension`, then load `dist/extension` unpacked.
-  - Text you paste into ChatGPT, Claude, Gemini, Copilot or Le Chat is scrubbed before the site sees it.
+  - Text you paste or drag into ChatGPT, Claude, Gemini, Copilot or Le Chat is scrubbed before the site sees it.
   - The answer, with the real values back, appears only in the extension's side panel, where the site's scripts
     can't read it.
   - Keys stay in the browser's memory for that tab, and are gone when the browser closes.
@@ -122,6 +122,9 @@ sideload it for testing, follow Microsoft's guide, "Sideload Office Add-ins for 
 - **Check this document** marks every value with a green underline in the document itself (Word API 1.7 and later).
   Older versions of Word show the same list in the pane.
 - Untick a value to leave it as written; every mention follows.
+- **Your firm's words** (matters, code names, clients the checks would not know) go in the pane's word list, one a
+  line, as for `--terms`. It is kept in the pane on that computer. A firm can also put a `terms.txt` beside
+  `taskpane.html` on its host; every check uses both. If that file is there but does not load, nothing is checked.
 - **Open a scrubbed copy** opens a new document with placeholders in place, tracked changes accepted and the author
   cleared. The document you are working in is not changed.
 - Paste the AI's answer into the pane to read it with the real values back.
