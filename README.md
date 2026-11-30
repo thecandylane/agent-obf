@@ -60,7 +60,22 @@ agent-obf scan . --sarif agent-obf.sarif       # personal data in a repository; 
 agent-obf scrub meeting.m4a --language en      # a recording, transcribed here with whisper-base, then scrubbed
 agent-obf scrub contract.pdf --redact --out redacted.pdf   # PDF redaction for good: images only, no text left
 agent-obf daemon                               # keep the model detectors loaded between runs
+agent-obf scrub memo.txt --strict              # strict mode: every word that may be a name, at the cost of more over-hiding
 ```
+
+- **Strict mode** is for when a missed name costs more than a hidden word. Every word that may be a name and is not
+  an ordinary English word is hidden as `[NAME_1]`: a word written with a capital (Okonkwo, McDonald, IBM) unless
+  it is a common word, and a word in lower case when it is a known first name or surname. A first name that is also
+  a word (Ray, Will) is hidden inside a sentence or alone on a line; a nickname in quotes or brackets next to a name,
+  and initials in front of one, go with it. Words side by side are one value, so "Maria Thibodeaux" stays one
+  placeholder. The ordinary words come from SCOWL's common-word lists (`scripts/build-common-words.mjs`). Turn it on
+  with `--strict`, `scrub(text, { strict: true })`, `"strict": true` in `.agent-obf.json` or the gateway's config,
+  or the Strict box in the extension and the Word add-in. On the dev split, missed names fall from 526 to 42 on
+  PrivacyBench, 41 to 1 on Nemotron-PII and 4 to 0 on TAB (Gretel: 58 to 33, nearly all of those template blanks
+  such as "[Client Name]" that are labelled as names), and about half again as much ordinary text is replaced
+  (Gretel 7.4% to 11.6%, PrivacyBench 4.7% to 7.2%, Nemotron-PII 3.2% to 4.9%). It still misses names in lower
+  case that are not on the US name lists (priya, okonkwo), first names that are common words written in lower case
+  (ray, bob), and surnames that are common words (Doe, Porter-Black).
 
 - **Table mode** is for microdata. Direct identifier columns (name, email, account, address) are dropped, or turned
   into a stable `R0001` id with `--keep-ids`. Quasi-identifiers (age, birth date, ZIP, sex, occupation, county) are
@@ -97,6 +112,7 @@ agent-obf daemon                               # keep the model detectors loaded
     can't read it.
   - Keys stay in the browser's memory for that tab, and are gone when the browser closes.
   - A firm can set the policy and its word list, and lock them, through managed browser policy (`schema.json`).
+    `"strict": true` there turns strict mode on for everyone; a person can also tick Strict in the panel.
 - `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
 
 **The local model in the browser:** the panel offers GLiNER-PII, the model the holdout measured, as an opt-in
@@ -154,6 +170,7 @@ out.
 - The review page signs reviewers in through an OIDC proxy in front of it (oauth2-proxy's `X-Forwarded-Email`,
   believed only with the shared secret the proxy injects as `X-Agent-Obf-Proxy-Secret`), or with a shared token
   for a small firm. Without either, it only listens on the machine itself.
+- `"strict": true` in the config turns on strict mode for every request (see More modes).
 - A last check refuses to send a request that still contains any value it replaced.
 
 ```sh
@@ -186,8 +203,8 @@ Whatever any detector finds is replaced; no detector can overrule another.
 
 ## Agent guard: Claude Code, Codex and other agents
 
-Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detectors`, a `terms` file and
-`categories`). Then:
+Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detectors`, a `terms` file,
+`categories` and `"strict": true`). Then:
 
 - **Claude Code hook.** When an agent reads a file in a protected folder, it reads a scrubbed copy, and the original
   never reaches the model. A search inside the folder, or from a folder above it, is refused, and a shell command
@@ -217,7 +234,7 @@ it lists file names, not contents, and names are not scrubbed anywhere. Looking 
 entries; a search the hook could not finish checking asks or is refused. agent-obf's own folder (the keys) and
 `.agent-obf.json` are never read, and no tool may write one (a shell command naming one asks). Every
 `.agent-obf.json` above a file counts, and together they protect the most any one asks for: words and detectors
-are joined, and a category is off only when every one of them turns it off, so a config planted above or below a
+are joined, strict mode is on when any one turns it on, and a category is off only when every one of them turns it off, so a config planted above or below a
 folder can never weaken it. A shell command that changes folder (`cd`) or expands a name (a glob, `$PWD`, `~`,
 another variable) asks when the folder it could reach holds a protected folder or agent-obf's own folder. A `terms` file must be a regular file of at most 4 MB inside the config's own folder (links
 resolved); otherwise reads in that folder are refused. An agent can still reach files other ways, such as a
@@ -299,6 +316,7 @@ only cardiologist in Opelousas"), and no tool removes that.
 npm test          # the engine, documents and model client, including look-alike and invisible-character tricks
 node eval/run.js          # the dev split; --model qwen3:8b adds a local model, --misses <label> shows what it missed
 node eval/run.js --check  # fails if the rules got worse than eval/baseline-dev.json
+node eval/run.js --strict # the same with strict mode on
 ```
 
 ## License
