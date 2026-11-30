@@ -338,7 +338,8 @@ function leakPass(out, entities, aliases, keep) {
   const numLengths = [...new Set(nums.map(([d]) => d.length))].sort((a, b) => a - b);
   if (nums.length) {
     const fd = digitFold(f); // its own maps: a look-alike outside the BMP is two units read as one digit
-    for (const m of fd.folded.matchAll(/\d(?:[\s.()\/-]{0,2}\d)*/g)) {
+    // a run is digits with anything but letters between them: 4,471,920,385, 123;45;6789, [337] 555 0142
+    for (const m of fd.folded.matchAll(/\d(?:[^\p{L}\p{N}]*\d)*/gu)) {
       const at = []; // folded offset of each digit in the run
       for (let i = 0; i < m[0].length; i++) if (m[0][i] >= '0' && m[0][i] <= '9') at.push(m.index + i);
       const run = m[0].replace(/\D/g, '');
