@@ -183,6 +183,8 @@ export async function scrubRequest(api, body, opts, find = null) {
   // ponytail: a client's own transform (xor, gzip) before base64 is not undone; only checking provenance would catch it
   const cipher = (what, v) => {
     if (typeof v !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(v)) throw new Error(`a ${what} is not base64, so the request was not sent`);
+    // hex and base32 are base64 characters too, and read as base64 they are not text: the rules read every encoding
+    if (scrub(v, { ...opts, session }).spans.some((s) => s.sources.includes('encoded'))) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
     const bytes = Buffer.from(v, 'base64');
     for (const enc of ['utf-8', 'utf-16le', 'utf-16be']) {
       let t; try { t = new TextDecoder(enc, { fatal: true }).decode(bytes); } catch { continue; }
