@@ -11,7 +11,7 @@ setNameLists(names);
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 let TEXT = '', result = null;
-const keep = new Set();
+const keep = new Set(); // values left as written: for the document last checked only, cleared by every check
 const annotationEntity = new Map(); // annotation id → entity id
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const status = (t) => { $('status').textContent = t; };
@@ -23,6 +23,7 @@ async function check() {
   // the whole document, as the CLI reads the .docx: body, headers, footers, footnotes, comments and properties.
   // body.text is the main story only, and the copy covers every part, so a value only in a header would pass.
   TEXT = (await extract(await fileBytes(), 'document.docx')).text;
+  keep.clear(); // one pane serves every document in the window: a choice made about another file is not this one's
   run();
   render();
   await mark();
@@ -106,6 +107,12 @@ async function scrubbedCopy() {
   status('Making the copy…');
   try {
     const bytes = await fileBytes();
+    // the review (and what was kept) is for the text that was checked: a document changed since then is checked again
+    if ((await extract(bytes, 'document.docx')).text !== TEXT) {
+      await check();
+      status('The document changed since it was checked, so no copy was made. Look over the list again, then make the copy.');
+      return;
+    }
     const out = await scrubDocx(bytes, result);
     let bin = ''; for (let i = 0; i < out.length; i += 0x8000) bin += String.fromCharCode(...out.subarray(i, i + 0x8000));
     await Word.run(async (ctx) => { ctx.application.createDocument(btoa(bin)).open(); await ctx.sync(); });

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // agent-obf: scrub a document before an AI model sees it, and put the real values back into the answer.
 // Nothing leaves this machine except, if you ask for it, a request to the Ollama URL you give (--model).
-import { readFileSync, writeFileSync, existsSync, chmodSync, statSync, lstatSync, readdirSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync, lstatSync, readdirSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join, basename, dirname, relative, resolve } from 'node:path';
+import { join, basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { scrub, restore, CATEGORIES } from '../src/node.js';
 import { extract, decodeText } from '../src/docs.js';
 import { findWithModel } from '../src/llm.js';
@@ -91,11 +92,14 @@ async function input(path) {
   return extract(readFileSync(path), basename(path));
 }
 
-const write = (file, text, mode) => {
-  if (file) {
-    writeFileSync(file, text, { mode });
-    if (mode) chmodSync(file, mode);
-  } else process.stdout.write(text);
+const write = (file, text) => (file ? writeFileSync(file, text) : process.stdout.write(text));
+// the key (the real values) never goes through a link someone planted: it is written to a new file beside the
+// target, readable only by its owner, and renamed over it
+const writeKey = (file, text) => {
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) die(`${file} is a link; the key is not written through it`);
+  const tmp = join(dirname(resolve(file)), `.${basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
+  writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
+  renameSync(tmp, file);
 };
 
 if (cmd === 'feedback') {
@@ -212,7 +216,12 @@ if (cmd === 'scan') {
 if (cmd === 'scrub-dir') {
   const [src0] = pos;
   if (!src0 || !opts.out) die('scrub-dir <folder> --out <folder>');
-  if ((resolve(opts.out) + '/').startsWith(resolve(src0) + '/')) die('--out must be outside the folder being scrubbed'); // the same folder would overwrite the originals
+  // the same folder would overwrite the originals: compared with links resolved (an --out not made yet, through its
+  // nearest folder that exists), and neither may hold the other
+  const realOf = (p) => { try { return realpathSync(p); } catch { const up = dirname(p); return up === p ? p : join(realOf(up), basename(p)); } };
+  const within = (a, b) => { const r = relative(b, a); return r !== '..' && !r.startsWith('..' + sep) && !isAbsolute(r); };
+  const [realSrc, realOut] = [realOf(resolve(src0)), realOf(resolve(opts.out))];
+  if (within(realOut, realSrc) || within(realSrc, realOut)) die('--out must be outside the folder being scrubbed, and must not hold it');
   const files = walk(src0).filter((f) => TEXTY.test(f));
   let session; const done = [];
   for (const f of files) {
@@ -239,7 +248,7 @@ if (cmd === 'scrub-dir') {
   }
   if (opts.jsonl) writeFileSync(opts.jsonl, corpus.join('\n') + '\n');
   const keyFile = opts.key ?? `${resolve(opts.out)}.key.json`;
-  write(keyFile, JSON.stringify({ ...last.key, ...(pairs ? { surrogates: pairs } : {}) }, null, 1) + '\n', 0o600);
+  writeKey(keyFile, JSON.stringify({ ...last.key, ...(pairs ? { surrogates: pairs } : {}) }, null, 1) + '\n');
   process.stderr.write(`scrubbed ${done.length} file(s) into ${opts.out}; ${Object.keys(last.key.map).length} value(s) across them\nkey: ${keyFile} (outside the output folder; keep it, never send it)\n`);
   process.exit(0);
 }
@@ -255,7 +264,7 @@ if (opts.stream) {
     const r = scrub(line, { terms: termsText(), categories: Object.fromEntries([...opts.on.map((c) => [c, true]), ...opts.off.map((c) => [c, false])]), session });
     session = r.session;
     process.stdout.write((opts.redact ? r.text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]') : r.text) + '\n');
-    if (!opts.redact) write(opts.key, JSON.stringify(r.key) + '\n', 0o600);
+    if (!opts.redact) writeKey(opts.key, JSON.stringify(r.key) + '\n');
   }
   process.exit(0);
 }
@@ -338,11 +347,11 @@ if (opts.out && /\.docx$/i.test(opts.out)) {
   if (!/\.docx$/i.test(src)) die('--out .docx needs a .docx to start from');
   const { scrubDocx } = await import('../src/docx-write.js');
   const bytes = await scrubDocx(readFileSync(src), r).catch((e) => die(e.message));
-  write(keyFile, JSON.stringify(r.key, null, 1) + '\n', 0o600);
+  writeKey(keyFile, JSON.stringify(r.key, null, 1) + '\n');
   writeFileSync(opts.out, bytes);
   lines.push(`wrote ${opts.out}: the same document, values replaced in place; tracked changes accepted, authors and company cleared`);
 } else {
-  write(keyFile, JSON.stringify(r.key, null, 1) + '\n', 0o600);
+  writeKey(keyFile, JSON.stringify(r.key, null, 1) + '\n');
   write(opts.out, r.text.endsWith('\n') ? r.text : r.text + '\n');
 }
 if (opts.show) for (const e of r.entities) lines.push(`  ${e.id.padEnd(14)} ${e.values.join(' | ')}`);

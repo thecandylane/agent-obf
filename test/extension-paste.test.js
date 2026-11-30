@@ -13,7 +13,11 @@ function paste(flavours, box = { isContentEditable: true, tagName: 'DIV' }) {
   const ctx = {
     addEventListener: (type, fn) => { if (type === 'paste') handler = fn; },
     getSelection: () => ({ rangeCount: 0 }),
-    DOMParser: class { parseFromString(html) { return { body: { textContent: html.replace(/<[^>]*>/g, '') } }; } },
+    // text and attributes by pattern: enough for these snippets
+    DOMParser: class { parseFromString(html) { return { body: { textContent: html.replace(/<[^>]*>/g, ''),
+      querySelectorAll: () => [...html.matchAll(/<\w[^>]*>/g)].map(([tag]) => ({ attributes: [...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => ({ name, value })) })) } }; } },
+    document: { documentElement: { append() {} }, createElement: () => ({ attachShadow: () => ({ append() {} }), style: {}, setAttribute() {}, remove() {} }) },
+    setTimeout() {},
     chrome: { runtime: { sendMessage: (m) => { sent.push(m); return new Promise(() => {}); }, onMessage: { addListener() {} } } },
   };
   vm.runInNewContext(src, ctx);
@@ -43,4 +47,21 @@ test('a paste into any field, or one the guard cannot see into, is stopped and s
     assert.equal(r.stopped, true, JSON.stringify(el));
     assert.equal(r.sent[0]?.text, 'Maria Thibodeaux, SSN 123-45-6789');
   }
+});
+
+// #9 (fourth pentest): HTML with no text of its own carries values in attributes (alt, href, style, title); the page
+// must never get that HTML. The paste is stopped, and the attribute values go to be scrubbed as text.
+test('an HTML paste with no text is stopped; its attribute values are scrubbed, never pasted as HTML', () => {
+  for (const html of ['<img alt="Dr. Maria Thibodeaux" src="data:image/gif;base64,R0lGOD">', '<a href="mailto:maria@egret-energy.example"><img src="x.gif"></a>',
+    '<div style="background-image:url(https://x.example/p?ssn=123-45-6789)"></div>', '<span title="acct 4471920385"></span>']) {
+    const r = paste({ 'text/plain': ' ', 'text/html': html });
+    assert.equal(r.stopped, true, html);
+    const value = html.match(/(?:alt|href|style|title)="([^"]*)"/)[1];
+    assert.ok(r.sent[0]?.text.includes(value), html);
+    assert.ok(!r.sent[0].text.includes('data:image'), 'a data: URI is not text');
+  }
+  // HTML with nothing to read is still stopped, and nothing is sent or pasted
+  const r = paste({ 'text/html': '<img src="data:image/gif;base64,R0lGOD">' });
+  assert.equal(r.stopped, true);
+  assert.equal(r.sent.length, 0);
 });
