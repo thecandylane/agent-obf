@@ -5,9 +5,11 @@
 // part has its text and attribute values scrubbed; parts nothing here can check (building blocks, custom XML,
 // embedded files, the thumbnail, any file but pictures, fonts and recordings) are left out. The copy is read back,
 // every part of it: XML in full (schema-named attributes too), a picture that reads as text (an SVG) as XML, and
-// the bytes of pictures and fonts as UTF-8 and UTF-16 in either byte order. If any value survived, no file is returned. Parts are read in their own encoding (UTF-16 too) and
+// the bytes of pictures and fonts as UTF-8 and UTF-16 in either byte order, and every value folded as the text's leak
+// gate folds it (TECHE PARTNERS, TechePartners). If any value survived, no file is returned. Parts are read in their own encoding (UTF-16 too) and
 // written as UTF-8; a part that cannot be decoded refuses the copy. Runs in Node and browsers.
 import { unzip, extract, xmlPart } from './docs.js';
+import { leaksIn } from './engine.js';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escAttr = (s) => esc(s).replace(/"/g, '&quot;');
@@ -152,11 +154,14 @@ export async function scrubDocx(bytes, result) {
   const needles = needlesOf(result.entities);
   const enc = new TextEncoder();
   const swap = (s) => needles.reduce((t, [re, ph]) => t.replace(re, ph), s);
+  // a value of 2 or 3 bytes turns up by chance in any picture or font, so one that holds such a value is copied empty
+  // (Word shows a picture it cannot read as a blank box); longer values refuse the copy below
+  const short = needles.flatMap(([, , v]) => [enc.encode(v), utf16le(v), utf16be(v)]).filter((b) => b.length < 4).map(latin1);
   const files = [];
   for (const [name, read] of entries) {
     if (dropped(name)) continue;
     let data = await read();
-    if (!isXml(name)) { files.push([name, data]); continue; }
+    if (!isXml(name)) { const raw = latin1(data); files.push([name, short.some((b) => raw.includes(b)) ? new Uint8Array(0) : data]); continue; }
     // read in the part's own encoding, written back as UTF-8: the declaration says so
     let xml = xmlPart(data).replace(/^(<\?xml[^>]*?\bencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"').replace(/<!--(?:(?!<!--)[\s\S])*?-->/g, '')
       // the embedded object, control or chart workbook is gone: drop what pointed at it
@@ -202,9 +207,13 @@ export async function scrubDocx(bytes, result) {
     seen.push(xml, ...nodes, nodes.join(''));
   }
   // a picture or font with a value in its bytes (text after the image's end, metadata), as UTF-8 or UTF-16 either
-  // way round. ponytail: values under 4 bytes are not looked for in binary parts, where they turn up by chance
-  const inBinary = (v) => [enc.encode(v), utf16le(v), utf16be(v)].some((b) => b.length >= 4 && binary.some((p) => p.includes(latin1(b))));
+  // way round
+  const inBinary = (v) => [enc.encode(v), utf16le(v), utf16be(v)].some((b) => binary.some((p) => p.includes(latin1(b))));
   const left = needles.filter(([re, , v]) => seen.some((s) => (re.lastIndex = 0, re.test(s))) || inBinary(v));
-  if (left.length) throw new Error(`the edited copy still held ${left.length} value(s), so it was not written`);
+  // and everything read, folded as the text's leak gate folds it: another case or width, a look-alike letter, an
+  // invisible mark, no space between the words (Word's styleId for a style named "Teche Partners" is TechePartners).
+  // One pass over all of it, kept apart by a letter and more than three separators so nothing joins across.
+  const folded = leaksIn(seen.join('\n\n\n\nx\n\n\n\n'), result.entities);
+  if (left.length || folded.length) throw new Error(`the edited copy still held ${left.length || folded.length} value(s), so it was not written`);
   return out;
 }

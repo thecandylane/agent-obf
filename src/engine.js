@@ -337,6 +337,12 @@ export function scrub(text, opts = {}) {
   };
 }
 
+/**
+ * What of a scrub's entities (result.entities) is still in a text, found as the leak gate finds it: folded, so another
+ * case, width, look-alike letter, invisible mark or separator (TechePartners, TECHE PARTNERS) still counts.
+ */
+export const leaksIn = (text, entities) => leakPass(text, new Map(entities.map((e, i) => [i, { ...e, key: i }])), [], new Set()).hits;
+
 /** One pass of the leak gate: every entity's values, name parts and numbers looked for in the text. */
 function leakPass(out, entities, aliases, keep) {
   const f = deepFold(out, { markup: true });

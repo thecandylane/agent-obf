@@ -10,7 +10,8 @@
     "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*", "https://copilot.microsoft.com/*", "https://chat.mistral.ai/*"],
     "js": ["content.js"],
     "run_at": "document_start",
-    "all_frames": false
+    "all_frames": true,
+    "match_origin_as_fallback": true
   }],
   "side_panel": { "default_path": "panel.html" },
   "action": { "default_title": "agent-obf: see what was replaced and restore the answer" },
