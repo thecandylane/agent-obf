@@ -396,6 +396,11 @@ async function pipeStream(api, upstream, res, key) {
   const restorers = new Map();
   // Anthropic's blocks come one after another and are read as one text; OpenAI's choices are separate answers
   const shared = { raw: '' };
+  // a client joins the blocks by index, so restoring in arrival order is only right while they arrive in order: blocks
+  // below `done` have all stopped, and text for a later block stops the restoring. Text for a block that has stopped
+  // would land before text already restored, so it is left out
+  const stopped = new Set();
+  let done = 0;
   const r = (i) => { if (!restorers.has(i)) restorers.set(i, streamRestorer(key, api === 'anthropic' ? shared : undefined)); return restorers.get(i); };
   const dec = new TextDecoder();
   let buf = '';
@@ -415,10 +420,15 @@ async function pipeStream(api, upstream, res, key) {
     if (api === 'openai') {
       for (const c of j.choices ?? []) if (typeof c.delta?.content === 'string') c.delta.content = r(c.index ?? 0).push(c.delta.content);
     } else if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') {
-      j.delta.text = r(j.index ?? 0).push(j.delta.text);
-    } else if (j.type === 'content_block_stop' && restorers.has(j.index)) {
-      const t = restorers.get(j.index).flush(); restorers.delete(j.index);
-      if (t) emit(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: j.index, delta: { type: 'text_delta', text: t } })}`);
+      if (stopped.has(j.index ?? 0)) j.delta.text = '';
+      else { if ((j.index ?? 0) !== done) shared.lost = true; j.delta.text = r(j.index ?? 0).push(j.delta.text); }
+    } else if (j.type === 'content_block_stop') {
+      if (restorers.has(j.index)) {
+        const t = restorers.get(j.index).flush(); restorers.delete(j.index);
+        if (t) emit(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: j.index, delta: { type: 'text_delta', text: t } })}`);
+      }
+      stopped.add(j.index);
+      while (stopped.has(done)) done++;
     }
     lines[di] = `data: ${JSON.stringify(j)}`;
     emit(lines.join('\n'));

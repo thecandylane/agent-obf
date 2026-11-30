@@ -121,8 +121,8 @@ test('r6 #9 a streamed block that arrives before the ones ahead of it are done i
   assert.doesNotMatch(await run([delta(1, '[ACCOUNT_1])'), stop(1), delta(0, opener), stop(0)]), /4471920385/);
   // block 1 stopped empty, so block 2 is "after" it, but block 0 is not done
   assert.doesNotMatch(await run([stop(1), delta(2, '[ACCOUNT_1])'), stop(2), delta(0, opener), stop(0)]), /4471920385/);
-  // block 0 done, block 1 restored, then more text for block 0
-  assert.doesNotMatch(await run([delta(0, 'ok '), stop(0), delta(1, '[ACCOUNT_1])'), stop(1), delta(0, opener)]), /4471920385/);
+  // block 0 done, block 1 restored in prose, then more text for block 0, which would land before it: left out
+  assert.equal(await run([delta(0, 'ok '), stop(0), delta(1, '[ACCOUNT_1])'), stop(1), delta(0, opener)]), 'ok 4471920385)');
   // in order, in prose: restored; a thinking block ahead of the text is fine
   assert.equal(await run([delta(0, 'Account '), stop(0), delta(1, '[ACCOUNT_1] is on file.'), stop(1)]), 'Account 4471920385 is on file.');
   assert.equal(await run([{ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'hm' } }, stop(0), delta(1, 'Account [ACCOUNT_1].'), stop(1)]), 'Account 4471920385.');
