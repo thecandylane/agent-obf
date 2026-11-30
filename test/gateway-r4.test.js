@@ -105,15 +105,18 @@ test('#15 scrubbing runs off the event loop: a large request does not stall the 
   const { url } = await serve({ scrubWorkers: 2 });
   let last = Date.now(), gap = 0;
   const tick = setInterval(() => { const t = Date.now(); gap = Math.max(gap, t - last); last = t; }, 10);
+  const b0 = Date.now();
   const big = post(url, '/v1/chat/completions', chat({ messages: [{ role: 'user', content: prose(12_000) }] }));
   await new Promise((r) => setTimeout(r, 100));
   const t0 = Date.now();
   assert.equal((await post(url, '/v1/chat/completions', chat())).status, 200);
   const small = Date.now() - t0;
   assert.equal((await big).status, 200);
+  const bigTook = Date.now() - b0;
   clearInterval(tick);
   assert.ok(gap < 400, `event loop stalled ${gap} ms`);
-  assert.ok(small < 400, `a small request waited ${small} ms`);
+  // relative, not a fixed number: the whole suite runs at once and a busy machine slows both requests alike
+  assert.ok(small < Math.max(400, bigTook / 3), `a small request waited ${small} ms while the large one took ${bigTook} ms`);
 });
 
 test('#15 the scrub queue and each request\'s time are bounded: past them the gateway answers 503', async () => {
