@@ -232,7 +232,7 @@ export function detectNames(f, on, spanOf) {
   // must be a known one, and the nickname a known first name or start with the same two letters, so "Kendall Square
   // (Cambridge)" and "Sam Okafor (Sportswear)" stay.
   if (on.names) {
-    const W = String.raw`\p{Lu}[\p{Ll}'’-]+`;
+    const W = String.raw`\p{Lu}[\p{Ll}'’-]+(?:\p{Lu}[\p{Ll}'’-]+)?`; // DiMartino, McLeod
     const nick = (first, n) => (isFirst(n) && !AMBIGUOUS.has(bare(n))) || bare(first).slice(0, 2) === bare(n).slice(0, 2);
     const add = (a, b, name) => { const [start, end] = spanOf(f, a, b); out.push({ start, end, type: 'PERSON', category: 'names', source: 'nickname', name }); };
     for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’-])(?<a>${W})[ \t]+["“'‘(](?<n>\p{Lu}\p{Ll}+)["”'’)][ \t]+(?<b>${W})(?![\p{L}])`, 'dgu'))) {

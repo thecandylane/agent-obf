@@ -8,6 +8,7 @@ import { CATEGORIES, detectPatterns } from './patterns.js';
 import { detectNames, detectHandles, detectStrict, nameParts, isNamePart, isOrdinaryWord, beforePlace } from './names.js';
 import { termMatcher, parseTermList } from './terms.js';
 import { detectStructured, transcriptSpeakers } from './structure.js';
+import { NICKNAMES } from './nicknames.js';
 
 export { CATEGORIES };
 
@@ -32,6 +33,9 @@ const LEGAL_FORM = /(?:[,\s]+(?:inc|incorporated|llc|l\.l\.c|ltd|limited|corp|co
 // Cocodrie Holdings) is that name in any case. A part that is one (will, hunter, holdings), or a one-word name (May,
 // Grace), still needs its capital.
 const wordCount = (v) => v.replace(LEGAL_FORM, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).length;
+// a value written as initials or an acronym with "&" (D.K, W. O, P&G): found again only in that shape, never as dk or pg
+const ABBREV = /^\p{Lu}(?:[.&] ?\p{Lu})+\.?$/u;
+const shapeOf = (v) => v.replace(/\s|\.$/g, '');
 const anyCase = (part, value) => !isOrdinaryWord(part) && wordCount(value) >= 2;
 
 function canonical(type, value) {
@@ -100,20 +104,96 @@ function partOwners(items) {
  * other entity has the word.
  */
 function linkMentions(spans, text) {
+  linkNicknames(spans, text);
   const wordy = spans.filter((s) => WORDY.has(s.type)).map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) }));
   const owner = partOwners(wordy);
+  // an initial says which first name: "B. Bodén" is not "Gunnar Bodén" (his brother, say), "G. Bodén" may be
+  const initialOf = (x) => /^(?:\p{Lu}\p{Ll}{1,3}\.?\s+)?(\p{Lu})\.\s*\p{Lu}/u.exec(text.slice(x.start, x.end))?.[1].toLowerCase();
   for (const { s, parts } of wordy) {
     const owners = new Set(parts.map((p) => owner.get(p)));
     if (parts.length && owners.size === 1) {
       const o = [...owners][0];
+      const i = o && o !== s && s.type === 'PERSON' && initialOf(s);
+      if (i && nameParts(text.slice(o.start, o.end))[0]?.[0] !== i) continue;
       if (o && o !== s) Object.assign(s, { entity: o.entity, type: o.type });
     }
   }
 }
 
+let NICK = null;
+const nicknamesOf = (first) => (NICK ??= new Map(NICKNAMES.split(' ').map((e) => e.split(':')).map(([f, n]) => [f, n.split(',')]))).get(first) ?? [];
+// a first name's short forms: its nicknames (michael: mike, mick) and its first three or four letters (rajesh: raj, raje)
+const shortForms = (f) => [...nicknamesOf(f), ...[3, 4].filter((k) => k < f.length - 1).map((k) => f.slice(0, k))];
+
+/**
+ * A nickname or short form takes the entity of the one person named in full whose first name it is short for:
+ * "Mike Donnelly" and "Mike" are [PERSON_1] with "Michael Donnelly", "Raj" with "Rajesh Iyer". Fail closed: when two
+ * people named in full could be meant (Michael Tran and Mike Reyes for "Mike"; Samantha Cole and Samuel Okafor for
+ * "Sam"), or the word is itself part of someone's full name, it keeps its own placeholder. Runs before the parts of
+ * names are shared out, so "Donnelly" then follows the person it now belongs to.
+ */
+function linkNicknames(spans, text) {
+  const people = [];
+  for (const s of spans) if (s.type === 'PERSON') { const parts = nameParts(text.slice(s.start, s.end)); if (parts.length) people.push({ s, parts }); }
+  // a first name or a short form of one → the entities named in full it may stand for; the same with the surname,
+  // so a text naming thousands of Johns looks each one up once
+  const alone = new Map(), withLast = new Map();
+  const claim = (m, k, e) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(e); };
+  const full = new Set(); // entities named in full
+  const inFull = new Set(); // every part of a name given in full
+  for (const { s, parts } of people) if (parts.length >= 2) {
+    full.add(s.entity);
+    for (const p of parts) inFull.add(p);
+    for (const n of [parts[0], ...shortForms(parts[0])]) { claim(alone, n, s.entity); claim(withLast, `${n} ${parts.at(-1)}`, s.entity); }
+  }
+  const remap = new Map();
+  for (const { s, parts } of people) {
+    if (remap.has(s.entity) || parts.length > 2) continue;
+    let may;
+    // a short form alone: the one person it may stand for, unless it is a part of a full name (partOwners decides
+    // those) or already some full name's
+    if (parts.length === 1) may = inFull.has(parts[0]) || full.has(s.entity) ? null : alone.get(parts[0]);
+    // a full name: the one other with the same surname whose first name this one's is short for
+    else may = withLast.get(`${parts[0]} ${parts[1]}`);
+    if (!may || may.size - (may.has(s.entity) ? 1 : 0) !== 1) continue;
+    let to;
+    for (const e of may) if (e !== s.entity) { to = e; break; }
+    if (!remap.has(to)) remap.set(s.entity, to);
+  }
+  if (remap.size) for (const s of spans) if (remap.has(s.entity)) s.entity = remap.get(s.entity);
+}
+
+/**
+ * What a long document writes for a name it has given in full: a person's initials (W.O. for W. Ostrowski, D.K. for
+ * Deborah Klein), an organization's acronym (MGH for Massachusetts General Hospital, P&G for Procter & Gamble). Only
+ * the written shapes count: dotted initials, an acronym in capitals of three or more letters or with "&".
+ */
+function abbreviationOf(type, v) {
+  const ws = v.replace(LEGAL_FORM, '').split(/[\s/–—-]+/).filter((w) => /[\p{L}&]/u.test(w) && !/^(?:mr|mrs|ms|mx|dr|prof|sir)\.?$/i.test(w));
+  if (type === 'PERSON') {
+    if (ws.length < 2 || ws.length > 4 || ws.includes('&') || !ws.every((w) => /^\p{Lu}/u.test(w))) return null;
+    return ws.map((w) => w[0]).join('.');
+  }
+  if (type !== 'ORG') return null;
+  const amp = ws.length === 3 && ws[1] === '&';
+  const sig = ws.filter((w) => !/^(?:&|and|of|the|for|de|du|la|y)$/i.test(w));
+  if (sig.length > 6 || !sig.every((w) => /^\p{Lu}/u.test(w))) return null;
+  if (amp) return `${ws[0][0]}&${ws[2][0]}`;
+  return sig.length >= 3 ? sig.map((w) => w[0]).join('') : null;
+}
+
 /** Words a found value brings with it: a person's or organization's name parts, an email's name, a domain's name. */
 function aliasesOf(spans, text) {
   const list = [];
+  const abbr = new Map(); // an abbreviation or a nickname → { item, entities }: one two names share belongs to neither
+  for (const s of spans) {
+    if (s.type !== 'PERSON' && s.type !== 'ORG') continue;
+    const a = abbreviationOf(s.type, text.slice(s.start, s.end));
+    if (!a) continue;
+    const k = `${s.type}:${a}`;
+    if (!abbr.has(k)) abbr.set(k, { item: { word: a, shape: true, type: s.type, source: 'alias', category: s.category }, entities: new Set() });
+    abbr.get(k).entities.add(s.entity);
+  }
   const owner = partOwners(spans.filter((s) => WORDY.has(s.type) || s.source === 'model').map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) })));
   for (const s of spans) {
     const v = text.slice(s.start, s.end);
@@ -125,6 +205,15 @@ function aliasesOf(spans, text) {
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
       if (ac) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });
+      // the short name a table cell or a bracket gives right after a full name: Rajesh Iyer | Raj |, Wells Hartman
+      // (Welly). In a cell it must be a short form of the first name; in brackets it must start like it.
+      const first = s.type === 'PERSON' && wordCount(v) >= 2 ? nameParts(v)[0] : null;
+      const nm = first && text.slice(s.end, s.end + 20).match(/^[ \t]*(?:\|[ \t]*|([("“]))(\p{Lu}\p{Ll}{1,11})(?=[ \t]*(?:\||[)"”]))/u);
+      if (nm && (shortForms(first).includes(nm[2].toLowerCase()) || (nm[1] && nm[2].slice(0, 2).toLowerCase() === first.slice(0, 2)))) {
+        const k = `nick:${nm[2].toLowerCase()}`;
+        if (!abbr.has(k)) abbr.set(k, { item: { word: nm[2], type: s.type, source: 'alias', category: s.category, capsOnly: true }, entities: new Set() });
+        abbr.get(k).entities.add(s.entity);
+      }
     }
     if (s.type === 'EMAIL' || s.type === 'URL' || s.type === 'DOMAIN') {
       const host = (s.type === 'EMAIL' ? v.split(/@|\s+at\s+|\[at\]|\(at\)/i).pop() : v.replace(/^[a-z]+:\/\/|^www\./i, '').split(/[/?#:]/)[0]).toLowerCase();
@@ -138,6 +227,7 @@ function aliasesOf(spans, text) {
       }
     }
   }
+  for (const { item, entities } of abbr.values()) list.push({ ...item, entity: entities.size === 1 ? [...entities][0] : `w:${key(item.word)}` });
   return list;
 }
 
@@ -159,6 +249,8 @@ function words(list, opts) {
 const wordHit = (f, h, item) => {
   const raw = f.text.slice(h.start, h.end);
   if (item?.exact) return raw === item.word;
+  // initials and acronyms count only as written: D.K. or D. K. (not DK or dk), MGH, P&G
+  if (item?.shape) return shapeOf(raw) === item.word && !/\d\s*$/.test(f.text.slice(Math.max(0, h.start - 3), h.start)); // not 10 A.M.
   if ((item?.type === 'PERSON' || item?.source === 'alias') && beforePlace(f.text, h.end)) return false;
   return !item?.capsOnly || /^\p{Lu}/u.test(raw);
 };
@@ -193,7 +285,7 @@ function value(st, e, v) {
   if (e.values.has(v)) return;
   e.values.set(v, ++st.seq);
   if (WORDY.has(e.type)) {
-    if (v.trim().length >= 2) st.names.add([{ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }]);
+    if (v.trim().length >= 2 && !ABBREV.test(v)) st.names.add([{ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }]);
     if (wordCount(v) >= 2) st.multi.add(e);
     // a part is the entity's while no other entity has it
     for (const p of nameParts(v)) {
@@ -221,7 +313,8 @@ function gateOf(st, keep, keepRef) {
   return g;
 }
 function gateAdd(g, e, v) {
-  if (!g.keep.has(v)) {
+  if (!g.keep.has(v) && ABBREV.test(v)) g.words.add([{ word: shapeOf(v), type: e.type, entity: e.key, shape: true }]);
+  else if (!g.keep.has(v)) {
     // a word only counts where it is written capitalized, unless the user listed it or it is a username. A value of
     // two or more words counts in any case and with any separator (maria-thibodeaux.docx, cocodrie_holdings), as do
     // its forms: without its legal form, and first and last name either way round. One word still needs its
@@ -362,6 +455,14 @@ export function scrub(text, opts = {}) {
   const aliases = aliasesOf(spans, text);
   spans = spans.concat(findWords(f, aliases)); // concat, not push(...): a big document has more spans than a call takes arguments
 
+  // initials right before a person's name are part of it: A. D. Goldberg, J. Okafor. Not after a capitalized word:
+  // "Plan B. Smith", "Appendix C. Okafor"
+  for (const s of spans) {
+    if (s.type !== 'PERSON') continue;
+    const before = text.slice(Math.max(0, s.start - 40), s.start);
+    const m = /(?<![\p{L}\p{N}.])(?:\p{Lu}\.[ \t]?){1,3}$/u.exec(before);
+    if (m && !/\p{Lu}[\p{L}'’-]*[ \t]+$/u.test(before.slice(0, m.index))) s.start -= m[0].length;
+  }
   spans = merge(spans);
   linkMentions(spans, text);
   spans = spans.filter((s) => !keep.has(s.entity) && !keep.has(text.slice(s.start, s.end)));
