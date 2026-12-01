@@ -93,7 +93,7 @@ export async function loadDetector(name, { dir = modelsDir(), minScore } = {}) {
   }
   if (spec.kind === 'gliner' || spec.kind === 'gliner-token') {
     const loadGliner = spec.kind === 'gliner' ? (await import('./gliner.js')).loadGliner : (await import('./gliner-token.js')).loadGlinerToken;
-    const find = await loadGliner(`${dir}/${spec.repo}`, spec.modelFile ? { modelFile: spec.modelFile } : {});
+    const find = await loadGliner(`${dir}/${spec.repo}`);
     const labels = Object.keys(spec.types);
     return async (text) => (await find(text, labels, minScore))
       .filter((e) => e.text.trim().length >= 2)

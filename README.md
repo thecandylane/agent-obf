@@ -242,6 +242,31 @@ stock model's):
 The PrivacyBench dev documents come from the same 15 personas it trained on, so that row is optimistic. The holdout
 has not been run on it yet; it is the honest judge.
 
+### Candidate third detectors (opt-in)
+
+Two more detectors are pinned for trying beside the default pair. Each is opt-in and none is in the browser build.
+
+```sh
+agent-obf models pull bert-base-ner      # dslim/bert-base-NER (Xenova's ONNX export), 109 MB, MIT; people and companies
+agent-obf models pull gliner-pii-large   # knowledgator/gliner-pii-large-v1.0, 648 MB, Apache-2.0
+agent-obf scrub memo.docx --detectors gliner-pii,privacy-filter,bert-base-ner
+```
+
+On dev, `bert-base-ner` (cut-off 0.95) added to the default pair:
+
+| Dev | Leak rate, pair → pair + bert | Direct removed | Ordinary text replaced by mistake |
+|---|---|---|---|
+| Nemotron-PII | 1.8% → 1.8% | 99.7% → 99.7% | 3.8% → 3.9% |
+| Gretel finance | 7.0% → 6.0% | 97.3% → 97.8% | 9.7% → 10.1% |
+| PrivacyBench (generated labels) | 7.9% → 7.1% | 98.1% → 98.8% | 8.1% → 9.0% |
+| TAB court cases | 5.5% → 5.5% | 97.9% → 97.9% | 7.2% → 8.4% |
+
+It finds companies the pair misses (PrivacyBench organisations missed: 190 → 116), but it also cuts more ordinary
+text and joins more different people under one placeholder (PrivacyBench: 40 → 45), so it stays opt-in. In these runs
+privacy-filter read documents over 8,000 characters in overlapping pieces, so the pair's numbers differ slightly from
+the table above. `gliner-pii-large` was run on 162 of the 300 Gretel documents only: there it cut leaks from 7.4% to
+6.2% at the cost of 0.7 points more ordinary text replaced. It does not fit the extension's 500 MB budget.
+
 ## Agent guard: Claude Code, Codex and other agents
 
 Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detectors`, a `terms` file,
