@@ -92,3 +92,13 @@ test('the long-document rules stay linear on 200 KB of adversarial text', () => 
     'Teche Clinical Hospital TCH '.repeat(7000),
   ]) fast(t, { found: [{ text: 'Teche Clinical Hospital', type: 'ORG' }] });
 });
+
+test('an invoice: a role in brackets, a model-found invoice number, a model-found acronym', () => {
+  const t = 'INVOICE INV-2026-0418, due 12/31/2026. Attn: Marguerite Thibodeaux (CFO). Ask the CFO or Maria Lopez (ML). Pay by ACH.';
+  const r = scrub(t, { found: [{ text: 'INV-2026-0418', type: 'ACCOUNT' }, { text: 'ACH', type: 'PERSON' }, { text: 'Maria Lopez', type: 'PERSON' }] });
+  assert.match(r.text, /due 12\/31\/2026\./); // the year inside the invoice number is not every 2026
+  assert.match(r.text, /\(CFO\)\. Ask the CFO/); // a role, not Marguerite's acronym
+  assert.match(r.text, /Pay by ACH\.$/); // a payment method, not a person
+  assert.doesNotMatch(r.text, /INV-2026|Thibodeaux|Lopez|\(ML\)/); // a person's own initials still are
+  assert.doesNotMatch(scrub('Ask RJ about the feeds.', { found: [{ text: 'RJ', type: 'PERSON' }] }).text, /RJ/); // other short capitals stay found
+});

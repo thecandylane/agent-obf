@@ -23,6 +23,12 @@ const MAIL_HOSTS = new Set(['gmail', 'googlemail', 'yahoo', 'ymail', 'outlook', 
   'proton', 'protonmail', 'pm', 'gmx', 'mail', 'zoho', 'comcast', 'att', 'verizon', 'cox', 'charter', 'example', 'company', 'domain']);
 const PLACEHOLDER = /\[([A-Z][A-Z_]*?)_(\d+)\]/g;
 
+// a job title written in capitals: CFO, CIO, SVP, AVP. Not GM, MD or PA: Renata Fields (GM) works for General Mills
+const ROLE = /^(?:C[A-Z]O|[A-Z]{0,2}VP|CPA|ESQ|PHD|MBA)$/;
+// Acronyms a model takes for a person's name (Pay by ACH). Only these: any other short capitals may be a company's
+// (RJ for Raymond James), and a model's find is never dropped for being short.
+const NOT_NAME = new Set('ACH APR ATM EIN EOD ETA FAQ FYI IRS ITIN KPI LLC LLP NDA PDF PIN ROI SOW SSN USD VAT'.split(' '));
+const acronymAsName = (x) => typeOf(x.type) === 'PERSON' && (NOT_NAME.has(x.text.trim()) || ROLE.test(x.text.trim()));
 const typeOf = (t) => String(t || 'PRIVATE').toUpperCase().replace(/[^A-Z_]/g, '') || 'PRIVATE';
 const digitsOf = (s) => s.replace(/[^0-9]/g, '');
 
@@ -194,17 +200,20 @@ function aliasesOf(spans, text) {
     if (!abbr.has(k)) abbr.set(k, { item: { word: a, shape: true, type: s.type, source: 'alias', category: s.category }, entities: new Set() });
     abbr.get(k).entities.add(s.entity);
   }
-  const owner = partOwners(spans.filter((s) => WORDY.has(s.type) || s.source === 'model').map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) })));
+  // a model's number (an account, a phone) brings no parts: INV-2026-0418 is not found again as every 2026
+  const parted = (s) => WORDY.has(s.type) || (s.source === 'model' && !NUMERIC.has(s.type));
+  const owner = partOwners(spans.filter(parted).map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) })));
   for (const s of spans) {
     const v = text.slice(s.start, s.end);
-    if (WORDY.has(s.type) || s.source === 'model') {
+    if (parted(s)) {
       // a part two entities share is still found everywhere, but as its own entity. A person the text names in lower
       // case ("mike donnelly") is found in lower case too ("ask mike").
       const caps = s.type !== 'PRIVATE' && !(s.source === 'first-name' && /^\p{Ll}/u.test(v));
       for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps && !anyCase(p, v) });
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
-      if (ac) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });
+      // ...but not a person's job title: Marguerite Thibodeaux (CFO), Gregory Tan (SVP)
+      if (ac && !(s.type === 'PERSON' && ROLE.test(ac[1]))) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });
       // the short name a table cell or a bracket gives right after a full name: Rajesh Iyer | Raj |, Wells Hartman
       // (Welly). In a cell it must be a short form of the first name; in brackets it must start like it.
       const first = s.type === 'PERSON' && wordCount(v) >= 2 ? nameParts(v)[0] : null;
@@ -441,7 +450,7 @@ export function scrub(text, opts = {}) {
     ...(on.names ? termMatcher(transcriptSpeakers(text).map((word) => ({ word, type: 'PERSON', source: 'speaker', category: 'names' })), fold)(f, span) : []),
     // a session's earlier documents: the same person or company keeps the same placeholder in every file
     ...st.names(f, span),
-    ...termMatcher((opts.found ?? []).filter((x) => x?.text && x.text.trim().length >= 2)
+    ...termMatcher((opts.found ?? []).filter((x) => x?.text && x.text.trim().length >= 2 && !acronymAsName(x))
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
     ...encodedSpans(text, opts),
     // escapes nested deeper than deepFold reads: not read, hidden
