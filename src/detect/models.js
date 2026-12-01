@@ -77,6 +77,23 @@ export async function checkPins(name, dir = modelsDir()) {
 }
 
 /** Load one model detector from the models folder. Returns async (text) => found. */
+/**
+ * A long text in pieces of at most `size` characters, cut at a space where one is near, each overlapping the one
+ * before by about `overlap` characters so a name on a cut is read whole in one of them. Finds are values, not
+ * offsets, so a name read twice is simply found twice.
+ */
+export function pieces(text, size = 8000, overlap = 300) {
+  const out = [];
+  for (let a = 0; ;) {
+    let b = Math.min(text.length, a + size);
+    if (b < text.length) { const ws = text.lastIndexOf(' ', b); if (ws > a + size / 2) b = ws; }
+    out.push(text.slice(a, b));
+    if (b >= text.length) return out;
+    const ws = text.indexOf(' ', b - overlap);
+    a = ws > a && ws < b ? ws + 1 : b;
+  }
+}
+
 export async function loadDetector(name, { dir = modelsDir(), minScore } = {}) {
   const spec = MODELS[name];
   minScore ??= spec?.minScore ?? 0.5;
@@ -103,9 +120,9 @@ export async function loadDetector(name, { dir = modelsDir(), minScore } = {}) {
   Object.assign(env, { allowRemoteModels: false, allowLocalModels: true, localModelPath: `${dir}/`, useFSCache: false });
   const clf = await pipeline('token-classification', spec.repo, { dtype: spec.dtype });
   return async (text) => {
-    const out = await clf(text, { aggregation_strategy: 'simple' });
     const found = [];
-    for (const e of out) {
+    // one piece at a time: read whole, a 40k-character document needed more than 12 GB
+    for (const piece of pieces(text)) for (const e of await clf(piece, { aggregation_strategy: 'simple' })) {
       const type = spec.types[e.entity_group];
       const value = e.word.trim();
       if (type && value.length >= 2 && e.score >= minScore) found.push({ text: value, type, score: e.score, detector: name });
