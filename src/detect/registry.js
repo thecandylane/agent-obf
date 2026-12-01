@@ -51,6 +51,35 @@ export const MODELS = {
     // the stock labels, plus one it was trained on for the other ID numbers (customer, patient, plan, licence)
     types: { name: 'PERSON', organization: 'ORG', 'case number': 'ID', username: 'HANDLE', 'employee id': 'ID', 'account number': 'ACCOUNT', 'location address': 'ADDRESS', 'id number': 'ID' },
   },
+  // Candidates for a third detector, opt-in. Their dev numbers are in README.md.
+  'gliner-pii-large': {
+    kind: 'gliner-token', // token-level GLiNER: start, end and inside scores per word (src/detect/gliner-token.js)
+    repo: 'knowledgator/gliner-pii-large-v1.0',
+    minScore: 0.2, // its scores run low; chosen on the 162 Gretel dev documents it was run on (the rest is not done)
+    revision: 'f847f54fbc97ad6e78bfa20ed9c5e5d5c43327b9',
+    license: 'Apache-2.0',
+    files: {
+      'tokenizer.json': '8ab96e6f4643bf269d56818f7f507c8ac1173adb28402704dfe7b7c1e6124ccf',
+      'tokenizer_config.json': '884542579ae0063aaf25a0a19f66838428f3070b1740dc30c8dea20d79b51365',
+      'special_tokens_map.json': 'b2f1b2f15f29a6b6d9d6ea4eca1675d2c231a71477f151d48f79cc83a625ba21',
+      'onnx/model_quint8.onnx': '65260f808caecc0a9f3ebf3c07303809155a82cd78b20ca5ea1fa06377436c44',
+    },
+    types: { name: 'PERSON', organization: 'ORG', 'case number': 'ID', username: 'HANDLE', 'employee id': 'ID', 'account number': 'ACCOUNT', 'location address': 'ADDRESS' },
+  },
+  'bert-base-ner': {
+    kind: 'ner', // a plain BIO tagger (src/detect/ner.js); only people and organisations are kept
+    repo: 'Xenova/bert-base-NER', // dslim/bert-base-NER (MIT) exported to ONNX
+    minScore: 0.95, // chosen on dev as a third detector: below it, wrong cuts and merged ids climb faster than leaks fall
+    revision: '8e892123e8b7c2c0c2bd1dcb598b7d244c4e53aa',
+    license: 'MIT',
+    files: {
+      'config.json': 'a73a2eccc921bbdea95a94b49a157d3694b5c2abbae7a6f3000e14404a9c31a8',
+      'tokenizer.json': '343989712a36cd8b253efeaf8baf6a08b9d2583f78e395e83832e8ee9f8d8ee1',
+      'tokenizer_config.json': '5be1a180e9badb4811a6c31502d70fb35a085af5457982937419c42d7530bae6',
+      'onnx/model_quantized.onnx': 'caaee70a5518ec7f9e46e5308fcc9263a8c227703a9ce46cf61c69a552349648',
+    },
+    types: { PER: 'PERSON', ORG: 'ORG' },
+  },
   // not a detector: speech to text for recordings (src/transcribe.js), so a meeting can be scrubbed like any text
   'whisper-base': {
     kind: 'asr',
