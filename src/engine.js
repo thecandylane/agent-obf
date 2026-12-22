@@ -26,10 +26,10 @@ const PLACEHOLDER = /\[([A-Z][A-Z_]*?)_(\d+)\]/g;
 
 // a job title written in capitals: CFO, CIO, SVP, AVP. Not GM, MD or PA: Renata Fields (GM) works for General Mills
 const ROLE = /^(?:C[A-Z]O|[A-Z]{0,2}VP|CPA|ESQ|PHD|MBA)$/;
-// Acronyms a model takes for a person's name (Pay by ACH). Only these: any other short capitals may be a company's
+// Acronyms a model takes for a person's name (Pay by ACH), and a bare number (the 14 of "14 March"). Only these: any other short capitals may be a company's
 // (RJ for Raymond James), and a model's find is never dropped for being short.
 const NOT_NAME = new Set('ACH APR ATM EIN EOD ETA FAQ FYI IRS ITIN KPI LLC LLP NDA PDF PIN ROI SOW SSN USD VAT'.split(' '));
-const acronymAsName = (x) => typeOf(x.type) === 'PERSON' && (NOT_NAME.has(x.text.trim()) || ROLE.test(x.text.trim()));
+const acronymAsName = (x) => typeOf(x.type) === 'PERSON' && (!/\p{L}/u.test(x.text) || NOT_NAME.has(x.text.trim()) || ROLE.test(x.text.trim()));
 // an unsure find worth a person's look: capitalized words that are not all headings and roles (Agreement, The Agent), or
 // one word in lower case that is no English word
 const MONTHS = /\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b/i;

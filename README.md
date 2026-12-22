@@ -10,6 +10,11 @@ acct 1234567890. Smith asked whether TCG can              acct [ACCOUNT_1]. [PER
 model Egret's Q3 revenue ($4.2M, up 3.1%).                model [ORG_1] Q3 revenue ($4.2M, up 3.1%).
 ```
 
+**A person has to read the result before it is sent.** agent-obf does most of the work and shows what it is unsure of,
+but it misses things, on long documents most of all ([measured below](#what-it-catches-measured)). The review page, the
+Word pane and the gateway's review policy show every value before anything leaves. The command line and the browser
+extension print or pop up a short list of what they left in and doubt; read that list, and the text.
+
 The rules engine runs in Node or a browser with no dependencies, and makes no network requests. These parts do use the
 network, each only when you use it:
 
@@ -41,6 +46,8 @@ the same copy.
 - **Your words:** `--terms words.txt` (default `~/.config/agent-obf/terms.txt`), one a line, e.g. `Teche Consulting = ORG`.
   They are found in every spelling: any case, possessive, plural, hyphenated, inside identifiers, glued into a domain.
 - **A local model:** `--model qwen3:8b` asks Ollama at `--ollama` (default `http://127.0.0.1:11434`).
+- **What it is unsure of:** with a local model on, words the model half suspects are left in and listed for you to
+  check ("still looks identifying"). Add the ones that matter to your word list.
 - **Categories:** `--on dates`, `--off ids` and so on; `agent-obf --help` lists them. Dates and ages are off by
   default, because the analysis usually needs them.
 - **In a browser:** [schliewesystems.com/obfuscate](https://schliewesystems.com/obfuscate) runs the same engine
@@ -337,8 +344,9 @@ Secrets agent-obf recognises include:
 3. **Names:** titles, US first names and surnames (SSA and Census public data) and given names from elsewhere
    (Wikidata), greetings and sign-offs, a message that opens or closes with a name, `LAST, FIRST`, nicknames
    (`Camille "Cam" Dubois`, `Rajesh Patel (Raj)`) as the same person, organization suffixes (Inc, LLC, Group,
-   Partners…) and the words company names most often end in (Motors, Brewery, Airlines), and usernames built from
-   names. Chat in lower case counts too: a first name that is not an English word ("greg said"), and one that is
+   Partners…) and the words company names most often end in (Motors, Brewery, Airlines), some 4,500 well-known
+   companies (Wikidata), a party a contract or court paper defines (`Cocodrie Holdings (the "Borrower")`), and
+   usernames built from names. Chat in lower case counts too: a first name that is not an English word ("greg said"), and one that is
    ("mike") where what is around it says it is a name: a surname after it, "said", a possessive, a greeting, "from".
 4. **Mentions:** once "Maria Thibodeaux" is found, "Maria", "Maria's" and "Thibodeaux" are the same `[PERSON_1]`.
    An email's name and domain and an acronym in parentheses are found again elsewhere. So are what a long document
@@ -366,24 +374,29 @@ records the hash of every file so a later run is known to test the same document
 
 The headline is the **leak rate**: the share of documents that still hold at least one direct identifier (a name,
 company, contact detail, account or ID number, address or credential) after scrubbing. Brackets are 95% Wilson
-intervals. On the holdout, last run on 2026-11-30 at commit 698ad1e:
+intervals. On the holdout, last run on 2026-12-22 at commit d3225e0:
 
 | Holdout | Documents | Leak rate, rules only | Leak rate, rules + both local models | Direct identifiers removed (with models) | Ordinary text replaced by mistake (with models) |
 |---|---|---|---|---|---|
-| Nemotron-PII forms, letters, records | 600 | 11.8% [9.5–14.7] | 2.0% [1.1–3.5] | 99.4% | 3.9% |
-| Gretel synthetic finance | 300 | 18.0% [14.1–22.7] | 7.7% [5.2–11.2] | 95.8% | 8.8% |
-| PrivacyBench email and Slack (human labels) | 600 | 28.8% [25.4–32.6] | 3.8% [2.6–5.7] | 97.7% | 2.9% |
-| PrivacyBench document pages (human labels) | 656 | 70.7% [67.1–74.1] | 36.7% [33.1–40.5] | 96.2% | 6.7% |
-| TAB court cases | 127 | 7.1% [3.8–12.9] | 4.7% [2.2–9.9] | 98.0% | 7.6% |
+| Nemotron-PII forms, letters, records | 600 | 10.7% [8.4–13.4] | 1.3% [0.7–2.6] | 99.8% | 3.9% |
+| Gretel synthetic finance | 300 | 15.0% [11.4–19.5] | 6.3% [4.1–9.7] | 96.3% | 8.8% |
+| PrivacyBench email and Slack (human labels) | 600 | 28.0% [24.6–31.7] | 3.8% [2.6–5.7] | 97.7% | 2.9% |
+| PrivacyBench document pages (human labels) | 656 | 67.1% [63.4–70.6] | 35.8% [32.2–39.6] | 96.3% | 6.5% |
+| TAB court cases | 127 | 5.5% [2.7–10.9] | 4.7% [2.2–9.9] | 98.0% | 7.6% |
 
 **Long document pages are the weak spot: more than a third still leak something.** One page holds dozens of
-identifiers, so a single miss counts as a leak. Changes made since that commit (names repeated in long documents,
-invoice fixes) have been measured on dev only.
+identifiers, so a single miss counts as a leak. On dev, what is left is nearly all company-side words: brands
+(Simple Truth), teams (737 Supply Chain) and short codes, not people or numbers. The benchmark also counts departments
+any firm has, such as Legal, as identifiers; without those the page rate is 35.5%. Since that run, one guard was added
+(a bare number is not a person), which changed no leak on dev.
+
+On dev, listing what GLiNER half suspects tells the person about some of what was missed: a miss with no note was left
+in 27% of long pages instead of 53%, for about 8 notes per document. This was not measured on the holdout.
 
 The two local models find what the rules can't: lowercase names and nicknames in chat, and companies with no Inc or
 LLC. GLiNER's score cut-off (0.3) was chosen on the dev split, where lowering it from 0.5 roughly halved leaks for a
-few more words replaced by mistake. The holdout has been run on the two models three times: at 0.5, at 0.3, and at 0.3
-again for the table above. The two models take about 0.4 seconds per document on a
+few more words replaced by mistake. The holdout has been run on the two models four times: at 0.5, and three times at
+0.3, the last for the table above. The two models take about half a second per document on a
 laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
 **Do placeholders survive a model?** `eval/survival.js` sends scrubbed dev documents to a local model with two
@@ -413,7 +426,8 @@ MIT. The name lists in `data/names.json` come from the Social Security Administr
 Census Bureau's 2000 surname list, both public domain. `src/name-words.js` is built by `scripts/build-name-words.mjs`
 from SCOWL's English word lists (Copyright 2000-2026 Kevin Atkinson, a permissive license) and Wikidata's given names
 and companies (CC0), and `src/common-words.js` from SCOWL too. `src/nicknames.js` is built from Carlton Northern's
-nickname list (github.com/carltonnorthern/nicknames, Apache-2.0), and `src/confusables.js` from Unicode's look-alike
+nickname list (github.com/carltonnorthern/nicknames, Apache-2.0), `src/companies.js` from Wikidata's companies (CC0,
+`scripts/build-companies.mjs`), and `src/confusables.js` from Unicode's look-alike
 table (Unicode License v3). `THIRD_PARTY_LICENSES.txt` holds their license texts and those of the libraries the browser
 extension bundles, and every build carries it. The benchmark documents are not in this repo; `eval/fetch.py`
 downloads them under their own licenses: Nemotron-PII (NVIDIA, CC-BY-4.0), Gretel synthetic PII finance (Apache-2.0),

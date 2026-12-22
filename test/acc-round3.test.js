@@ -61,3 +61,7 @@ test('the new rules stay fast on long texts made to slow them', () => {
     assert.ok((c.user + c.system) / 1000 < 4000, `${JSON.stringify(t.slice(0, 12))}… took ${((c.user + c.system) / 1000).toFixed(0)} ms of CPU`);
   }
 });
+
+test('a bare number a model takes for a person stays', () => {
+  assert.equal(scrub('reply by 14 March', { found: [{ text: '14', type: 'PERSON' }] }).text, 'reply by 14 March');
+});

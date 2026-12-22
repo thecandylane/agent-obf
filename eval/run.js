@@ -80,7 +80,8 @@ if (cacheDir) {
 // a pool of the detectors that still lack a document; each document is sent only if it lacks one
 const texts = files.flatMap((f) => readFileSync(dir + f, 'utf8').trim().split('\n').slice(0, limit).map((l) => JSON.parse(l).text));
 const need = detectors.filter((name) => texts.some((t) => !cached[name].has(keyOf(t))));
-const pool = need.length ? await createPool(need, { minScore: floor }) : null;
+// without a cache or a cut-off of its own, a run asks as the app does, unsure finds included
+const pool = need.length ? await createPool(need, cacheDir || minScore ? { minScore: floor } : {}) : null;
 const categories = allOn ? Object.fromEntries(Object.keys(CATEGORIES).map((k) => [k, true])) : undefined;
 const results = {};
 const misses = [];
@@ -108,7 +109,7 @@ for (const file of files) {
         const c = { key: keyOf(row.text), ms: performance.now() - t1, found: more.filter((f) => f.detector === name) };
         cached[name].set(c.key, c);
         appendFileSync(`${cacheDir}/${name}.jsonl`, JSON.stringify(c) + '\n');
-      } else found.push(...more.filter((f) => f.score >= cutOf(f.detector)));
+      } else found.push(...more.filter((f) => f.maybe || f.score >= cutOf(f.detector)));
     }
     if (cacheDir) for (const name of detectors) found.push(...(cached[name].get(keyOf(row.text))?.found ?? []).filter((f) => f.score >= (minScore ? cutOf(name) : MODELS[name]?.maybeScore ?? cutOf(name))).map((f) => (f.score < cutOf(name) ? { ...f, maybe: true } : f)));
     const r = scrub(row.text, { categories, found, strict });

@@ -120,9 +120,9 @@ test('#15 scrubbing runs off the event loop: a large request does not stall the 
 });
 
 test('#15 the scrub queue and each request\'s time are bounded: past them the gateway answers 503', async () => {
-  const { url } = await serve({ scrubWorkers: 1, scrubTimeoutMs: 500 });
+  const { url } = await serve({ scrubWorkers: 1, scrubTimeoutMs: 2000 });
   const n = seen.length;
-  assert.equal((await post(url, '/v1/chat/completions', chat({ messages: [{ role: 'user', content: prose(12_000) }] }))).status, 503);
+  assert.equal((await post(url, '/v1/chat/completions', chat({ messages: [{ role: 'user', content: prose(80_000) }] }))).status, 503);
   assert.equal(seen.length, n);
   assert.equal((await post(url, '/v1/chat/completions', chat())).status, 200, 'the worker was replaced');
   const { url: q } = await serve({ scrubWorkers: 1, scrubQueue: 0 });
