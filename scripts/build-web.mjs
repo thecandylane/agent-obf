@@ -15,6 +15,8 @@ let html = readFileSync(`${root}web/review.html`, 'utf8')
   .replace('/*EMBED_ORIGINS*/[]', () => safe(JSON.stringify((process.env.AGENT_OBF_EMBED_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean).map((o) => new URL(o).origin))));
 const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
 html = html.replace('/*CSP_SCRIPTS*/', hashes.join(' '));
+// one file, so the licenses travel inside it
+html += `\n<!--\n${['LICENSE', 'THIRD_PARTY_LICENSES.txt'].map((f) => readFileSync(root + f, 'utf8')).join('\n\n')}\n-->\n`;
 mkdirSync(`${root}dist`, { recursive: true });
 writeFileSync(`${root}dist/review.html`, html);
 console.log(`dist/review.html ${(html.length / 1024).toFixed(0)} KB, ${hashes.length} scripts pinned by hash`);

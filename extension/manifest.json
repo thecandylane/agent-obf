@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "agent-obf",
   "version": "0.2.0",
-  "description": "Replaces names, companies, account numbers and your own confidential words when you paste into an AI chat, and shows the answer with the real values back, in its own panel. Nothing leaves your browser.",
+  "description": "Replaces names, companies and account numbers you paste into AI chats, and shows the answer with real values in its own panel.",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "sidePanel"],
   "background": { "service_worker": "background.js" },

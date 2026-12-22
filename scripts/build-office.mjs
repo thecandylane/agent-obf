@@ -12,6 +12,7 @@ const out = `${root}dist/office`;
 rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
 await build({ entryPoints: [`${root}office/taskpane.js`], outfile: `${out}/taskpane.js`, bundle: true, format: 'iife', minify: true, target: 'es2020', loader: { '.json': 'json' }, define: { VERSION: JSON.stringify(JSON.parse(readFileSync(`${root}package.json`, 'utf8')).version) } });
 cpSync(`${root}office/taskpane.html`, `${out}/taskpane.html`);
+for (const f of ['LICENSE', 'THIRD_PARTY_LICENSES.txt']) cpSync(`${root}${f}`, `${out}/${f}`);
 writeFileSync(`${out}/manifest.xml`, readFileSync(`${root}office/manifest.xml`, 'utf8').replaceAll('HOST', host));
 // the manifest's icons: a green square with a white bar (a placeholder over text), drawn as a PNG here
 function png(size) {
@@ -28,5 +29,5 @@ function png(size) {
 }
 writeFileSync(`${out}/icon-32.png`, png(32));
 writeFileSync(`${out}/icon-64.png`, png(64));
-writeFileSync(`${out}/support.html`, '<!doctype html><meta charset="utf-8"><title>agent-obf support</title><p>agent-obf runs inside Word and sends nothing anywhere. Ask your administrator, or see the project README.</p>');
+writeFileSync(`${out}/support.html`, '<!doctype html><meta charset="utf-8"><title>agent-obf support</title><p>agent-obf runs inside Word and never sends your document anywhere. Only feedback you choose to send leaves Word. Ask your administrator, or see the project README.</p>');
 console.log(`dist/office built for ${host}`);

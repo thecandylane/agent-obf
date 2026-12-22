@@ -11,8 +11,9 @@ We aim to acknowledge a report within three working days, and to tell you what w
   gateway request, an extension paste or an audit record.
 - A key (the placeholder-to-value map) written somewhere it should not be: a document, a log, a message to a page
   or another tab, or a file other users can read.
-- Any network request from the engine, the review page, the extension or the add-in, other than the ones the
-  documentation names: the model API through the gateway, Microsoft's office.js, and an Ollama address you give.
+- Any network request other than the ones the documentation names: the model API through the gateway, Microsoft's
+  office.js, an Ollama address you give, model files from Hugging Face when you download a model, and feedback you
+  choose to send (to schliewesystems.com, or your firm's own address).
 - Something that changes the pinned models or dependencies without the hash checks noticing.
 - A way for a web page, a document or a model's answer to make the tool do something it should not (prompt
   injection that reaches restore, a crafted .docx, a malicious zip).

@@ -29,6 +29,7 @@ else {
   cpSync(`${root}extension/offscreen.html`, `${out}/offscreen.html`);
 }
 for (const f of ['panel.html', 'schema.json']) cpSync(`${root}extension/${f}`, `${out}/${f}`);
+for (const f of ['LICENSE', 'THIRD_PARTY_LICENSES.txt']) cpSync(`${root}${f}`, `${out}/${f}`);
 
 // onnxruntime-web's WebAssembly (loaded from the extension itself, never a CDN)
 const ort = `${root}node_modules/onnxruntime-web/dist`;

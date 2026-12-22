@@ -10,8 +10,16 @@ acct 1234567890. Smith asked whether TCG can              acct [ACCOUNT_1]. [PER
 model Egret's Q3 revenue ($4.2M, up 3.1%).                model [ORG_1] Q3 revenue ($4.2M, up 3.1%).
 ```
 
-It runs in Node or a browser with no dependencies and no network. The one exception is optional: it can ask a local
-model (Ollama) you point it at, on your own machine or one you host, to find names the rules can't know.
+The rules engine runs in Node or a browser with no dependencies, and makes no network requests. These parts do use the
+network, each only when you use it:
+
+- `agent-obf models pull`, and the extension's model download, fetch pinned model files from Hugging Face. No text of
+  yours goes with the request.
+- `--model` sends the text to an Ollama server you name, on your own machine or one you host, to find names the rules
+  can't know.
+- Feedback you choose to send goes to the maker, scrubbed first and shown to you in full ([PRIVACY.md](PRIVACY.md)).
+- The gateway sends scrubbed requests on to the model provider you configure.
+- The Word add-in loads Microsoft's office.js, as every Office add-in must.
 
 ## Use it
 
@@ -125,10 +133,10 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
 **The local model in the browser:** the panel offers GLiNER-PII, the model the holdout measured, as an opt-in
 download: 197 MB, fetched once from Hugging Face at a pinned revision, checked against its SHA-256 and kept in the
 extension's private storage. It runs in the browser with onnxruntime-web (an offscreen page in Chrome, the background
-page in Firefox), so pasted text still goes nowhere. It catches what the rules miss in chat, such as lowercase names
+page in Firefox), so the check itself sends no text anywhere. It catches what the rules miss in chat, such as lowercase names
 ("greg at heartland said remy would call"). The first paste loads it (about 3 s), and later ones take about 0.2 s.
-If it fails, the paste is stopped rather than sent less checked. The extension's only network permission is that
-download (`connect-src` names huggingface.co and its CDN).
+If it fails, the paste is stopped rather than sent less checked. The extension itself may connect to two places only
+(`connect-src`): Hugging Face and its CDN, for that download, and schliewesystems.com, for feedback you choose to send.
 
 **Firefox:** `npm run build:firefox` makes `dist/extension-firefox/`. To try it, open `about:debugging`, choose This
 Firefox, then Load Temporary Add-on, and pick its `manifest.json`. The toolbar button opens a sidebar in place of
@@ -239,8 +247,10 @@ stock model's):
 | PrivacyBench (generated labels) | 8.2% → 3.4% | 98.1% → 99.5% | 7.6% → 7.4% |
 | TAB court cases | 6.3% → 4.7% | 97.3% → 98.2% | 7.4% → 6.1% |
 
-The PrivacyBench dev documents come from the same 15 personas it trained on, so that row is optimistic. The holdout
-has not been run on it yet; it is the honest judge.
+The PrivacyBench dev documents come from the same 15 personas it trained on, so that row is optimistic. The holdout is
+the honest judge. There (commit 698ad1e, stock → fine-tuned) the leak rate went from 7.7% to 6.0% on Gretel and from
+36.7% to 31.4% on PrivacyBench's pages, stayed at 4.7% on TAB, and was slightly worse on Nemotron-PII (2.0% → 2.3%) and
+PrivacyBench's messages (3.8% → 4.2%). It replaced no more ordinary text by mistake on any set.
 
 ### Candidate third detectors (opt-in)
 
@@ -356,22 +366,24 @@ records the hash of every file so a later run is known to test the same document
 
 The headline is the **leak rate**: the share of documents that still hold at least one direct identifier (a name,
 company, contact detail, account or ID number, address or credential) after scrubbing. Brackets are 95% Wilson
-intervals. On the holdout:
+intervals. On the holdout, last run on 2026-11-30 at commit 698ad1e:
 
-| Holdout | Documents | v1 rules | v2 rules + both local models | Direct identifiers removed (v2) | Ordinary text replaced by mistake (v2) |
+| Holdout | Documents | Leak rate, rules only | Leak rate, rules + both local models | Direct identifiers removed (with models) | Ordinary text replaced by mistake (with models) |
 |---|---|---|---|---|---|
-| Nemotron-PII forms, letters, records | 600 | 13.2% [10.7–16.1] | 2.0% [1.1–3.5] | 99.4% | 3.8% |
-| Gretel synthetic finance | 300 | 23.0% [18.6–28.1] | 11.7% [8.5–15.8] | 94.7% | 8.6% |
-| PrivacyBench email and Slack (human labels) | 600 | 51.7% [47.7–55.6] | 4.3% [3.0–6.3] | 97.3% | 2.8% |
-| PrivacyBench document pages (human labels) | 656 | 73.2% [69.7–76.4] | 38.9% [35.2–42.7] | 95.9% | 6.3% |
-| TAB court cases | 127 | 100% [97.1–100] | 5.5% [2.7–10.9] | 97.8% | 7.5% |
+| Nemotron-PII forms, letters, records | 600 | 11.8% [9.5–14.7] | 2.0% [1.1–3.5] | 99.4% | 3.9% |
+| Gretel synthetic finance | 300 | 18.0% [14.1–22.7] | 7.7% [5.2–11.2] | 95.8% | 8.8% |
+| PrivacyBench email and Slack (human labels) | 600 | 28.8% [25.4–32.6] | 3.8% [2.6–5.7] | 97.7% | 2.9% |
+| PrivacyBench document pages (human labels) | 656 | 70.7% [67.1–74.1] | 36.7% [33.1–40.5] | 96.2% | 6.7% |
+| TAB court cases | 127 | 7.1% [3.8–12.9] | 4.7% [2.2–9.9] | 98.0% | 7.6% |
 
-The v2 rules alone already bring TAB to 7.9%: case and file numbers after a label are now caught. Most of the rest
-comes from the two local models: lowercase names and nicknames in chat, and companies with no Inc or LLC. GLiNER's
-score cut-off (0.3) was chosen on the dev split, where lowering it from 0.5 roughly halved leaks for a few more
-words replaced by mistake; the holdout was then run once at that setting. (At 0.5 the holdout leak rates were 3.8%,
-14.0%, 16.3%, 56.1% and 5.5%; both runs are in the log.) Long document pages are still the weak spot. One page holds
-dozens of identifiers, so a single miss counts as a leak. The two models take about 0.4 seconds per document on a
+**Long document pages are the weak spot: more than a third still leak something.** One page holds dozens of
+identifiers, so a single miss counts as a leak. Changes made since that commit (names repeated in long documents,
+invoice fixes) have been measured on dev only.
+
+The two local models find what the rules can't: lowercase names and nicknames in chat, and companies with no Inc or
+LLC. GLiNER's score cut-off (0.3) was chosen on the dev split, where lowering it from 0.5 roughly halved leaks for a
+few more words replaced by mistake. The holdout has been run on the two models three times: at 0.5, at 0.3, and at 0.3
+again for the table above. The two models take about 0.4 seconds per document on a
 laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
 **Do placeholders survive a model?** `eval/survival.js` sends scrubbed dev documents to a local model with two
@@ -399,9 +411,11 @@ node eval/run.js --strict # the same with strict mode on
 
 MIT. The name lists in `data/names.json` come from the Social Security Administration's baby-name counts and the
 Census Bureau's 2000 surname list, both public domain. `src/name-words.js` is built by `scripts/build-name-words.mjs`
-from SCOWL's English word lists (Copyright 2000-2026 Kevin Atkinson, a permissive license reproduced in that file)
-and Wikidata's given names and companies (CC0). `src/nicknames.js` is built from Carlton Northern's nickname list
-(github.com/carltonnorthern/nicknames, Apache-2.0). The benchmark documents are not in this repo; `eval/fetch.py`
+from SCOWL's English word lists (Copyright 2000-2026 Kevin Atkinson, a permissive license) and Wikidata's given names
+and companies (CC0), and `src/common-words.js` from SCOWL too. `src/nicknames.js` is built from Carlton Northern's
+nickname list (github.com/carltonnorthern/nicknames, Apache-2.0), and `src/confusables.js` from Unicode's look-alike
+table (Unicode License v3). `THIRD_PARTY_LICENSES.txt` holds their license texts and those of the libraries the browser
+extension bundles, and every build carries it. The benchmark documents are not in this repo; `eval/fetch.py`
 downloads them under their own licenses: Nemotron-PII (NVIDIA, CC-BY-4.0), Gretel synthetic PII finance (Apache-2.0),
 TAB (Norwegian Computing Center and University of Oslo, MIT) and PrivacyBench (Tonic AI, CC-BY-4.0). The firms and people in the tests and examples are
 made up.

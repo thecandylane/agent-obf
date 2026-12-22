@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // agent-obf: scrub a document before an AI model sees it, and put the real values back into the answer.
-// Nothing leaves this machine except, if you ask for it, a request to the Ollama URL you give (--model).
+// Nothing leaves this machine unless you ask for it: text to the Ollama URL you give (--model), and a scrubbed note you
+// confirm (feedback). `models pull` downloads from Hugging Face and sends no text.
 import { readFileSync, writeFileSync, existsSync, statSync, lstatSync, readdirSync, mkdirSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';

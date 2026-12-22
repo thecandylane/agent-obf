@@ -256,7 +256,7 @@ Still to build in the evaluation:
 | Way out | Control |
 |---|---|
 | The model provider | the scrub, review and leak gate; policy can block |
-| The tool's own network | no network in the engine; the extension's and add-in's CSP allow no outside hosts but the chosen model API; the gateway allows only configured upstreams |
+| The tool's own network | no network in the engine; the extension's CSP allows only Hugging Face (the model download) and the feedback address, the add-in's only Microsoft's office.js and the feedback address; the gateway allows only configured upstreams |
 | The key | encrypted at rest, local, expiring, never in a document |
 | Audit and logs | no values, only counts, types and hashes of the policy |
 | Model weights or a dependency swapped | SHA-256 pinning, lockfiles, SBOM, signed releases |
@@ -269,7 +269,7 @@ Still to build in the evaluation:
 |---|---|---|
 | M0 | Evaluation: frozen splits, leak rate with Wilson intervals, entity split and merge scoring, baseline check | done; plus a placeholder-survival check against a local model (`eval/survival.js`) |
 | M1 | Stages, worker pool, fuse with evidence | the model detectors run in worker threads, and a daemon keeps them loaded between runs. The TypeScript port is dropped: Node runs this JavaScript as it is, and a port changes nothing a user sees. `tsc --checkJs` can add type checking if contributors want it |
-| M2 | Model detectors, entity resolution | done for privacy-filter and GLiNER-PII (base), with the holdout run (README). GLiNER's score cut-off (0.3) chosen on dev, then the holdout run once at it |
+| M2 | Model detectors, entity resolution | done for privacy-filter and GLiNER-PII (base), with the holdout run (README). GLiNER's score cut-off (0.3) chosen on dev, then checked on the holdout |
 | M3 | Review UI, daemon, MCP server, agent hook | done |
 | M4 | Browser extension and Word add-in | Chrome/Edge and Firefox builds, with GLiNER-PII in the browser as an opt-in download; Word add-in with HTTPS serving for sideloading. Tested in Chromium and against an office.js stand-in; real Word, automated Firefox and store submissions are open |
 | M5 | Gateway, Helm chart | done, with the review policy: held requests, a review page behind an OIDC proxy or a token, and decisions that grow the firm's word list |
