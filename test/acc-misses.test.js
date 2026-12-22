@@ -5,7 +5,13 @@ import assert from 'node:assert/strict';
 import { scrub } from '../src/node.js';
 import { fieldOf } from '../src/patterns.js';
 
-const fast = (t, ms = 3000) => { const t0 = Date.now(); scrub(t); assert.ok(Date.now() - t0 < ms, `${JSON.stringify(t.slice(0, 12))}… took ${Date.now() - t0} ms`); };
+// CPU time, not wall time: a busy or throttled machine slows the clock, not the work
+const fast = (t, ms = 3000) => {
+  const c0 = process.cpuUsage();
+  scrub(t);
+  const c = process.cpuUsage(c0), took = (c.user + c.system) / 1000;
+  assert.ok(took < ms, `${JSON.stringify(t.slice(0, 12))}… took ${took.toFixed(0)} ms of CPU`);
+};
 
 test('chat in lower case: a known first name that is not also a word, with a known surname after it', () => {
   for (const [t, gone] of [

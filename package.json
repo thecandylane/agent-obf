@@ -17,7 +17,7 @@
     "./names.json": "./data/names.json"
   },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test test/*.test.js",
     "build:web": "node scripts/build-web.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "test:browser": "sh test/browser/run.sh",
