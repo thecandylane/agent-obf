@@ -399,6 +399,24 @@ few more words replaced by mistake. The holdout has been run on the two models f
 0.3, the last for the table above. The two models take about half a second per document on a
 laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
+**Beside two other free tools**, on the 1,672 dev documents, scored by the same script (2026-12-22). Leak rate, lower is
+better; in brackets, ordinary text replaced by mistake:
+
+| Dev | agent-obf, rules + both models | Cloakroom 1.6.1 | Presidio 2.2.366, companies on |
+|---|---|---|---|
+| Nemotron-PII | 0.5% (3.8%) | 38.8% (0.3%) | 57.3% (2.5%) |
+| Gretel finance | 5.0% (9.7%) | 55.7% (3.1%) | 43.7% (10.2%) |
+| PrivacyBench email and Slack | 3.8% (3.1%) | 35.2% (0.3%) | 27.5% (5.8%) |
+| PrivacyBench long documents | 53.3% (8.6%) | 100% (1.8%) | 97.8% (10.5%) |
+| TAB court cases | 4.7% (7.4%) | 11.0% (0.0%) | 100% (8.3%) |
+
+Read it with care. agent-obf's rules were tuned on these documents and theirs were not; its holdout numbers above are the
+fairer ones to set beside theirs. Cloakroom does not aim to hide company names: counting no companies, SWIFT codes, IP
+addresses or coordinates, it leaks in 21.0%, 21.7%, 17.7%, 100% and 10.2% of these documents, and agent-obf in 0.5%,
+4.0%, 0.7%, 2.2% and 4.7%. It also replaces far less ordinary text by mistake than agent-obf does. Presidio ran with
+spaCy's en_core_web_lg and its organization finder, off by default, turned on; it has no address finder and is meant to
+be adapted to each use. Only these two tools were compared.
+
 **Do placeholders survive a model?** `eval/survival.js` sends scrubbed dev documents to a local model with two
 ordinary tasks (summarize it; write a reply), restores each answer, and counts anything left that still looks like
 a placeholder. With qwen3:8b on 46 documents (Nemotron-PII and PrivacyBench dev), every answer restored fully in
