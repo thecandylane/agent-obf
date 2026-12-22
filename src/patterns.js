@@ -3,6 +3,8 @@
 // letters, other scripts' digits, odd dashes and invisible characters don't hide a match; the span it reports is the
 // original's. A detector may name a `v` group: then only that part is replaced ("SSN: [SSN_1]").
 
+import { CORE_WORDS, COMMON_WORDS } from './common-words.js';
+
 export const CATEGORIES = {
   names: { label: 'People', on: true },
   orgs: { label: 'Organizations', on: true },
@@ -30,6 +32,7 @@ const STATE_NAMES = 'Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connect
 const STREET = 'street|st|avenue|ave|boulevard|blvd|road|rd|drive|dr|lane|ln|court|ct|way|highway|hwy|parkway|pkwy|place|pl|square|sq|squares|terrace|ter|circle|cir|trail|trl|loop|run|pike|row|alley|aly|plaza|plz|crossing|xing|expressway|expy|freeway|fwy|turnpike|tpke|causeway|cswy|commons|cove|cv|bend|point|pt|ridge|walk|path';
 const STREET_MORE = 'Annex|Arcade|Bayou|Beach|Bluffs?|Bottom|Branch|Bridge|Brooks?|Burgs?|Bypass|Camp|Canyon|Cape|Centers?|Circles|Cliffs?|Club|Corners?|Course|Courts|Coves|Creek|Crescent|Crest|Crossroads?|Curve|Dale|Dam|Divide|Drives|Estates?|Extensions?|Falls?|Ferry|Fields?|Flats?|Fords?|Forest|Forges?|Forks?|Fort|Gardens?|Gateway|Glens?|Greens?|Groves?|Harbors?|Haven|Heights|Hills?|Hollow|Inlet|Islands?|Isle|Junctions?|Keys?|Knolls?|Lakes?|Land|Landing|Lights?|Loaf|Locks?|Lodge|Mall|Manors?|Meadows?|Mews|Mills?|Mission|Motorway|Mount|Mountains?|Neck|Orchard|Oval|Overpass|Parks?|Parkways|Pass|Passage|Pines?|Plains?|Points|Ports?|Prairie|Radial|Ramp|Ranch|Rapids?|Rest|Ridges|River|Roads|Route|Rue|Shoals?|Shores?|Skyway|Springs?|Spurs?|Stravenue|Stream|Streets|Summit|Throughway|Trace|Track|Trafficway|Trailer|Tunnel|Underpass|Unions?|Valleys?|Viaduct|Views?|Villages?|Ville|Vista|Walks|Wall|Ways|Wells?';
 const UNIT = String.raw`(?:\s*,?\s*(?:suite|ste|apt|apartment|unit|bldg|building|floor|fl|room|rm|#)\.?\s*#?\s*[\p{L}\p{N}-]{1,8})?`;
+const JOINED_STREET = String.raw`\p{Lu}\p{Ll}{2,24}(?:stra(?:ß|ss)e|str\.|gasse|platz|allee|weg|damm|ufer|straat|steeg|laan|gracht|plein|dijk|kade|(?<!Note|Launch|Key|Touch|Think|Mouse|Track|Scratch|Foot|Heli)pad|gatan|gata|v[äa]gen|vej|veien|gade)(?![\p{L}\p{N}_])`;
 // Words that label a record number. The number after one is replaced whatever its shape.
 const ID_LABEL = String.raw`(?:account|acct|a\/c|policy|member|customer|client|employee|emp|staff|patient|mrn|medical record|case|claim|invoice|order|loan|mortgage|license|licence|dl|driver'?s license|passport|permit|badge|student|reference|ref|tracking|ticket|confirmation|booking|reservation|vin|serial|certificate|registration|routing|aba|rtn|swift|bic|sort code|iban|tax id|tin|itin|ein|npi|dea|medicare|medicaid|insurance|subscriber|group|plan|contract|file|matter|docket|record|id|identifier|identification)`;
 
@@ -107,6 +110,9 @@ export const DETECTORS = [
   // no length cap on the local part: a cap let a longer one hide the whole address, since the look-behind gives the
   // match no other place to start (and with it a run has one start, so the match stays linear)
   ['EMAIL', 'contact', R(String.raw`(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,24}${E}`)],
+  // the rest of what a local part may hold ("o'neil", "a$b"), and an address cut off after its host's name ("p.moss@collins.")
+  ['EMAIL', 'contact', R(String.raw`(?<![^\s<>"(),:;|\[\]])[^\s<>"(),:;|\[\]@]+@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,24}${E}`)],
+  ['EMAIL', 'contact', R(String.raw`(?<![\p{L}\p{N}._%+/@-])[\p{L}\p{N}._%+-]{2,}@(?!(?:latest|next|beta|alpha|canary|main|master|v\d)\b)\p{L}[\p{L}\p{N}-]{2,62}(?<!-)(?=\.?(?:[\s,;|)>]|$))(?!\s*\n\s*\.\p{L})`, 'i')],
   // an address spelled out: "maria at egret-energy dot example", "maria[at]egret-energy[dot]law". Any ending; a plain
   // " at " needs a local part that is not an ordinary word ("look at example.com" is not an address)
   ['EMAIL', 'contact', R(String.raw`${B}(?<local>[\p{L}\p{N}._%+-]{1,64})(?<at>\s*(?:\[at\]|\(at\)|\{at\}|<at>)\s*|\s+at\s+)(?:[\p{L}\p{N}-]+(?:\s*(?:\[dot\]|\(dot\)|\{dot\}|<dot>|\.)\s*|\s+dot\s+))+\p{L}{2,24}${E}`, 'i'),
@@ -155,7 +161,7 @@ export const DETECTORS = [
   ['ID', 'ids', R(String.raw`(?<![\p{L}\p{N}_$€£¥.,\/-])\d{2,6}(?:([ _\/-])\d{2,6})(?:\1\d{2,6}){1,4}(?![\p{L}\p{N}_%\/-]|[.,]\d)`), (m) => { const n = digits(m[0]).length; return n >= 9 && n <= 19; }],
   // case and file numbers with a slash, after a label, and the rest of a list: "application no. 40593/04",
   // "nos. 31706/10 and 33088/10", "file nos. 2004/351 and 2004/352"
-  ['ID', 'ids', R(String.raw`(?<=\b(?:nos?|numbers?|applications?|case|cases|file|files|docket|matter|ref|reference|claim)\.?\s[^\n]{0,48}?)(?<![\p{L}\p{N}/.-])\d{1,6}\/\d{2,4}(?![\p{L}\p{N}/-])`, 'i')],
+  ['ID', 'ids', R(String.raw`(?<=\b(?:nos?|numbers?|applications?|case|cases|file|files|docket|matter|ref|reference|claim)\.?\s[^\n]{0,48}?)(?<![\p{L}\p{N}/.-])\d{1,6}(?:[-–]\d{1,6})?\/\d{2,4}(?![\p{L}\p{N}/-])`, 'i')],
 
   // addresses and places
   ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?\s+(?:[NSEW]\.?\s+|(?:north|south|east|west)\s+)?(?:[\p{L}\p{N}][\p{L}\p{N}'.-]*\s+){0,4}(?:${STREET})\b\.?${UNIT}(?:\s*,?\s*(?:[\p{Lu}][\p{L}.'-]+\s?){1,3},?\s*(?:${STATES})\b\.?(?:\s+\d{5}(?:-\d{4})?)?)?`, 'i')],
@@ -171,12 +177,12 @@ export const DETECTORS = [
   // internal host names: they map a firm's network for whoever reads them
   ['DOMAIN', 'network', R(String.raw`(?<![\p{L}\p{N}@._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:internal|corp|local|lan|intranet|intra|private|home\.arpa)(?![\p{L}\p{N}_-]|\.[a-z])`, 'i')],
   ['IP', 'network', R(String.raw`(?<![\p{L}\p{N}_.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\p{L}\p{N}_]|\.\d)`)],
-  ['IP', 'network', R(String.raw`(?<![\p{L}\p{N}_:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\p{L}\p{N}_:])`, 'i'),
+  ['IP', 'network', R(String.raw`(?<![\p{L}\p{N}_:])(?:[0-9a-f]{0,4}:){2,8}[0-9a-f]{0,4}(?![\p{L}\p{N}_:])`, 'i'),
     (m) => /::|[a-f]/i.test(m[0]) && (m[0].match(/:/g) || []).length >= 2 && /[0-9a-f]{3}/i.test(m[0])],
   ['MAC', 'network', R(String.raw`(?<![\p{L}\p{N}_:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![\p{L}\p{N}_:-])`)],
 
   // dates
-  ['DOB', 'dob', R(String.raw`(?:born(?:\s+on)?|d\.?o\.?b\.?|date\s+of\s+birth|birth\s?date|birthday)\b(?:\W|\bis\b|\bwas\b|\bof\b){0,12}(?<v>${DATE})`, 'i')],
+  ['DOB', 'dob', R(String.raw`(?:born(?:\s+on)?|d\.?o\.?b\.?|date\s+of\s+birth|birth\s?date|birthday)\b(?:\W|\bis\b|\bwas\b|\bof\b){0,60}(?<v>${DATE}|\d{1,2}(?:st|nd|rd|th)?\s+${MONTH},?\s+['’]?\d{2}(?!\d)|${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+['’]?\d{2}(?!\d))`, 'i')],
   ['DATE', 'dates', R(String.raw`${B}${DATE}${E}`, 'i')],
   ['AGE', 'quasi', R(String.raw`(?:\b(?:age[sd]?|aged)\s*:?\s*(?<v>\d{1,3})\b|${B}(?<w>\d{1,3})[- ]years?[- ]old\b)`, 'i')],
 ];
@@ -185,11 +191,23 @@ export const DETECTORS = [
 DETECTORS.push(
   ['CARD', 'finance', R(String.raw`(?<![\p{L}\p{N}_-])(?:\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{4}(?:[ -]\d{3})?|\d{4}[ -]\d{6}[ -]\d{5})(?![\p{L}\p{N}_-])`)],
   ['CARD', 'finance', R(String.raw`(?:card|visa|mastercard|master card|amex|american express|discover|debit|credit)\b[^\n\d]{0,30}(?<v>(?:\d[ -]?){12,18}\d)${E}`, 'i')],
+  // a code that opens something: "892761 to unlock the booth"
+  ['SECRET', 'secrets', R(String.raw`(?<![\p{L}\p{N}_$€£.,/-])(?!(?:19|20)\d\d\b)\d{4,8}(?=\s+(?:to|will|should)\s+(?:unlock|disarm|get\s+in)\b)`, 'i')],
+  // a password shown in a sentence about passwords: all four kinds of character in one word
+  ['SECRET', 'secrets', R(String.raw`\b(?:pass(?:word|phrase|code)|pwd)s?\b[^\n]{0,160}?(?<![^\s"'\x60(])(?<v>(?=[^\s"'\x60]{0,40}[a-z])(?=[^\s"'\x60]{0,40}[A-Z])(?=[^\s"'\x60]{0,40}\d)(?=[^\s"'\x60]{0,40}[@#$%^&*!?])(?!https?:)[^\s"'\x60]{8,64})`, 'i')],
   // a long random-looking token: upper and lower case and digits mixed, 24 or more characters
   ['SECRET', 'secrets', R(String.raw`(?<![\p{L}\p{N}_-])(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}(?![\p{L}\p{N}_-])`),
     (m) => { const s = m[0]; const kinds = new Set(s); return kinds.size >= 14 && !/^[A-Z][a-z]+(?:[A-Z][a-z]+)+\d*$/.test(s); }],
   ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}\s+[NSEW]\.?\s+\d{1,5}\s+[NSEW]\.?(?:\s+[A-Z]?\d{1,5}[A-Z]?)?${E}`)],
   ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?\s+(?:[\p{L}][\p{L}'.-]*\s+){1,3}(?:av|ests|estates|gdns|gardens|hts|heights|mnr|manor|vlg|village|pt|pass|spur|stra(?:ss|ß)e|platz|weg)\b\.?${UNIT}`, 'i')],
+  // Latitude: 35.8823, Longitude: -85.7076 · lat 35.88 lng -85.70 · latlng: -24.5792 175.8312
+  ['COORD', 'address', R(String.raw`${B}lat(?:itude)?\b[\s:=*|"']{0,6}-?\d{1,3}(?:\.\d+)?°?\s*[NS]?[\s,;|/*"']{1,8}(?:and\s+)?lon(?:g(?:itude)?)?\b[\s:=*|"']{0,6}-?\d{1,3}(?:\.\d+)?(?:°?\s*[EW]${E})?`, 'i')],
+  ['COORD', 'address', R(String.raw`(?:lat[_ /-]?(?:lng|long?)|lat(?:itude)?|lng|long(?:itude)?|coord(?:inate)?s?|gps)\b[\s:=*|"'(]{1,8}(?<v>-?\d{1,3}\.\d{2,}°?(?:[\s,;/]{1,3}-?\d{1,3}\.\d{2,}°?)?)`, 'i')],
+  // a street name written as one word, as in Germany, the Netherlands and Scandinavia: 5 Suzesteeg, Hauptstraße 12
+  ['ADDRESS', 'address', R(String.raw`${B}\d{1,5}(?:\/\d{1,4})?[A-Za-z]?[ \t]+${JOINED_STREET}${UNIT}`)],
+  ['ADDRESS', 'address', R(String.raw`${W}${JOINED_STREET}[ \t]+\d{1,5}(?:\/\d{1,4})?[a-z]?${E}`)],
+  // an address line of its own that ends in a direction: "115 Running W"
+  ['ADDRESS', 'address', R(String.raw`(?<=(?:^|\n)[ \t>]*)\d{1,6}[ \t]+(?:\p{Lu}\p{Ll}[\p{L}'.-]*[ \t]+){1,3}(?:[NSEW]|NE|NW|SE|SW)\.?(?=[ \t]*,?[ \t]*(?:\n|$))`)],
   ['COORD', 'address', R(String.raw`(?<![\p{N}.])-?\d{1,3}\.\d{3,}°?\s*[NS]?\s*,\s*-?\d{1,3}\.\d{3,}°?\s*[EW]?(?![\p{N}])`)],
 );
 
@@ -226,6 +244,14 @@ const CAPWORDS = new Set(`a an the this that these those our your his her their 
   total summary overview introduction conclusion background purpose scope objective objectives method methods methodology results
   findings recommendation recommendations analysis discussion appendix table figure section page date time name value details
   information data report statement policy account number type status level amount description comments remarks other none`.split(/\s+/));
+const HEADING = new Set(`act acts agent agents agreement applicant applicants administration affiliate annex appendices appendix article
+  articles bank board borrower branch buyer category certificate client clients committee company contract contractor
+  corporation council court courts customer department director division document employee employer exhibit form full fund
+  general government group guarantor health human hr human resources insurance insured international invoice issuer it judge law legal
+  lender lessee lessor licensee licensor management manager marketing member member's ministry national office officer operations order
+  organization parent part parties party plan police president product products program project purchaser recipient region regional
+  representative respondent sales schedule secretary seller sender service services shareholder shipper signature state states
+  subject subsidiary supplier support system systems team tenant terms the title trustee unit us usa user vendor`.split(/\s+/));
 // Lowercase words that follow "password" or "user name" in a sentence without being one
 const SPELLED_TLD = new Set('com org net edu gov io ai co us biz info me uk ca'.split(' ')); // a plain "x at y.tld" counts for these
 const COMMON = new Set(`is was for the and or to of in on at by with from as be been being are were will would should could can may
@@ -234,9 +260,32 @@ const COMMON = new Set(`is was for the and or to of in on at by with from as be 
   her its our my this that these those which who whom whose process successful successfully various configuration settings access
   login account accounts user users data information details record records file files system systems secure security strength
   strong weak length characters character format new old same different valid invalid correct incorrect verification authentication`.split(/\s+/));
+/** A word of headings, forms and contracts, never a name on its own: a find made only of these is not shown for review. */
+export const isHeadingWord = (w) => HEADING.has(w) || CAPWORDS.has(w);
 const realName = (v) => v.split(/\s+/).some((w) => !CAPWORDS.has(w.toLowerCase().replace(/[.'’-]+$/, '')) && !/^[A-Z]{2,4}$/.test(w));
 
 const ci = (src) => src.replace(/\\.|\[[^\]]*\]|[a-z]/g, (c) => (/^[a-z]$/.test(c) ? `[${c}${c.toUpperCase()}]` : c));
+// Defined terms, as contracts and court papers introduce a party: Cocodrie Holdings LLC (the "Borrower"), Maria Moss
+// (“the applicant”), Egret Energy, a Delaware corporation (the "Company"). The role says the words before it are a name.
+const PERSON_ROLE = 'applicant|claimant|plaintiff|defendant|petitioner|respondent|appellant|appellee|employee|executive|consultant|decedent|testator|patient|insured|grantor|grantee|affiant|deponent|witness';
+const FIRM_ROLE = 'company|corporation|partnership|firm|fund|bank|lender|borrower|guarantor|client|customer|vendor|supplier|contractor|subcontractor|service provider|provider|seller|buyer|purchaser|tenant|landlord|lessee|lessor|licensee|licensor|employer|issuer|trustee|insurer|agent|broker|distributor|manufacturer|franchisee|franchisor|sponsor|investor|holder|disclosing party|receiving party|parent|subsidiary|taxpayer|assignor|assignee|manager|advis[eo]r|party [ab12]';
+const PARTY = String.raw`(?<v>\p{Lu}[\p{L}\p{N}'’.&-]*(?:,?[ \t]+(?:\p{Lu}[\p{L}\p{N}'’.&-]*|&|and|of|de|la|van|von|der)){0,7}[\p{L}\p{N}.])`;
+const NOT_PARTY = /^(?:the\s+)?(?:(?:agreement|contract|act|convention|board|committee|court|government|state|federal|republic|kingdom|commission)\b|.*\b(?:agreement|act|government|commission|convention|plan|date|services?|department)$)/i;
+// not a place, a heading or one ordinary word (Regional, Mortgage)
+const isParty = (m) => {
+  const v = m.groups.v, ws = v.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1);
+  return !NOT_PARTY.test(v) && !PLACE_NAME.test(v) && realName(v) && !ws.every((w) => isHeadingWord(w)) && !(ws.length === 1 && WORD_LIST().has(ws[0]));
+};
+let wordList = null;
+const WORD_LIST = () => (wordList ??= new Set([...CORE_WORDS.split(' '), ...COMMON_WORDS.split(' ')]));
+const PLACE_NAME = new RegExp(`^(?:the )?(?:(?:state|province|city|county|commonwealth|kingdom|republic) of .*|${STATE_NAMES}|england(?: and wales)?|wales|scotland|ireland|northern ireland|united (?:states(?: of america)?|kingdom)|canada|ontario|quebec|alberta|british columbia|australia|germany|france|spain|italy|india|china|japan|singapore|hong kong|netherlands|switzerland|luxembourg|bermuda|cayman islands)$`, 'i');
+for (const [type, category, roles] of [['PERSON', 'names', PERSON_ROLE], ['ORG', 'orgs', FIRM_ROLE]]) {
+  const term = String.raw`\((?:hereinafter[ \t]+)?(?:referred to as[ \t]+)?(?:the[ \t]+)?["“'‘](?:[Tt]he[ \t]+)?(?:${ci(roles)})["”'’]`;
+  DETECTORS.push([type, category, R(String.raw`${W}${PARTY},?[ \t]*(?=${term})`), isParty],
+    [type, category, R(String.raw`${W}${PARTY},[ \t]+(?=an?[ \t](?:[\p{L}.-]+[ \t]){0,5}(?:corporation|company|partnership|firm|bank|trust|association|cooperative|individual|resident|citizen|national|entity|subsidiary|LLC|L\.L\.C|limited)\b[^()\n]{0,200}${term})`), isParty]);
+}
+DETECTORS.push(['PERSON', 'names', R(String.raw`\b(?:[Gg]oes by|[Nn]icknamed|[Pp]refers to be called|[Cc]all me)[ \t]+["“'‘]?(?<v>\p{Lu}\p{Ll}+)${E}`)]);
+
 for (const [type, category, kind, label] of FIELDS) {
   const v = kind === 'line' ? String.raw`(?![\[(<{])[^\n|*]*[\p{L}\p{N}][^\n|*]*?` : `(?:${FIELD_VALUE[kind]})`;
   // a name's value must be capitalized, so its label is made case-insensitive by hand and the regex isn't
@@ -253,7 +302,7 @@ for (const [type, category, kind, label] of FIELDS) {
   // a token in a sentence must look like a value, not a word: a digit, a symbol, mixed case, or . _ - inside it
   const valueLike = (m) => /[\d\W_]|[a-z][A-Z]|^[A-Z][a-z]+[A-Z]/.test(m.groups.v);
   // "the password used for this test was F9$gKp2LmWx!5": the label, a few words, then is / was / : and the value
-  if (kind === 'token' || kind === 'digits') DETECTORS.push([type, category, R(String.raw`${B}(?:${prose})\b[^\n.]{0,40}?\b(?:is|was|are|were|reads|:|=)\s+[*"'\x60]?(?<v>${FIELD_VALUE[kind]})`, flags),
+  if (kind === 'token' || kind === 'digits') DETECTORS.push([type, category, R(String.raw`${B}(?:${prose})\b[^\n.]{0,${kind === 'digits' ? 90 : 40}}?\b(?:is|was|are|were|reads|:|=)\s+[*"'\x60]?(?<v>${FIELD_VALUE[kind]})`, flags),
     kind === 'token' ? (m) => valueLike(m) || !COMMON.has(m.groups.v.toLowerCase()) : undefined]);
   if (kind !== 'line') DETECTORS.push([type, category, R(String.raw`${B}(?:${prose})(?:\s+(?:is|was|of|for|this|that|the|card|account|number|no\.?|code|value|#|id|used|being|to|=|:)){0,6}(?:[\s:=,*"'\x60]|\bto\b|\bas\b){1,6}(?<v>${FIELD_VALUE[kind]})`, flags),
     named ? (m) => realName(m.groups.v) : kind === 'token' ? (m) => valueLike(m) || !COMMON.has(m.groups.v.toLowerCase()) : undefined]);

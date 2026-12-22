@@ -96,6 +96,7 @@ export function pieces(text, size = 8000, overlap = 300) {
 
 export async function loadDetector(name, { dir = modelsDir(), minScore } = {}) {
   const spec = MODELS[name];
+  const maybeScore = minScore === undefined ? spec?.maybeScore : undefined; // an evaluation that sets the cut-off gets that cut-off
   minScore ??= spec?.minScore ?? 0.5;
   if (!spec) throw new Error(`unknown model detector ${name}; known: ${Object.keys(MODELS).join(', ')}`);
   if (spec.kind === 'asr') throw new Error(`${name} turns speech into text; it is not a detector`);
@@ -112,9 +113,9 @@ export async function loadDetector(name, { dir = modelsDir(), minScore } = {}) {
     const loadGliner = spec.kind === 'gliner' ? (await import('./gliner.js')).loadGliner : (await import('./gliner-token.js')).loadGlinerToken;
     const find = await loadGliner(`${dir}/${spec.repo}`);
     const labels = Object.keys(spec.types);
-    return async (text) => (await find(text, labels, minScore))
+    return async (text) => (await find(text, labels, maybeScore ?? minScore))
       .filter((e) => e.text.trim().length >= 2)
-      .map((e) => ({ text: e.text.trim(), type: spec.types[e.label], score: e.score, detector: name }));
+      .map((e) => ({ text: e.text.trim(), type: spec.types[e.label], score: e.score, detector: name, ...(e.score < minScore ? { maybe: true } : {}) }));
   }
   const { pipeline, env } = await import('@huggingface/transformers');
   Object.assign(env, { allowRemoteModels: false, allowLocalModels: true, localModelPath: `${dir}/`, useFSCache: false });

@@ -304,7 +304,7 @@ const r = scrub(text, { terms, categories, found, keep: opts.keep, strict: !!opt
 const summary = Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ') || 'nothing';
 const lines = [`replaced: ${summary}`];
 if (r.gate.length) lines.push(`the leak check found ${r.gate.length} more mention(s) and replaced them`);
-if (r.residual.length) lines.push(`still looks identifying (left in; check it): ${r.residual.slice(0, 10).map((x) => JSON.stringify(x.text)).join(', ')}`);
+if (r.residual.length) lines.push(`still looks identifying (left in; check it): ${r.residual.slice(0, 25).map((x) => JSON.stringify(x.text)).join(', ')}${r.residual.length > 25 ? ` and ${r.residual.length - 25} more` : ''}`);
 for (const n of notes) lines.push(`note: ${n}`);
 
 if (opts.redact) {

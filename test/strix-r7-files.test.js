@@ -63,11 +63,11 @@ test('r7 #10 a found value in another case, width or spacing refuses the Word co
     await assert.rejects(scrubDocx(bytes, r), /still held/, label);
   }
   // an ordinary document still gives a copy: styles, fonts and a theme hold no value
-  const bytes = await docx('Matter for Teche Partners. Contact Dr. Maria Thibodeaux, 337-555-0142, on 2024-03-14 (v2.3.1, AT&amp;T).', [
+  const bytes = await docx('Matter for Teche Partners. Contact Dr. Maria Thibodeaux, 337-555-0142, on 2024-03-14 (v2.3.1, R&amp;D).', [
     styles('heading 1'), ['word/fontTable.xml', `<w:fonts ${W}><w:font w:name="Times New Roman"/><w:font w:name="Calibri"/></w:fonts>`],
     ['word/theme/theme1.xml', '<a:theme xmlns:a="a" name="Office Theme"/>']]);
   const out = await scrubDocx(bytes, scrub((await extract(bytes, 'a.docx')).text, { terms }));
-  assert.match((await extract(out, 'copy.docx')).text, /\[PRIVATE_1\]\. Contact \[PERSON_1\], \[PHONE_1\], on 2024-03-14 \(v2\.3\.1, AT&T\)/);
+  assert.match((await extract(out, 'copy.docx')).text, /\[PRIVATE_1\]\. Contact \[PERSON_1\], \[PHONE_1\], on 2024-03-14 \(v2\.3\.1, R&D\)/);
 });
 
 // Not a Strix finding: Firefox's built-in data consent. The extension collects nothing by default; the feedback a

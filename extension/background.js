@@ -79,7 +79,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return reply({ held: true, weak: weak.length });
       }
       await chrome.storage.session.set({ [keyOf(tabId)]: { session: r.session, key: r.key, at: Date.now() } });
-      return reply({ text: r.text, counts: r.counts, weak: weak.length });
+      return reply({ text: r.text, counts: r.counts, weak: weak.length, check: r.residual.map((x) => x.text) });
     }
     if (msg.type === 'restore') {
       const prev = await sessionOf(tabId);

@@ -9,6 +9,7 @@ In the engine, so in every build:
   Changed: only formal names with nicknames shorter than them are kept, regrouped as one entry a name.
 - src/common-words.js and src/name-words.js: built from SCOWL's English word lists by Kevin Atkinson [2].
 - src/confusables.js: built from Unicode's confusables.txt. Copyright 1991-2026 Unicode, Inc. Unicode License v3 [3].
+- src/companies.js: well-known companies from Wikidata (CC0 1.0).
 - src/name-words.js also uses given names and companies from Wikidata (CC0 1.0), and data/names.json is built from the
   Social Security Administration's baby names and the Census Bureau's surnames (public domain).
 

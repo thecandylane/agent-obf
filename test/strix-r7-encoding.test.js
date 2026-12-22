@@ -63,7 +63,7 @@ test('r7 #11 an escape inside an escape is read as the value it stands for', () 
   for (let k = 0; k < 7; k++) deep = pct(deep);
   assert.ok(!scrub(`archive: ${deep} end`).text.includes(deep.slice(0, 60)));
   // escapes that hold no value stay as written
-  for (const t of ['sales grew 50% in Q1 and 100%25 or 50%2B', 'path a%2520b%252Fc q=%257B%2522x%2522%257D', 'AT&amp;amp;T and AT&amp;T', '&amp;lt;div&amp;gt; &#169;']) {
+  for (const t of ['sales grew 50% in Q1 and 100%25 or 50%2B', 'path a%2520b%252Fc q=%257B%2522x%2522%257D', 'R&amp;amp;D and R&amp;D', '&amp;lt;div&amp;gt; &#169;']) {
     assert.equal(scrub(t).text, t);
   }
 });

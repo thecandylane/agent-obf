@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { wilson, scoreDoc, summarize } from '../eval/score.js';
+import { wilson, scoreDoc, summarize, isDepartment } from '../eval/score.js';
 
 test('wilson interval', () => {
   const [lo, hi] = wilson(84, 100);
@@ -37,4 +37,9 @@ test('a value the leak gate removed from the output counts as removed', () => {
   const row = { id: 'd', text: 'Call Zed now', spans: [{ start: 5, end: 8, label: 'name', tier: 'direct', entity: null }] };
   const d = scoreDoc(row, { text: 'Call [PERSON_1] now', spans: [] });
   assert.equal(d.directRemoved, 1);
+});
+
+test('a department any firm may have is told from a team that points to one client', () => {
+  for (const v of ['Legal', 'the HR team', 'Finance & Accounting', 'Legal & Regulatory', 'Supply Chain', 'R&D']) assert.ok(isDepartment(v), v);
+  for (const v of ['737 Supply Chain', 'Artist Relations', 'Fabric Care', 'Acme Legal', 'Simple Truth', '', 'On']) assert.ok(!isDepartment(v), v);
 });

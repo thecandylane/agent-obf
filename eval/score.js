@@ -90,3 +90,18 @@ export function summarize(docs) {
   const { links, ...rest } = t;
   return { ...rest, consistency: consistency(links) };
 }
+
+// A department any firm may have (Legal, the HR team, Finance & Accounting): it points to nobody, and an answer about the
+// document needs it, so the report also gives the leak rate without these. The words were fixed on 2026-12-22, before the
+// holdout run that first used them, and only words found in every industry are in: "Artist Relations", "737 Supply
+// Chain" and "Fabric Care" still count as leaks.
+const DEPARTMENT = new Set(`legal regulatory counsel compliance finance financial accounting accounts payable receivable treasury tax audit risk
+  hr human resources people talent recruiting payroll benefits operations ops it technology engineering security facilities
+  sales marketing communications pr public investor customer client support service services success product design data
+  analytics research development r d strategy procurement purchasing supply chain logistics quality safety training
+  administration admin executive leadership management board committee corporate business planning internal external
+  team teams department dept group office function unit desk`.split(/\s+/));
+export const isDepartment = (value) => {
+  const ws = value.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !/^(?:the|and|of|for|our|s)$/.test(w));
+  return ws.length > 0 && ws.every((w) => DEPARTMENT.has(w));
+};

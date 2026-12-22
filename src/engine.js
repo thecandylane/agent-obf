@@ -6,6 +6,7 @@
 import { fold, deepFold, span, key, digitFold } from './fold.js';
 import { CATEGORIES, detectPatterns } from './patterns.js';
 import { detectNames, detectHandles, detectStrict, nameParts, isNamePart, isOrdinaryWord, beforePlace } from './names.js';
+import { isHeadingWord } from './patterns.js';
 import { termMatcher, parseTermList } from './terms.js';
 import { detectStructured, transcriptSpeakers } from './structure.js';
 import { NICKNAMES } from './nicknames.js';
@@ -29,6 +30,15 @@ const ROLE = /^(?:C[A-Z]O|[A-Z]{0,2}VP|CPA|ESQ|PHD|MBA)$/;
 // (RJ for Raymond James), and a model's find is never dropped for being short.
 const NOT_NAME = new Set('ACH APR ATM EIN EOD ETA FAQ FYI IRS ITIN KPI LLC LLP NDA PDF PIN ROI SOW SSN USD VAT'.split(' '));
 const acronymAsName = (x) => typeOf(x.type) === 'PERSON' && (NOT_NAME.has(x.text.trim()) || ROLE.test(x.text.trim()));
+// an unsure find worth a person's look: capitalized words that are not all headings and roles (Agreement, The Agent), or
+// one word in lower case that is no English word
+const MONTHS = /\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b/i;
+const mayBeName = (type, t) => {
+  if ((type !== 'PERSON' && type !== 'ORG') || t.length < 2 || !/^(?:\p{L}|\d{2,4} \p{Lu}\p{Ll}+(?! \d))/u.test(t) || MONTHS.test(t) || /[\n|{}[\]<>]/.test(t)) return false;
+  const ws = t.split(/[^\p{L}\p{N}&'’.]+/u).filter(Boolean);
+  if (ws.some((w) => w.length > 3 && !/^\p{Lu}/u.test(w))) return ws.length === 1 && !isOrdinaryWord(t.toLowerCase());
+  return ws.some((w) => /^\p{Lu}/u.test(w)) && !ws.every((w) => isHeadingWord(w.toLowerCase()) || acronymAsName({ type: 'PERSON', text: w }));
+};
 const typeOf = (t) => String(t || 'PRIVATE').toUpperCase().replace(/[^A-Z_]/g, '') || 'PRIVATE';
 const digitsOf = (s) => s.replace(/[^0-9]/g, '');
 
@@ -359,7 +369,8 @@ const snapshot = (st, at) => {
  * Scrub a text. Options:
  *   categories: { names: true, dates: false, ... } over CATEGORIES' defaults
  *   terms: the user's own words, as text (one a line, "= TYPE" optional) or [{ word, type }]
- *   found: more values to replace, [{ text, type }] (a local model's findings, llm.js)
+ *   found: more values to replace, [{ text, type }] (a local model's findings, llm.js); one marked `maybe` is not
+ *     replaced, only listed in `residual` when it is still in the result
  *   keep: canonical keys or exact values the user chose to leave in
  *   session: the `session` a previous scrub returned, so placeholders stay the same across a session's documents
  *   spansOnly: only find the values; returns { spans } and leaves the session as it was
@@ -450,7 +461,7 @@ export function scrub(text, opts = {}) {
     ...(on.names ? termMatcher(transcriptSpeakers(text).map((word) => ({ word, type: 'PERSON', source: 'speaker', category: 'names' })), fold)(f, span) : []),
     // a session's earlier documents: the same person or company keeps the same placeholder in every file
     ...st.names(f, span),
-    ...termMatcher((opts.found ?? []).filter((x) => x?.text && x.text.trim().length >= 2 && !acronymAsName(x))
+    ...termMatcher((opts.found ?? []).filter((x) => x?.text && !x.maybe && x.text.trim().length >= 2 && !acronymAsName(x))
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
     ...encodedSpans(text, opts),
     // escapes nested deeper than deepFold reads: not read, hidden
@@ -513,6 +524,17 @@ export function scrub(text, opts = {}) {
   const residual = merge([...detectPatterns(fb, on, span), ...detectNames(fb, on, span)])
     .map((s) => ({ type: s.type, text: blank.slice(s.start, s.end) }))
     .filter((r) => r.text.trim() && !keep.has(r.text));
+  // and what a model took for a name without being sure
+  const listed = new Set(residual.map((r) => r.text.toLowerCase()));
+  for (const x of opts.found ?? []) {
+    if (!x?.maybe) continue;
+    // whole, or the part of it that is still there ("737 Supply Chain, [ORG_1]")
+    for (const t of blank.includes(x.text.trim()) ? [x.text.trim()] : x.text.split(/\s*[,;:()\u2013\u2014]\s*/)) {
+      if (!mayBeName(x.type, t) || listed.has(t.toLowerCase()) || keep.has(t) || !blank.includes(t)) continue;
+      listed.add(t.toLowerCase());
+      residual.push({ type: typeOf(x.type), text: t });
+    }
+  }
 
   const counts = {};
   for (const id of new Set(spans.map((s) => s.id))) { const t = st.byId.get(id).type; counts[t] = (counts[t] ?? 0) + 1; }

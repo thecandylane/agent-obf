@@ -6,6 +6,7 @@
 
 import { CORE_WORDS, COMMON_WORDS } from './common-words.js';
 import { NAME_WORDS, MORE_FIRST, ORG_ENDS } from './name-words.js';
+import { COMPANIES } from './companies.js';
 
 let LISTS = null;
 /** Give the name lists: { first: [...], last: [...] } (data/names.json). Node loads them itself; a browser passes them in. */
@@ -317,8 +318,43 @@ export function detectNames(f, on, spanOf) {
       const [start, end] = spanOf(f, m.index, m.index + m[0].length);
       out.push({ start, end, type: 'ORG', category: 'orgs', source: 'camel' });
     }
+    for (const [a, b] of knownCompanies(f.folded)) {
+      const [start, end] = spanOf(f, a, b);
+      out.push({ start, end, type: 'ORG', category: 'orgs', source: 'company' });
+    }
   }
   return out;
+}
+
+// Well-known companies (companies.js) by their first word, longest name first, so each place in a text is one lookup
+let KNOWN_COS = null;
+function companyIndex() {
+  const index = new Map();
+  const ordinary = (w) => w.length < 3 || isOrdinaryWord(w) || LISTS.first.has(w) || LISTS.last.has(w);
+  for (const line of COMPANIES.split('\n')) for (const name of new Set([line, line.normalize('NFKD').replace(/\p{M}/gu, '')])) {
+    const lower = name.toLowerCase(), first = /^[\p{L}\p{N}]+/u.exec(lower)[0];
+    if (PRODUCTS.has(lower)) continue;
+    // written in lower case in chat (deere, coca-cola): only a name that can't be ordinary words
+    const anyCase = !/^(?:intel|workday)$/.test(lower) && lower.length >= 5 && lower.split(/[^\p{L}\p{N}]+/u).some((w) => w.length >= 4 && !ordinary(w));
+    if (!index.has(first)) index.set(first, []);
+    index.get(first).push({ name, lower, anyCase });
+  }
+  for (const l of index.values()) l.sort((a, b) => b.name.length - a.name.length);
+  return index;
+}
+function* knownCompanies(text) {
+  KNOWN_COS ??= companyIndex();
+  let done = 0;
+  for (const m of text.matchAll(/(?<![\p{L}\p{N}@._-])[\p{L}\p{N}]+/gu)) {
+    if (m.index < done) continue;
+    for (const c of KNOWN_COS.get(m[0].toLowerCase()) ?? []) {
+      const end = m.index + c.name.length, seen = text.slice(m.index, end);
+      const caps = seen === c.name || (c.name.length > 3 && seen === c.name.toUpperCase());
+      if (!(caps || (c.anyCase && seen.toLowerCase() === c.lower)) || /^(?:[\p{L}\p{N}@_]|\.[a-z])/u.test(text.slice(end, end + 2))) continue;
+      yield [m.index, done = end];
+      break;
+    }
+  }
 }
 
 // Strict mode's allow-list: ordinary English words (SCOWL, src/common-words.js) and the words the rules above know

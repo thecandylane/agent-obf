@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-01T00:14:20.695Z",
-  "commit": "a0274f7",
+  "date": "2026-12-22T08:09:55.373Z",
+  "commit": "39a1042-dirty",
   "split": "dev",
   "detectors": [
     "rules"
@@ -10,38 +10,50 @@
   "headline": {
     "gretel_fin_en_300": {
       "docs": 300,
-      "leakRate": 0.20333333333333334,
-      "directRemoved": 0.8910728910728911,
+      "leakRate": 0.17333333333333334,
+      "leakRateNoDept": 0.17,
+      "silentRate": 0.16333333333333333,
+      "flagsPerDoc": 0.32666666666666666,
+      "directRemoved": 0.9017199017199017,
       "quasiRemoved": 0.0072992700729927005,
-      "wrongCut": 0.07473769544098396,
+      "wrongCut": 0.07571116264543866,
       "split": 0,
       "merged": 0
     },
     "nemotron_us_600": {
       "docs": 600,
-      "leakRate": 0.105,
-      "directRemoved": 0.9672528805336568,
+      "leakRate": 0.08833333333333333,
+      "leakRateNoDept": 0.08833333333333333,
+      "silentRate": 0.085,
+      "flagsPerDoc": 0.08833333333333333,
+      "directRemoved": 0.9705882352941176,
       "quasiRemoved": 0.12032967032967033,
-      "wrongCut": 0.03230996991857541,
+      "wrongCut": 0.03245433975735367,
       "split": 0,
       "merged": 0
     },
     "privacybench_gen": {
       "docs": 645,
-      "leakRate": 0.289922480620155,
-      "directRemoved": 0.9440028579083684,
+      "leakRate": 0.2651162790697674,
+      "leakRateNoDept": 0.2651162790697674,
+      "silentRate": 0.26356589147286824,
+      "flagsPerDoc": 0.031007751937984496,
+      "directRemoved": 0.9507010806466017,
       "quasiRemoved": null,
-      "wrongCut": 0.049489891012585725,
-      "split": 131,
-      "merged": 46
+      "wrongCut": 0.04953342611752574,
+      "split": 132,
+      "merged": 47
     },
     "tab_dev": {
       "docs": 127,
-      "leakRate": 0.07874015748031496,
-      "directRemoved": 0.9657534246575342,
-      "quasiRemoved": 0.2554535880848503,
+      "leakRate": 0.05511811023622047,
+      "leakRateNoDept": 0.05511811023622047,
+      "silentRate": 0.05511811023622047,
+      "flagsPerDoc": 0.11023622047244094,
+      "directRemoved": 0.9771689497716894,
+      "quasiRemoved": 0.2557544757033248,
       "wrongCut": 0.023795298716021176,
-      "split": 6,
+      "split": 5,
       "merged": 4
     }
   }

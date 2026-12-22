@@ -60,7 +60,7 @@ test('r5 #9 \\u escapes read as the language reads them', () => {
 test('r5 #13 HTML names and quoted-printable bodies are read as the letters they stand for', async () => {
   hides('Client: Mar&iacute;a Thibodeaux, 337-555-0142', 'Thibodeaux');
   assert.equal(fold('&constructor;').folded, '&constructor;');
-  assert.equal(scrub('AT&amp;T and 100% sure').text, 'AT&amp;T and 100% sure');
+  assert.equal(scrub('R&amp;D and 100% sure').text, 'R&amp;D and 100% sure');
   const html = await extract(Buffer.from('<html><body><p>Client: Mar&iacute;a Thibodeaux &mdash; Cocodrie&nbsp;Holdings &constructor;</p></body></html>'), 'a.html');
   assert.equal(html.text, 'Client: Mar\u00eda Thibodeaux \u2014 Cocodrie\u00a0Holdings &constructor;\n');
   const eml = 'From: Teche Partners <office@egret-energy.example>\r\nContent-Type: text/plain; charset="utf-8"\r\n'

@@ -86,7 +86,9 @@ function guard(e, data) {
     if (!r || typeof r.text !== 'string') { toast('agent-obf could not scrub this paste, so nothing was pasted.', 'warn'); return; }
     insert(target, r.text, range);
     const n = Object.values(r.counts ?? {}).reduce((a, b) => a + b, 0);
-    if (n) toast(`agent-obf replaced ${n} value${n > 1 ? 's' : ''}${r.weak ? `, ${r.weak} flagged as a guess` : ''}. Open the panel to see the answer with the real names.`);
+    const check = r.check ?? [];
+    const left = check.length ? ` Left in, but may be a name: ${check.slice(0, 5).join(', ')}${check.length > 5 ? ` and ${check.length - 5} more` : ''}. Check before you send.` : '';
+    if (n || left) toast(`agent-obf replaced ${n} value${n > 1 ? 's' : ''}${r.weak ? `, ${r.weak} flagged as a guess` : ''}. Open the panel to see the answer with the real names.${left}`, left ? 'warn' : undefined);
   }, () => toast('agent-obf could not scrub this paste, so nothing was pasted.', 'warn'));
 }
 addEventListener('paste', (e) => guard(e, e.clipboardData), true);

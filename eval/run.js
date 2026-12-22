@@ -26,7 +26,7 @@ import { scrub, CATEGORIES } from '../src/node.js';
 import { findWithModel } from '../src/llm.js';
 import { createPool } from '../src/detect/pool.js';
 import { MODELS } from '../src/detect/registry.js';
-import { scoreDoc, summarize, wilson } from './score.js';
+import { scoreDoc, summarize, wilson, isDepartment } from './score.js';
 
 const here = new URL('.', import.meta.url).pathname;
 const args = process.argv.slice(2);
@@ -110,16 +110,21 @@ for (const file of files) {
         appendFileSync(`${cacheDir}/${name}.jsonl`, JSON.stringify(c) + '\n');
       } else found.push(...more.filter((f) => f.score >= cutOf(f.detector)));
     }
-    if (cacheDir) for (const name of detectors) found.push(...(cached[name].get(keyOf(row.text))?.found ?? []).filter((f) => f.score >= cutOf(name)));
+    if (cacheDir) for (const name of detectors) found.push(...(cached[name].get(keyOf(row.text))?.found ?? []).filter((f) => f.score >= (minScore ? cutOf(name) : MODELS[name]?.maybeScore ?? cutOf(name))).map((f) => (f.score < cutOf(name) ? { ...f, maybe: true } : f)));
     const r = scrub(row.text, { categories, found, strict });
     times.push(performance.now() - t0);
     const d = scoreDoc(row, r);
+    const told = r.residual.map((x) => x.text.toLowerCase());
+    d.flags = told.length;
+    const real = d.leaks.filter((m) => !(/^(?:org|company)/i.test(m.label) && isDepartment(m.value)));
+    d.leaked = real.length > 0;
+    d.silent = real.some((m) => { const v = m.value.toLowerCase(); return !told.some((x) => x.includes(v) || (x.length > 3 && v.includes(x))); });
     docs.push(d);
     if (showMisses) for (const m of d.leaks) if (showMisses === 'all' || showMisses === m.label) {
       misses.push(`${file} ${m.label}: ${JSON.stringify(m.value)}  …${JSON.stringify(row.text.slice(Math.max(0, m.at - 50), m.at + m.value.length + 50))}`);
     }
   }
-  results[file.replace(/\.jsonl$/, '')] = summarize(docs);
+  results[file.replace(/\.jsonl$/, '')] = { ...summarize(docs), leakedNoDept: docs.filter((d) => d.leaked).length, silentDocs: docs.filter((d) => d.silent).length, flags: docs.reduce((a, d) => a + d.flags, 0) };
 }
 await pool?.close();
 
@@ -137,6 +142,8 @@ for (const [name, t] of Object.entries(results)) {
     + `${pct(t.quasi ? t.quasiRemoved / t.quasi : 0)}%`.padStart(13) + `${pct(t.plain ? t.plainCut / t.plain : 0)}%`.padStart(16)
     + (c.entities ? `${c.split}/${c.entities} · ${c.merged}/${c.ids}` : '-').padStart(20));
 }
+console.log('\nwithout general departments (score.js)  leak rate                   of these, silent: no "check this" note   notes a document');
+for (const [name, t] of Object.entries(results)) console.log(name.padEnd(25) + String(t.docs).padStart(6) + '  ' + rate(t.leakedNoDept, t.docs).padEnd(28) + rate(t.silentDocs, t.docs).padEnd(40) + (t.flags / (t.docs || 1)).toFixed(1));
 if (only || files.length === 1) {
   for (const [name, t] of Object.entries(results)) {
     console.log(`\n${name}: label                       n   removed  partial`);
@@ -149,7 +156,7 @@ if (misses.length) console.log('\n' + misses.slice(0, +(process.env.MISSES ?? 80
 
 // --- what the run leaves behind -------------------------------------------------------------------------------
 const headline = Object.fromEntries(Object.entries(results).map(([k, t]) => [k, {
-  docs: t.docs, leakRate: t.leakedDocs / t.docs, directRemoved: t.directRemoved / t.direct,
+  docs: t.docs, leakRate: t.leakedDocs / t.docs, leakRateNoDept: t.leakedNoDept / t.docs, silentRate: t.silentDocs / t.docs, flagsPerDoc: t.flags / t.docs, directRemoved: t.directRemoved / t.direct,
   quasiRemoved: t.quasi ? t.quasiRemoved / t.quasi : null, wrongCut: t.plainCut / t.plain,
   split: t.consistency.split, merged: t.consistency.merged,
 }]));

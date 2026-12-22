@@ -60,7 +60,7 @@ test('#21 the leak check stays fast on many long numbers', () => {
 // second Strix run (range/strix_runs/gw-8787_6e4f)
 test('r2 #3 one encoded character is enough', () => {
   for (const t of ['mail maria&#64;egret-energy.example please', 'mail maria&commat;egret-energy.example', 'x maria%40egret-energy.example y']) assert.doesNotMatch(scrub(t).text, /egret/, t);
-  assert.equal(scrub('AT&amp;T and 100% sure').text, 'AT&amp;T and 100% sure');
+  assert.equal(scrub('R&amp;D and 100% sure').text, 'R&amp;D and 100% sure');
 });
 
 test('r2 #4 a spelled-out address under any ending', () => {
