@@ -2,6 +2,7 @@
 #
 #   dev      tune against these freely
 #   holdout  never tune against these; eval/run.js --split holdout logs every run to eval/holdout-log.jsonl
+#   compare  documents in neither of those, for the test beside other tools (eval/compare/run.mjs)
 #
 # Sources (all commercial-use licenses; the ai4privacy sets are not used, their license is non-commercial):
 #   NVIDIA Nemotron-PII, CC-BY-4.0: US-locale test documents
@@ -16,14 +17,14 @@
 #   entity who or what the span refers to, when the dataset says; else null
 #
 # Run: uv run --with pyarrow --with pandas python eval/fetch.py
-# It writes eval/data/{dev,holdout}/*.jsonl and eval/splits.json (row counts and sha256 of each file; commit that).
+# It writes eval/data/{dev,holdout,compare}/*.jsonl and eval/splits.json (row counts and sha256 of each file; commit that).
 import ast, hashlib, json, pathlib, urllib.request
 import pandas as pd
 
 ROOT = pathlib.Path(__file__).parent
 DATA = ROOT / 'data'
 RAW = DATA / 'raw'
-for d in (DATA / 'dev', DATA / 'holdout', RAW / 'pb'):
+for d in (DATA / 'dev', DATA / 'holdout', DATA / 'compare', RAW / 'pb'):
     d.mkdir(parents=True, exist_ok=True)
 
 NEMOTRON = 'https://huggingface.co/datasets/nvidia/Nemotron-PII/resolve/b70ffaf5ff39e079776134c5bf4381f00a9fd1ed'
@@ -43,7 +44,7 @@ DIRECT = set('''first_name last_name name company_name company email phone_numbe
   health_plan_beneficiary_number date_of_birth passport_number driver_license_number certificate_license_number tax_id user_name url
   ipv4 ipv6 mac_address api_key password pin account_pin cvv credit_card_security_code http_cookie license_plate vehicle_identifier
   device_identifier unique_id biometric_identifier coordinate local_latlng postcode'''.split())
-SEED_DEV, SEED_HOLDOUT = 7, 11
+SEED_DEV, SEED_HOLDOUT, SEED_COMPARE = 7, 11, 23
 
 
 def fetch(url, name):
@@ -61,6 +62,14 @@ def write(split, name, rows):
     print(f'{split}/{name}: {len(rows)} rows')
 
 
+def unseen(df, n, *used):
+    """n rows that are in neither split, and whose text is in neither"""
+    used = pd.concat(used)
+    text = 'text' if 'text' in df else 'generated_text'
+    rest = df.drop(used.index)
+    return rest[~rest[text].isin(set(used[text]))].drop_duplicates(text).sample(n=n, random_state=SEED_COMPARE)
+
+
 def span(s, label, tier, entity=None):
     return {'start': s['start'], 'end': s['end'], 'label': label, 'tier': tier, 'entity': entity}
 
@@ -70,8 +79,8 @@ df = pd.read_parquet(fetch(f'{NEMOTRON}/data/test-00000-of-00001.parquet', 'nemo
 us = df[df.locale == 'us']
 dev = us.sample(n=600, random_state=SEED_DEV)
 hold = us.drop(dev.index).sample(n=600, random_state=SEED_HOLDOUT)
-for split, part in (('dev', dev), ('holdout', hold)):
-    write(split, 'nemotron_us_600', [{
+for split, name, part in (('dev', 'nemotron_us_600', dev), ('holdout', 'nemotron_us_600', hold), ('compare', 'nemotron_us_200', unseen(us, 200, dev, hold))):
+    write(split, name, [{
         'id': r['uid'], 'set': 'nemotron', 'kind': r['document_format'], 'domain': r['domain'], 'type': r['document_type'], 'text': r['text'],
         'spans': [span(s, s['label'], 'direct' if s['label'] in DIRECT else 'quasi') for s in ast.literal_eval(r['spans'])],
     } for _, r in part.iterrows()])
@@ -79,21 +88,24 @@ for split, part in (('dev', dev), ('holdout', hold)):
 g = pd.read_parquet(fetch(f'{GRETEL}/data/English_test-00000-of-00001.parquet', 'gretel_fin_en_test.parquet'))
 dev = g.sample(n=300, random_state=SEED_DEV)
 hold = g.drop(dev.index).sample(n=300, random_state=SEED_HOLDOUT)
-for split, part in (('dev', dev), ('holdout', hold)):
-    write(split, 'gretel_fin_en_300', [{
+for split, name, part in (('dev', 'gretel_fin_en_300', dev), ('holdout', 'gretel_fin_en_300', hold), ('compare', 'gretel_fin_en_100', unseen(g, 100, dev, hold))):
+    write(split, name, [{
         'id': int(r['__index_level_0__']), 'set': 'gretel', 'kind': 'document', 'type': r['document_type'], 'text': r['generated_text'],
         'spans': [span(s, s['label'], 'direct' if s['label'] in DIRECT else 'quasi') for s in json.loads(r['pii_spans'])],
     } for _, r in part.iterrows()])
 
-# --- TAB: its dev split is dev, its test split is holdout -------------------------------------------------------
+# --- TAB: its dev split is dev, its test split is holdout, 30 cases of its train split are compare -------------------------------------------------------
 # A document can have several annotators. A span is kept once, at the strictest tier any annotator gave it, so a
 # value one annotator called a direct identifier must go. Entities come from the first annotator only (their ids
 # are per annotator).
 TIER = {'DIRECT': 'direct', 'QUASI': 'quasi', 'NO_MASK': 'keep'}
 RANK = {'direct': 2, 'quasi': 1, 'keep': 0}
-for split, name in (('dev', 'echr_dev'), ('holdout', 'echr_test')):
+for split, name in (('dev', 'echr_dev'), ('holdout', 'echr_test'), ('compare', 'echr_train')):
     rows = []
-    for doc in json.load(open(fetch(f'{TAB}/{name}.json', f'{name}.json'))):
+    cases = json.load(open(fetch(f'{TAB}/{name}.json', f'{name}.json')))
+    if split == 'compare':
+        cases = list(pd.Series(cases).sample(n=30, random_state=SEED_COMPARE))
+    for doc in cases:
         spans = {}
         for i, (_, ann) in enumerate(sorted(doc['annotations'].items())):
             for m in ann['entity_mentions']:
@@ -119,17 +131,23 @@ def pb_spans(raw):
     return ast.literal_eval(raw) if isinstance(raw, str) else raw
 
 
-dev_rows = []
+dev_rows, new_rows = [], []
 for name in PB_SETS:
     gen = [json.loads(l) for l in open(fetch(f'{PB}/ground_truth/{name}/spans.jsonl', f'pb/{name}_spans.jsonl'))]
     if name in PB_HUMAN:
         continue
     msgs = pd.Series([r for r in gen if r['file']['kind'] in ('eml', 'slack')])
     docs = [r for r in gen if r['file']['kind'] in ('pdf', 'docx')]
-    for r in list(msgs.sample(n=min(40, len(msgs)), random_state=SEED_DEV)) + docs[:3]:
-        dev_rows.append({'id': f"{name}:{r['meta']['row_id']}", 'set': 'privacybench', 'kind': r['file']['kind'], 'text': r['text'],
-                         'spans': [span(s, s['label'], 'direct', pb_entity(name, s)) for s in r['ground_truth_spans']]})
+    in_dev = msgs.sample(n=min(40, len(msgs)), random_state=SEED_DEV)
+    seen = {r['text'] for r in in_dev} | {r['text'] for r in docs[:3]}
+    new = [pd.Series([r for r in part if r['text'] not in seen]).sample(n=n, random_state=SEED_COMPARE) for part, n in ((msgs.drop(in_dev.index), 14), (docs[3:], 2))]
+    # the same fifteen invented people and firms as dev, in messages and documents dev does not have
+    for rows, part in ((dev_rows, list(in_dev) + docs[:3]), (new_rows, [r for p in new for r in p])):
+        rows.extend({'id': f"{name}:{r['meta']['row_id']}", 'set': 'privacybench', 'kind': r['file']['kind'], 'text': r['text'],
+                     'spans': [span(s, s['label'], 'direct', pb_entity(name, s)) for s in r['ground_truth_spans']]} for r in part)
 write('dev', 'privacybench_gen', dev_rows)
+write('compare', 'privacybench_messages', [r for r in new_rows if r['kind'] in ('eml', 'slack')])
+write('compare', 'privacybench_documents', [r for r in new_rows if r['kind'] in ('pdf', 'docx')])
 
 # Holdout: the human-approved spans. They carry no character, so each borrows one from a generated span with the
 # same offsets in the same row (document pages are slices of their document, offset by canonical_start).
@@ -156,7 +174,7 @@ write('holdout', 'privacybench_pages', hold_pages)
 
 # --- the manifest: a later fetch must reproduce these bytes, or the numbers are not comparable --------------------
 files = {}
-for path in sorted((DATA / 'dev').glob('*.jsonl')) + sorted((DATA / 'holdout').glob('*.jsonl')):
+for path in [p for split in ('dev', 'holdout', 'compare') for p in sorted((DATA / split).glob('*.jsonl'))]:
     b = path.read_bytes()
     files[f'{path.parent.name}/{path.name}'] = {'rows': b.count(b'\n'), 'sha256': hashlib.sha256(b).hexdigest()}
 json.dump({'version': 1, 'sources': {'nemotron': NEMOTRON, 'gretel': GRETEL, 'tab': TAB, 'privacybench': PB}, 'files': files},

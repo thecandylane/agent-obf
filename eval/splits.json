@@ -42,6 +42,26 @@
     "holdout/tab_test.jsonl": {
       "rows": 127,
       "sha256": "6a0a9a8ccf4d9ea8b1e0152993a9632b7250c5097e78b7c5bd84d3099a8d1493"
+    },
+    "compare/gretel_fin_en_100.jsonl": {
+      "rows": 100,
+      "sha256": "3c58538e13a210f9f220cae0cbe3a9ea672ba0f38ebc16a170ef89a936ac888e"
+    },
+    "compare/nemotron_us_200.jsonl": {
+      "rows": 200,
+      "sha256": "b1fa047e743f6317e99ba5ace04ce214bdb5f8817ee9176262cc1fabd5248ecc"
+    },
+    "compare/privacybench_documents.jsonl": {
+      "rows": 30,
+      "sha256": "c6bc1f0a5ab5326e20cf12b2b1cdca6a1a5a66fb429f5f2cbc2d8939ae8fc99b"
+    },
+    "compare/privacybench_messages.jsonl": {
+      "rows": 210,
+      "sha256": "278a09e2fc94d7876a85bcdeb4ee5acc37aa3e89725e9c567e8002e72fd435e0"
+    },
+    "compare/tab_train.jsonl": {
+      "rows": 30,
+      "sha256": "11c89bc3bfb5228bceeb8e32d38ae540b5ee585f83b5480076470882a266eb70"
     }
   }
 }

@@ -21,6 +21,7 @@
     "build:web": "node scripts/build-web.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "test:browser": "sh test/browser/run.sh",
+    "compare": "node eval/compare/run.mjs",
     "build:office": "node scripts/build-office.mjs",
     "serve:office": "node scripts/serve-office.mjs",
     "build:firefox": "node scripts/build-extension.mjs --firefox"
