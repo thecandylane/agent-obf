@@ -41,7 +41,6 @@ button { font: inherit; color: inherit; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .file { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; }
 .file b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.file small { color: var(--muted); font-family: var(--mono); font-size: 12px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 3px 10px; font-size: 13px; border: 1px solid var(--line); white-space: nowrap; }
 .pill.ok { background: var(--chip-bg); color: var(--chip-ink); border-color: var(--chip-line); }
 .pill.warn { background: var(--warn-bg); color: var(--warn-ink); border-color: var(--warn-line); }
@@ -56,7 +55,6 @@ label.policy { display: inline-flex; align-items: center; gap: 8px; font-size: 1
 label.policy select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 
 .intro { color: var(--muted); max-width: 72ch; margin: 18px 0 14px; font-size: 14px; }
-.intro kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--panel); }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
 @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 
@@ -83,25 +81,24 @@ label.policy select { font: inherit; color: var(--ink); background: var(--panel)
 .card h2 { font: 600 12px/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; }
 .card h2 span { font-family: var(--mono); letter-spacing: 0; }
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start; }
+.list:empty { display: none; }
+.list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline; }
 .list .orig { font-size: 14px; overflow-wrap: anywhere; }
-.list .meta { grid-column: 2; font-size: 12px; color: var(--muted); }
-.list .acts { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.list .meta { font: 12px/1.4 var(--mono); color: var(--muted); }
+.list .acts { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 .list input { margin: 3px 0 0; accent-color: var(--accent); width: 16px; height: 16px; }
 .mini { border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
 .mini.go { border-color: var(--chip-line); color: var(--chip-ink); background: var(--chip-bg); }
-.empty { color: var(--muted); font-size: 13px; margin: 0; }
 .note { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
 
 .desk { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
 @media (max-width: 900px) { .desk { grid-template-columns: minmax(0, 1fr); } }
-.desk h2 { font: 600 16px/1.3 var(--sans); margin: 0 0 4px; text-wrap: balance; }
+.desk h2 { font: 600 16px/1.3 var(--sans); margin: 0 0 10px; text-wrap: balance; }
 .load { background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; padding: 18px; margin: 18px 0; display: grid; gap: 10px; }
 .load.drag { border-color: var(--accent); background: var(--chip-bg); }
 .load textarea { min-height: 160px; }
 .load .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .load small { color: var(--muted); }
-.desk p.sub { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
 textarea { width: 100%; box-sizing: border-box; min-height: 230px; resize: vertical; font: 14px/1.6 var(--mono); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
 .out { background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-height: 230px; box-sizing: border-box; font: 16px/1.7 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; }
 .warnline { margin-top: 8px; font-size: 13px; color: var(--del); }
@@ -116,7 +113,7 @@ textarea { width: 100%; box-sizing: border-box; min-height: 230px; resize: verti
 </head>
 <body>
 <header class="bar"><div class="in">
-  <div class="file"><b id="fname">No document yet</b><small id="counts"></small></div>
+  <div class="file"><b id="fname">No document yet</b></div>
   <button id="open" class="btn">Open another</button>
   <label class="policy" for="policy">Firm policy
     <select id="policy"><option value="flag">Mask and flag</option><option value="block">Block until reviewed</option></select>
@@ -132,29 +129,28 @@ textarea { width: 100%; box-sizing: border-box; min-height: 230px; resize: verti
 
 <div class="wrap">
   <section id="load" class="load" aria-label="Open a document">
-    <div class="row"><b>Open a document or paste its text.</b> <small>It stays in this page: the page is not allowed to load or send anything.</small></div>
+    <div class="row"><b>Open a document or paste its text.</b> <small>It never leaves this page.</small></div>
     <div class="row"><input id="file" type="file" accept=".txt,.md,.csv,.json,.eml,.html,.htm,.docx,.xlsx,.pptx"><button id="sample" class="btn">Try the sample memo</button></div>
     <textarea id="paste" aria-label="Paste text" placeholder="…or paste text here" spellcheck="false"></textarea>
     <div class="row"><button id="go" class="btn primary">Review</button><small id="loadnote"></small></div>
   </section>
-  <p id="intro" class="intro" hidden>Hover a green bubble to see what it hides. Amber bubbles are guesses on thin evidence: confirm them or keep the original. Highlight any words that were missed to hide them everywhere.</p>
+  <p id="intro" class="intro" hidden>Copy what gets sent into your AI, then paste its answer at the bottom.</p>
   <div id="work" class="grid" hidden>
     <article class="sheet" aria-label="The document"><div id="doc" class="doc"></div></article>
     <aside class="rail">
-      <section class="card"><h2>Needs review <span id="n-review">0</span></h2><ul id="review" class="list"></ul></section>
+      <section id="review-card" class="card" hidden><h2>Needs review <span id="n-review">0</span></h2><ul id="review" class="list"></ul></section>
       <section id="check-card" class="card" hidden><h2>Check these <span id="n-check">0</span></h2>
-        <p class="note" style="margin:0 0 10px">Still in the text. Any of these may be a name, a brand or a project.</p><ul id="check" class="list"></ul></section>
-      <section class="card"><h2>Hidden <span id="n-hidden">0</span></h2><ul id="hidden" class="list"></ul>
-        <p class="note">Untick one to send the original. Every mention follows.</p></section>
+        <p class="note" style="margin:0 0 10px">Not hidden yet.</p><ul id="check" class="list"></ul></section>
+      <section class="card"><h2>Hidden <span id="n-hidden">0</span></h2><ul id="hidden" class="list"></ul></section>
       <section class="card"><h2>Your words <span id="n-words">0</span></h2><ul id="words" class="list"></ul>
-        <p class="note" id="words-note">Highlight text in the memo to add it. A firm's list carries client and project names across every document.</p></section>
+        <p class="note" id="words-note">Select text to add it.</p></section>
     </aside>
   </div>
 
   <section id="desk" class="desk" aria-label="Restore the answer" hidden>
-    <div><h2>The AI's answer</h2><p class="sub">Paste what came back. Mangled placeholders like <code>Person 2</code> still restore.</p>
-      <textarea id="answer" aria-label="The AI's answer" spellcheck="false"></textarea></div>
-    <div><h2>With the real names back</h2><p class="sub">Restored names are bubbled; hover to see the placeholder. Ids the key never issued are marked.</p>
+    <div><h2>The AI's answer</h2>
+      <textarea id="answer" aria-label="The AI's answer" placeholder="Paste it here" spellcheck="false"></textarea></div>
+    <div><h2>With the real names back</h2>
       <div id="restored" class="out" aria-live="polite"></div><div id="invented" class="warnline" hidden></div></div>
   </section>
 </div>
@@ -263,7 +259,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
       if (m.start < at) continue;
       doc.append(TEXT.slice(at, m.start));
       if (m.kind === 'maybe') {
-        const k = el('mark', 'maybe', m.text); k.dataset.check = m.check; k.title = 'Still in the text. Click to hide it or leave it in.'; doc.append(k);
+        const k = el('mark', 'maybe', m.text); k.dataset.check = m.check; k.title = 'Not hidden yet. Click to choose.'; doc.append(k);
       } else if (m.kind === 'kept') {
         const k = el('span', 'kept', m.text); k.dataset.keep = entityKeyOf(full, m.id); k.title = 'Sent as written. Click to hide it again.'; doc.append(k);
       } else if (st.view === 'redline') {
@@ -276,26 +272,26 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     const list = [...ents.values()];
     const review = list.filter((e) => e.weak);
     $('n-review').textContent = review.length;
-    $('review').replaceChildren(...(review.length ? review.map((e) => {
-      const li = el('li'); li.append(el('span', 'chip weak', e.id.replace('_', ' ')), el('span', 'orig', [...e.values][0]),
-        el('span', 'meta', `Found only by ${[...e.sources].filter((x) => x !== 'alias').map((x) => WHY[x] ?? x).join(', ')}.`));
+    $('review-card').hidden = !review.length;
+    $('review').replaceChildren(...review.map((e) => {
+      const li = el('li'); li.append(el('span', 'chip weak', e.id.replace('_', ' ')), el('span', 'orig', [...e.values][0]));
       const acts = el('span', 'acts');
       const ok = el('button', 'mini go', 'Confirm, hide it'); ok.onclick = () => { st.confirmed.add(e.key); run(); };
       const keep = el('button', 'mini', 'Keep original'); keep.onclick = () => { st.keep.add(e.key); run(); };
       acts.append(ok, keep); li.append(acts); return li;
-    }) : [el('p', 'empty', 'Nothing doubtful left.')]));
+    }));
 
     $('check-card').hidden = !checks.length;
     $('n-check').textContent = checks.length;
     $('check').replaceChildren(...checks.map((c, i) => {
-      const li = el('li'), at = c.at[0], near = (a, b) => TEXT.slice(Math.max(0, a), b).replace(/\s+/g, ' ');
+      const li = el('li');
       const word = el('button', 'orig go', c.text); word.type = 'button'; word.title = 'Show it in the document';
       word.onclick = () => {
         for (const n of document.querySelectorAll('#doc .here')) n.classList.remove('here');
         const n = document.querySelector(`#doc .maybe[data-check="${i}"]`);
         n?.classList.add('here'); n?.scrollIntoView({ block: 'center' });
       };
-      li.append(el('span', 'chip', c.type), word, el('span', 'meta', `${c.at.length} mention${c.at.length > 1 ? 's' : ''}: \u2026${near(at - 28, at)}${c.text}${near(at + c.text.length, at + c.text.length + 28)}\u2026`));
+      li.append(el('span', 'chip', c.type), word, el('span', 'meta', c.at.length > 1 ? `\u00d7${c.at.length}` : ''));
       const acts = el('span', 'acts'); acts.append(...checkButtons(c)); li.append(acts); return li;
     }));
 
@@ -308,22 +304,21 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
       cb.setAttribute('aria-label', `Hide ${fe.values[0]}`);
       cb.onchange = () => { cb.checked ? st.keep.delete(fe.key) : st.keep.add(fe.key); run(); };
       const lab = el('label', 'orig'); lab.htmlFor = cb.id; lab.textContent = fe.values.join(' \u00b7 ');
-      li.append(cb, lab, el('span', 'meta', kept ? 'sent as written' : `${now?.id ?? fe.id} \u00b7 ${KIND[fe.type] ?? fe.type.toLowerCase()}`));
+      cb.title = lab.title = 'Untick to send the original';
+      li.append(cb, lab, el('span', 'meta', kept ? 'sent as written' : now?.id ?? fe.id));
       return li;
     }));
 
     $('n-words').textContent = st.terms.length;
-    $('words').replaceChildren(...(st.terms.length ? st.terms.map((t, i) => {
+    $('words').replaceChildren(...st.terms.map((t, i) => {
       const li = el('li'); const x = el('button', 'mini', 'Remove'); x.onclick = () => { st.terms.splice(i, 1); run(); saveWords(); };
       li.append(el('span', 'chip', t.type), el('span', 'orig', t.word)); const a = el('span', 'acts'); a.append(x); li.append(a); return li;
-    }) : [el('p', 'empty', 'None yet.')]));
+    }));
 
-    const by = {}; for (const e of sent.entities) by[e.type] = (by[e.type] ?? 0) + 1;
-    $('counts').textContent = Object.entries(by).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(' \u00b7 ');
     const waiting = review.length + checks.length;
     const status = $('status'); status.replaceChildren(el('span', 'dot'));
     status.className = 'pill ' + (waiting ? 'warn' : 'ok');
-    status.append(waiting ? (st.policy === 'block' ? `${waiting} to review before sending` : [review.length && `${review.length} flagged, masked anyway`, checks.length && `${checks.length} left in, to check`].filter(Boolean).join('; ')) : 'Ready to send');
+    status.append(waiting ? (st.policy === 'block' ? `${waiting} to review before sending` : [review.length && `${review.length} to review`, checks.length && `${checks.length} to check`].filter(Boolean).join(' \u00b7 ')) : 'Ready to send');
     $('copy').disabled = st.policy === 'block' && waiting > 0;
     restoreAnswer();
   }
@@ -363,7 +358,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     const own = new Set(spans.flatMap((s) => s.sources));
     const weak = chip.classList.contains('weak');
     tip.replaceChildren(el('div', 'lbl', `${id} \u00b7 ${KIND[ent.type] ?? ent.type.toLowerCase()}`), el('div', 'val', ent.values.join(' \u00b7 ')),
-      el('p', 'ev', `Found by ${[...own].map((x) => WHY[x] ?? x).join('; ')}. ${spans.length} mention${spans.length > 1 ? 's' : ''} in this document.`));
+      el('p', 'ev', `Found by ${[...own].map((x) => WHY[x] ?? x).join('; ')}.`));
     const row = el('div', 'row');
     if (weak) { const ok = el('button', 'mini go', 'Confirm, hide it'); ok.onclick = () => { st.confirmed.add(key); hideTip(true); run(); }; row.append(ok); }
     const keep = el('button', 'mini', 'Keep original everywhere'); keep.onclick = () => { st.keep.add(key); hideTip(true); run(); };
@@ -372,8 +367,8 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   }
   function showCheck(c, node) {
     const row = el('div', 'row'); row.append(...checkButtons(c));
-    tip.replaceChildren(el('div', 'lbl', 'Still in the text'), el('div', 'val', c.text),
-      el('p', 'ev', `This may be ${{ PERSON: 'a person', ORG: 'a company, brand or project' }[c.type] ?? 'private'}. ${c.at.length} mention${c.at.length > 1 ? 's' : ''} in this document.`), row);
+    tip.replaceChildren(el('div', 'lbl', 'Not hidden yet'), el('div', 'val', c.text),
+      el('p', 'ev', `May be ${{ PERSON: 'a person', ORG: 'a company, brand or project' }[c.type] ?? 'private'}.`), row);
     pinned = true; place(tip, node.getBoundingClientRect());
   }
   function hideTip(force) { if (pinned && !force) return; tip.hidden = true; pinned = false; }
@@ -430,7 +425,8 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     TEXT = String(text).replace(/\r\n?/g, '\n'); NAME = name || 'Pasted text'; BYTES = null;
     st.terms = []; st.keep.clear(); st.confirmed.clear(); st.left.clear();
     $('fname').textContent = NAME;
-    for (const id of ['work', 'desk', 'intro']) $(id).hidden = false;
+    for (const id of ['work', 'desk']) $(id).hidden = false;
+    $('intro').hidden = !!parent; // inside another app, that app passes the text on
     $('load').hidden = true;
     $('answer').value = TEXT === SAMPLE ? ANSWER : '';
     run();
@@ -522,9 +518,9 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     let saving = Promise.resolve();
     saveWords = () => { saving = saving.then(async () => {
       const o = await put('words', st.terms, 'Your word was');
-      if (o) $('words-note').textContent = `Saved in ${GIVEN.termsName}, so your next document hides them too.${o.notSaved.length ? ` Hidden here only: ${o.notSaved.join(', ')}.` : ''}`;
+      if (o) $('words-note').textContent = `Saved in ${GIVEN.termsName}.${o.notSaved.length ? ` Hidden here only: ${o.notSaved.join(', ')}.` : ''}`;
     }); };
-    $('words-note').textContent = `Highlight text to add it. Words you hide are saved in ${GIVEN.termsName}${GIVEN.terms.length ? ` (${GIVEN.terms.length} there now)` : ''}, so your next document hides them too.`;
+    $('words-note').textContent = `Select text to add it to ${GIVEN.termsName}.`;
   })().catch((e) => { $('load').hidden = false; $('loadnote').textContent = `Could not load the document: ${e.message}`; });
   else if (params.get('sample') === '1') load(SAMPLE, SAMPLE_NAME);
   post({ type: 'agent-obf:ready' });
