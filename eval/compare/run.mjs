@@ -55,7 +55,7 @@ const docs = sets.flatMap((s) => s.rows);
 if (opt('--texts')) { writeFileSync(opt('--texts'), docs.map((r) => JSON.stringify({ key: r.key, text: r.text }) + '\n').join('')); console.log(`wrote ${docs.length} texts to ${opt('--texts')}`); process.exit(0); }
 
 // --- run the tools ---------------------------------------------------------------------------------------------
-const read = (path) => new Map(existsSync(path) ? readFileSync(path, 'utf8').split('\n').flatMap((l) => { try { const r = JSON.parse(l); return [[r.key, r.spans]]; } catch { return []; } }) : []);
+const read = (path) => new Map(existsSync(path) ? readFileSync(path, 'utf8').split('\n').flatMap((l) => { try { const r = JSON.parse(l); return [[r.doc ?? r.key, r.spans]]; } catch { return []; } }) : []);
 const saved = `${here}finds/`, fresh = `${here}out/`;
 const file = (dir, name) => `${dir}${name}.jsonl`;
 const running = args.includes('--run');
@@ -174,9 +174,10 @@ if (opt('--json')) writeFileSync(opt('--json'), JSON.stringify({ date: new Date(
 if (args.includes('--save')) {
   if (!running || limit < 1e9) { console.error('--save needs a full --run'); process.exit(2); }
   mkdirSync(saved, { recursive: true });
-  // offsets only, overlaps joined: which stretches of each document the tool hides
+  // offsets only, overlaps joined: which stretches of each document the tool hides (`doc`, not `key`: secret scanners
+  // take a hash named key for a credential)
   for (const n of asked) if (results[n]) {
     const finds = read(file(fresh, n));
-    writeFileSync(file(saved, n), docs.map((r) => JSON.stringify({ key: r.key, spans: mask(r.text, finds.get(r.key)).spans.map((x) => [x.start, x.end]) }) + '\n').join(''));
+    writeFileSync(file(saved, n), docs.map((r) => JSON.stringify({ doc: r.key, spans: mask(r.text, finds.get(r.key)).spans.map((x) => [x.start, x.end]) }) + '\n').join(''));
   }
 }

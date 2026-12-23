@@ -26,6 +26,40 @@ network, each only when you use it:
 - The gateway sends scrubbed requests on to the model provider you configure.
 - The Word add-in loads Microsoft's office.js, as every Office add-in must.
 
+## Beside other tools
+
+570 documents that no rule here was written on, run through each tool and scored by the same script. The numbers are the
+share of documents where a name, company, contact detail, account or ID number, address or credential **could still be
+read in full afterwards**. Lower is better.
+
+| | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents | Ordinary text hidden by mistake |
+|---|---|---|---|---|---|---|
+| **agent-obf**, rules + both models | 2.0% | 9.0% | 3.8% | 0.0% | 53.3% | 8.8% |
+| agent-obf, rules only | 11.5% | 19.0% | 30.0% | 0.0% | 73.3% | 5.6% |
+| OpenAI privacy-filter, alone | 62.0% | 58.0% | 43.3% | 96.7% | 100.0% | 1.1% |
+| GLiNER-PII base, alone | 75.0% | 40.0% | 6.7% | 83.3% | 100.0% | 4.4% |
+| DeTars-PII 3.1.1 | 44.0% | 20.0% | 15.2% | 53.3% | 100.0% | 5.4% |
+| Cloakroom 1.6.1 | 36.5% | 50.0% | 41.4% | 3.3% | 100.0% | 1.9% |
+| Presidio 2.2.366, companies on | 56.0% | 42.0% | 32.4% | 90.0% | 100.0% | 10.1% |
+| Presidio 2.2.366, as shipped | 65.5% | 64.0% | 37.6% | 93.3% | 100.0% | 5.8% |
+| LLM Guard 0.3.16, companies and addresses on | 70.5% | 45.0% | 24.3% | 26.7% | 100.0% | 2.9% |
+| LLM Guard 0.3.16, as shipped | 93.0% | 78.0% | 31.9% | 90.0% | 100.0% | 1.7% |
+
+Long documents hold about 250 such values each. agent-obf removes 96.4% of them and the next best tool 90.6%, so
+something is often left, which is why a person has to read the result.
+
+The last column is the price: agent-obf hides more ordinary text than most of the others. We made both the tool and this
+test, so check it. The first two commands score the results saved in this repo; the last runs every tool again on your
+machine:
+
+```sh
+uv run --with pyarrow --with pandas python eval/fetch.py    # the documents: 260 MB of public datasets, pinned
+npm run compare                                             # a few seconds; no Docker, no models
+npm run compare -- --run                                    # needs Docker and the two models; see "Run it yourself"
+```
+
+[What the documents are, what else was measured, and when another tool fits better](#the-comparison-in-full).
+
 ## Use it
 
 ```sh
@@ -381,9 +415,9 @@ records the hash of every file so a later run is known to test the same document
   and PrivacyBench's human-labelled sets: 600 email and Slack messages and 656 document pages. `eval/run.js --split
   holdout` needs a `--reason`, refuses `--misses`, and logs every run to `eval/holdout-log.jsonl`.
 
-The headline is the **leak rate**: the share of documents that still hold at least one direct identifier (a name,
-company, contact detail, account or ID number, address or credential) after scrubbing. Brackets are 95% Wilson
-intervals. On the holdout, last run on 2026-12-22 at commit d3225e0:
+The headline is the **leak rate**: the share of documents where at least one direct identifier (a name, company, contact
+detail, account or ID number, address or credential) can still be read in full after scrubbing. Brackets are 95% Wilson
+intervals. On the holdout, last run with the models on 2026-12-22 at commit d3225e0:
 
 | Holdout | Documents | Leak rate, rules only | Leak rate, rules + both local models | Direct identifiers removed (with models) | Ordinary text replaced by mistake (with models) |
 |---|---|---|---|---|---|
@@ -392,6 +426,14 @@ intervals. On the holdout, last run on 2026-12-22 at commit d3225e0:
 | PrivacyBench email and Slack (human labels) | 600 | 28.0% [24.6–31.7] | 3.8% [2.6–5.7] | 97.7% | 2.9% |
 | PrivacyBench document pages (human labels) | 656 | 67.1% [63.4–70.6] | 35.8% [32.2–39.6] | 96.3% | 6.5% |
 | TAB court cases | 127 | 5.5% [2.7–10.9] | 4.7% [2.2–9.9] | 98.0% | 7.6% |
+
+**A part of an identifier can be left where the whole is not**: the suite and postcode of an address whose street is
+hidden, or "Insights" after a hidden "SocioSpark". Until 2026-12-23 the scorer counted those as removed, so the table
+above does not show them. It now prints both counts. On dev, with both models, a whole identifier or any word of one is
+left in 13.0% of Gretel documents (4.7% in full), 1.8% of Nemotron-PII (0.5%), 9.8% of PrivacyBench (7.3%) and 5.5% of
+TAB (4.7%); before the rules learned to take the rest of an address with its street, Gretel's was 32.3%. On the
+holdout this count has been run for the rules alone: 25.7% Gretel, 15.2% Nemotron-PII, 28.7% and 75.2% PrivacyBench
+messages and pages, 6.3% TAB. Every other leak rate in this README is the "in full" one unless it says otherwise.
 
 **Long document pages are the weak spot: more than a third still leak something.** One page holds dozens of
 identifiers, so a single miss counts as a leak. On dev, what is left is nearly all company-side words: brands
@@ -411,23 +453,92 @@ few more words replaced by mistake. The holdout has been run on the two models f
 0.3, the last for the table above. The two models take about half a second per document on a
 laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
-**Beside two other free tools**, on the 1,672 dev documents, scored by the same script (2026-12-22). Leak rate, lower is
-better; in brackets, ordinary text replaced by mistake:
+### The comparison in full
 
-| Dev | agent-obf, rules + both models | Cloakroom 1.6.1 | Presidio 2.2.366, companies on |
-|---|---|---|---|
-| Nemotron-PII | 0.5% (3.8%) | 38.8% (0.3%) | 57.3% (2.5%) |
-| Gretel finance | 5.0% (9.7%) | 55.7% (3.1%) | 43.7% (10.2%) |
-| PrivacyBench email and Slack | 3.8% (3.1%) | 35.2% (0.3%) | 27.5% (5.8%) |
-| PrivacyBench long documents | 53.3% (8.6%) | 100% (1.8%) | 97.8% (10.5%) |
-| TAB court cases | 4.7% (7.4%) | 11.0% (0.0%) | 100% (8.3%) |
+**The documents** (`eval/data/compare`, built by `eval/fetch.py`): 200 Nemotron-PII forms, letters and records, 100 Gretel
+finance documents, 210 PrivacyBench emails and Slack messages, 30 TAB court cases and 30 long PrivacyBench documents
+(22,000 characters each on average). None is in dev or the holdout. They come from the same public datasets as dev, and the
+PrivacyBench ones are about the same fifteen invented people and firms, so agent-obf has some home advantage. Its rules were
+last changed at commit 17d5ac1, before the full run and from dev alone. Ten of the 570 had been run before that, to try the
+script; what agent-obf missed in any of them was not looked at.
 
-Read it with care. agent-obf's rules were tuned on these documents and theirs were not; its holdout numbers above are the
-fairer ones to set beside theirs. Cloakroom does not aim to hide company names: counting no companies, SWIFT codes, IP
-addresses or coordinates, it leaks in 21.0%, 21.7%, 17.7%, 100% and 10.2% of these documents, and agent-obf in 0.5%,
-4.0%, 0.7%, 2.2% and 4.7%. It also replaces far less ordinary text by mistake than agent-obf does. Presidio ran with
-spaCy's en_core_web_lg and its organization finder, off by default, turned on; it has no address finder and is meant to
-be adapted to each use. Only these two tools were compared.
+**The tools** run as their makers ship them, at the versions named, in containers with no network
+([Dockerfile](eval/compare/Dockerfile), [tools.py](eval/compare/tools.py)). Presidio and LLM Guard do not look for
+companies unless told to, so each has a second row with that turned on. LLM Guard ran out of memory on long texts, so over
+4,000 characters its own text splitter was switched on. The two models agent-obf uses are listed alone too: the
+difference is what the rules add. They ran on 2026-12-23.
+
+Share of documents that leak: an identifier can still be read in full [95% range] · even one word of one is left:
+
+| | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents |
+|---|---|---|---|---|---|
+| **agent-obf**, rules + both models | 2.0% [1–5] · 4.5% | 9.0% [5–16] · 13.0% | 3.8% [2–7] · 5.2% | 0.0% [0–11] · 0.0% | 53.3% [36–70] · 80.0% |
+| agent-obf, rules only | 11.5% [8–17] · 16.5% | 19.0% [13–28] · 28.0% | 30.0% [24–37] · 30.0% | 0.0% [0–11] · 0.0% | 73.3% [56–86] · 90.0% |
+| OpenAI privacy-filter, alone | 62.0% [55–68] · 65.5% | 58.0% [48–67] · 63.0% | 43.3% [37–50] · 44.8% | 96.7% [83–99] · 96.7% | 100.0% [89–100] · 100.0% |
+| GLiNER-PII base, alone | 75.0% [69–80] · 80.0% | 40.0% [31–50] · 44.0% | 6.7% [4–11] · 16.2% | 83.3% [66–93] · 86.7% | 100.0% [89–100] · 100.0% |
+| DeTars-PII 3.1.1 | 44.0% [37–51] · 44.5% | 20.0% [13–29] · 25.0% | 15.2% [11–21] · 15.7% | 53.3% [36–70] · 53.3% | 100.0% [89–100] · 100.0% |
+| Cloakroom 1.6.1 | 36.5% [30–43] · 40.0% | 50.0% [40–60] · 51.0% | 41.4% [35–48] · 41.9% | 3.3% [1–17] · 3.3% | 100.0% [89–100] · 100.0% |
+| Presidio 2.2.366, companies on | 56.0% [49–63] · 72.5% | 42.0% [33–52] · 71.0% | 32.4% [26–39] · 33.3% | 90.0% [74–97] · 90.0% | 100.0% [89–100] · 100.0% |
+| Presidio 2.2.366, as shipped | 65.5% [59–72] · 80.0% | 64.0% [54–73] · 81.0% | 37.6% [31–44] · 37.6% | 93.3% [79–98] · 93.3% | 100.0% [89–100] · 100.0% |
+| LLM Guard 0.3.16, companies and addresses on | 70.5% [64–76] · 80.5% | 45.0% [36–55] · 65.0% | 24.3% [19–31] · 28.1% | 26.7% [14–44] · 90.0% | 100.0% [89–100] · 100.0% |
+| LLM Guard 0.3.16, as shipped | 93.0% [89–96] · 94.0% | 78.0% [69–85] · 81.0% | 31.9% [26–38] · 32.9% | 90.0% [74–97] · 93.3% | 100.0% [89–100] · 100.0% |
+
+Cloakroom does not aim to hide company names, and a reader may not mind them. The same without counting companies:
+
+| | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents |
+|---|---|---|---|---|---|
+| **agent-obf**, rules + both models | 2.0% · 4.5% | 6.0% · 9.0% | 0.0% · 0.0% | 0.0% · 0.0% | 6.7% · 23.3% |
+| agent-obf, rules only | 11.5% · 14.0% | 14.0% · 18.0% | 14.3% · 14.3% | 0.0% · 0.0% | 40.0% · 56.7% |
+| OpenAI privacy-filter, alone | 56.0% · 60.0% | 38.0% · 45.0% | 24.8% · 26.2% | 96.7% · 96.7% | 96.7% · 96.7% |
+| GLiNER-PII base, alone | 75.0% · 80.0% | 34.0% · 36.0% | 2.9% · 11.4% | 83.3% · 86.7% | 100.0% · 100.0% |
+| DeTars-PII 3.1.1 | 44.0% · 44.5% | 16.0% · 19.0% | 9.5% · 9.5% | 53.3% · 53.3% | 96.7% · 96.7% |
+| Cloakroom 1.6.1 | 18.0% · 24.5% | 19.0% · 19.0% | 24.8% · 25.2% | 3.3% · 3.3% | 100.0% · 100.0% |
+| Presidio 2.2.366, companies on | 51.5% · 70.0% | 31.0% · 65.0% | 17.1% · 17.1% | 90.0% · 90.0% | 86.7% · 96.7% |
+| Presidio 2.2.366, as shipped | 55.5% · 74.0% | 34.0% · 66.0% | 18.1% · 18.1% | 93.3% · 93.3% | 96.7% · 100.0% |
+| LLM Guard 0.3.16, companies and addresses on | 66.0% · 78.5% | 31.0% · 52.0% | 11.0% · 11.9% | 26.7% · 90.0% | 96.7% · 100.0% |
+| LLM Guard 0.3.16, as shipped | 92.5% · 93.5% | 63.0% · 66.0% | 11.9% · 12.9% | 90.0% · 93.3% | 100.0% · 100.0% |
+
+Ordinary text hidden by mistake, as a share of its letters and digits:
+
+| | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents |
+|---|---|---|---|---|---|
+| **agent-obf**, rules + both models | 4.3% | 10.5% | 3.4% | 9.8% | 9.7% |
+| agent-obf, rules only | 3.6% | 8.5% | 0.7% | 3.3% | 6.5% |
+| OpenAI privacy-filter, alone | 0.2% | 2.3% | 0.2% | 0.3% | 1.4% |
+| GLiNER-PII base, alone | 0.8% | 3.0% | 2.6% | 7.4% | 4.9% |
+| DeTars-PII 3.1.1 | 0.7% | 5.4% | 3.8% | 7.5% | 6.2% |
+| Cloakroom 1.6.1 | 0.6% | 3.8% | 0.2% | 0.3% | 2.4% |
+| Presidio 2.2.366, companies on | 2.9% | 9.8% | 5.4% | 11.3% | 12.1% |
+| Presidio 2.2.366, as shipped | 1.5% | 6.8% | 4.8% | 3.4% | 7.5% |
+| LLM Guard 0.3.16, companies and addresses on | 1.0% | 9.2% | 1.0% | 0.8% | 2.7% |
+| LLM Guard 0.3.16, as shipped | 0.6% | 7.4% | 0.2% | 0.4% | 1.2% |
+
+**When another tool fits better:**
+
+- **[Cloakroom](https://github.com/shanjeevrajendran/cloakroom)** for keeping keys and personal data out of a coding agent:
+  it hooks into Claude Code, Codex, Gemini CLI and Cursor, reads images and scanned PDFs (agent-obf reads no scans), and
+  hides far less ordinary text by mistake. On court cases it did about as well as agent-obf.
+- **[Presidio](https://github.com/data-privacy-stack/presidio)** for building your own pipeline: it is a library meant to be
+  adapted, works on images, and can be set up for languages other than English. Ours is for English documents.
+- **[OpenAI's privacy-filter](https://huggingface.co/openai/privacy-filter)** alone, where a hidden ordinary word costs more
+  than a missed name.
+- **[LLM Guard](https://github.com/protectai/llm-guard)** does more than hide personal data (prompt injection, toxicity), but
+  its repository is archived, and the model its anonymizer loads by default is licensed for non-commercial use only.
+
+**Not compared:** paid services (Google Sensitive Data Protection, AWS Comprehend, Azure AI Language, Private AI, Tonic
+Textual), which need an account and would receive the text. Any tool can be added: `npm run compare -- --texts in.jsonl`
+writes the texts, and `--add name=out.jsonl` scores what it found.
+
+**Run it yourself.** The full run needs Docker with 8 GB of memory, about 12 GB of disk and an hour or two. It uses a third
+of the processor and picks up where it stopped. `--limit 10` runs ten documents of each kind.
+
+```sh
+npm ci
+node bin/agent-obf.js models pull gliner-pii && node bin/agent-obf.js models pull privacy-filter
+npm run compare -- --run                              # or --run presidio,agent-obf --limit 10
+```
+
+At the end it prints in how many documents each tool hid the same text as in the saved run.
 
 **Do placeholders survive a model?** `eval/survival.js` sends scrubbed dev documents to a local model with two
 ordinary tasks (summarize it; write a reply), restores each answer, and counts anything left that still looks like
@@ -448,6 +559,7 @@ node eval/run.js          # the dev split; --model qwen3:8b adds a local model, 
 node eval/run.js --check  # fails if the rules got worse than eval/baseline-dev.json
 node eval/run.js --set privacybench --kind pdf,docx  # only PrivacyBench's long pages
 node eval/run.js --strict # the same with strict mode on
+npm run compare           # beside other tools (see "The comparison in full")
 ```
 
 ## License
