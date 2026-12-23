@@ -1,0 +1,21 @@
+{
+ "version": 1,
+ "map": {
+  "PERSON_1": "Spring",
+  "PERSON_2": "Dr. Maria Thibodeaux",
+  "ORG_1": "Cocodrie Markets LLC",
+  "PERSON_3": "Remy Guidry",
+  "ORG_2": "Teche Consulting Group",
+  "ORG_3": "Honest Harvest",
+  "PERSON_4": "True Meadow",
+  "PERSON_5": "Redstone Ridge",
+  "ORG_4": "Bright Basket",
+  "ORG_5": "Project Lantern",
+  "PERSON_6": "Lena Vasquez",
+  "ORG_6": "northwynd",
+  "ROUTING_1": "065000090",
+  "ACCOUNT_1": "4471920385",
+  "EMAIL_1": "remy.guidry@teche-consulting.example",
+  "PHONE_1": "985-555-0110"
+ }
+}

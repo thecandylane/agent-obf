@@ -1,0 +1,35 @@
+[PERSON_1] shelf reset: working memo
+To: [PERSON_2], CFO, [ORG_1]
+From: [PERSON_3], [ORG_2]
+Date: 14 March 2026
+Re: Private label allocation, draft 2
+[PERSON_2], thanks for the store counts. This memo covers the cereal, snack and paper sets for the 212 stores in the spring reset, and what we still need from your team before the plan is final.
+1. Where the category stands
+Private label holds 34% of dollar share in the set, up 4.1% on last year. [ORG_3] is the volume driver and [PERSON_4] is the premium line. Shoppers trade up to [PERSON_4] in paper goods but not in snacks, where [ORG_3] kettle chips outsell the national brands two to one.
+Brand
+Share
+Facings now
+Facings after
+[ORG_3]
+34%
+112
+148
+[PERSON_4]
+11%
+40
+52
+National brands
+55%
+310
+262
+2. What changes
+The eye-level rows in cereal move to [PERSON_4], and branded family items drop one shelf. [ORG_3] granola bites take over the half facing that [PERSON_5] gives up. The [ORG_4] team asked for two endcaps in May; we suggest one, and a second in June if the first clears its target.
+[ORG_5], the new store format, is not in these numbers. Its first four stores open in the fall, so the plan should leave room for it.
+3. Open items
+	•	[PERSON_6] to model the bay set and send the file by Friday.
+	•	Confirm [ORG_3] and [PERSON_4] facing counts with the [ORG_4] team.
+	•	Supply Chain to confirm the paper order can ship from the Houma warehouse.
+	•	[ORG_6] is still late on the shelf tags. [PERSON_3] will chase them.
+4. Fees
+Our fee for this phase is $48,500. Please wire it to routing [ROUTING_1], account [ACCOUNT_1], and send the remittance to [EMAIL_1] or call [PHONE_1].
+[PERSON_3]

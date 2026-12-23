@@ -26,6 +26,25 @@ network, each only when you use it:
 - The gateway sends scrubbed requests on to the model provider you configure.
 - The Word add-in loads Microsoft's office.js, as every Office add-in must.
 
+## One memo, there and back
+
+A made-up client memo went through the review page to a chat AI on 2026-12-23. The page takes the names out; the answer
+comes back with placeholders and gets its names again, on your machine.
+
+![The review page: the memo with bubbles where names were, the AI's answer with placeholders, and the same answer with the real names back](docs/img/round-trip.png)
+
+Every step is a file in [examples/round-trip](examples/round-trip): the [memo](examples/round-trip/memo.docx), exactly
+[what the AI got](examples/round-trip/sent.txt), [its answer](examples/round-trip/answer.txt), and the
+[answer with the names back](examples/round-trip/restored.txt). To check the last step:
+
+```sh
+node bin/agent-obf.js restore examples/round-trip/answer.txt --key examples/round-trip/key.json
+```
+
+It was not flawless. A brand in lower case, "northwynd", was missed; the page listed it as doubtful, and one click hid it.
+"Spring" in the title was taken for a person, which did no harm. Amounts and dates stay in, because the answer needs them.
+This is one memo; the numbers are below.
+
 ## Beside other tools
 
 570 documents that no rule here was written on, run through each tool and scored by the same script. The numbers are the
