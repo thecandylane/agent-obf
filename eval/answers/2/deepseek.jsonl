@@ -1,0 +1,68 @@
+{"doc":"39657bfa7975cb4c873c990cf5bac66f89d0929c","arm":"real","answers":["Gary Kurtz","Verve Products","30 days","2"]}
+{"doc":"424369cf1c819ebce023a305f7261e21472e8ee7","arm":"real","answers":["Velox Motors","2024-07-15","MCA4K65K27K367894","10"]}
+{"doc":"38f48e661ac599a6423c042b1c04f0dcc16d9e26","arm":"real","answers":["Steven Marsh","$0","Physical impairment","3"]}
+{"doc":"45f3522c763d54a0ab61b5c9c997160240b0b78c","arm":"real","answers":["Luis Estepa","1971-10-21","male","59"]}
+{"doc":"38f48e661ac599a6423c042b1c04f0dcc16d9e26","arm":"hidden","answers":["Steven Marsh","$0","Physical impairment","3"],"asSent":["[PERSON_1]","$0","Physical impairment","3"]}
+{"doc":"501c0a04fa417302b25e24ad79ffc6fb32094d4a","arm":"real","answers":["Michael Pierrelouis","Michael Pierrelouis","58203","No"]}
+{"doc":"49d7d78d73ace926cdbcc0c8f770128cbf6b6582","arm":"hidden","answers":["Momentum Pulse","Momentum Pulse","customer segmentation strategies","2"],"asSent":["[ORG_1]","[ORG_1]","customer segmentation strategies","2"]}
+{"doc":"4c6486595448525dbb35a469ffa298a39418c9a8","arm":"hidden","answers":["Davis & Associates","15/07/2026","2"],"asSent":["[PERSON_2]","15/07/2026","2"]}
+{"doc":"4c6486595448525dbb35a469ffa298a39418c9a8","arm":"real","answers":["Davis & Associates","15/07/2026","2"]}
+{"doc":"49d7d78d73ace926cdbcc0c8f770128cbf6b6582","arm":"real","answers":["Momentum Pulse","Momentum Pulse","customer segmentation strategies","2"]}
+{"doc":"53114a71c587ca66206ac557d3667bba0c79b0c2","arm":"real","answers":["https://safetravelguide.com","self-employed","comprehensive travel safety guidelines","2"]}
+{"doc":"50f2f1e39fae33909fbd89a27168ef0a6bb09dcd","arm":"hidden","answers":["Hamilton & Co Advertising","sales representative wholesale or manufacturing","17:23:45","3"],"asSent":["[PERSON_1]","sales representative wholesale or manufacturing","17:23:45","3"]}
+{"doc":"50f2f1e39fae33909fbd89a27168ef0a6bb09dcd","arm":"real","answers":["Hamilton & Co Advertising","sales representative wholesale or manufacturing","17:23:45","3"]}
+{"doc":"501c0a04fa417302b25e24ad79ffc6fb32094d4a","arm":"hidden","answers":["Michael Pierrelouis","Not in document","58203","Cannot determine"],"asSent":["[PERSON_1]","Not in document","58203","Cannot determine"]}
+{"doc":"5b9259da4b0cf4317050b111542bd2fdb4a9fbdd","arm":"real","answers":["TerraVerde Environmental Solutions","46","A+","three"]}
+{"doc":"565367e59f999259702ce35a68461259790bd1c1","arm":"real","answers":["Claire Delozier","2025-10-02","via email","2"]}
+{"doc":"565367e59f999259702ce35a68461259790bd1c1","arm":"hidden","answers":["Claire Delozier","2025-10-02","email","2"],"asSent":["[PERSON_1]","2025-10-02","email","2"]}
+{"doc":"602400b2a51f9b28fd3fc40a1f795c9213acb2f4","arm":"hidden","answers":["English","the importance of standardized codes in global communications"],"asSent":["English","the importance of standardized codes in global communications"]}
+{"doc":"5b9259da4b0cf4317050b111542bd2fdb4a9fbdd","arm":"hidden","answers":["TerraVerde Environmental Solutions","46","A+","3"],"asSent":["[ORG_1]","46","A+","3"]}
+{"doc":"45f3522c763d54a0ab61b5c9c997160240b0b78c","arm":"hidden","answers":["Luis Estepa","1971-10-21","male","58"],"asSent":["[PERSON_1]","[DOB_1]","male","58"]}
+{"doc":"53114a71c587ca66206ac557d3667bba0c79b0c2","arm":"hidden","answers":["https://safetravelguide.com","self-employed","Not mentioned","2"],"asSent":["[URL_1]","[HANDLE_1]","Not mentioned","2"]}
+{"doc":"63955166efee7c4379b3efd57186314017e49a19","arm":"real","answers":["2028-07-15","B+","4"]}
+{"doc":"666565ae4ac7e3c16859558adc7714ce0e6060f3","arm":"real","answers":["Denis Dominguez","787-297-7923","Spanish"]}
+{"doc":"65c89a7f7d6e0b9e68c373c2220fdcb5be61a5a3","arm":"hidden","answers":["VistaVerse","advertising sales agent","high school education","2"],"asSent":["[ORG_1]","advertising sales agent","high school education","2"]}
+{"doc":"39657bfa7975cb4c873c990cf5bac66f89d0929c","arm":"hidden","answers":["Gary Kurtz","Verve Products","30 days","2"],"asSent":["[PERSON_2]","[PERSON_3]","30 days","2"]}
+{"doc":"65c89a7f7d6e0b9e68c373c2220fdcb5be61a5a3","arm":"real","answers":["VistaVerse","advertising sales agent","high school education","2"]}
+{"doc":"63955166efee7c4379b3efd57186314017e49a19","arm":"hidden","answers":["2028-07-15","B+","4"],"asSent":["2028-07-15","B+","4"]}
+{"doc":"674b8df2e512ee08a7b31279923c5b0016026040","arm":"real","answers":["Roel Marins","1971-01-14","to the nearest appropriate medical facility","2"]}
+{"doc":"666565ae4ac7e3c16859558adc7714ce0e6060f3","arm":"hidden","answers":["Denis Dominguez","787-297-7923","Spanish"],"asSent":["[PERSON_1]","[PHONE_1]","Spanish"]}
+{"doc":"a1a155ec79a597f3aed4ce4ab8da8329de016f5c","arm":"real","answers":["Universal Healthcare Inc.","01/01/2022","Psychotherapy","7"]}
+{"doc":"a5132e3798ee8a86ff1d16fc5e76ce5777ac424e","arm":"real","answers":["QuickCash Ltd.","Fabio Agostino Mantegna","£500","25"]}
+{"doc":"a1a155ec79a597f3aed4ce4ab8da8329de016f5c","arm":"hidden","answers":["Universal Healthcare Inc","01/01/2022","Psychotherapy","7"],"asSent":["[ORG_2]","01/01/2022","Psychotherapy","7"]}
+{"doc":"ade2f2bc2d27266a57f64fab0a1377fd3dceab9d","arm":"real","answers":["John Smith","03/16/2023","$3,500","1"]}
+{"doc":"674b8df2e512ee08a7b31279923c5b0016026040","arm":"hidden","answers":["Roel Marins","1971-01-14","to the nearest appropriate medical facility","2"],"asSent":["[PERSON_1]","[DOB_1]","to the nearest appropriate medical facility","2"]}
+{"doc":"424369cf1c819ebce023a305f7261e21472e8ee7","arm":"hidden","answers":["Velox Motors","2024-07-15","MCA4K65K27K367894","1"],"asSent":["[ORG_1]","2024-07-15","[ID_1]","1"]}
+{"doc":"b9a8be84ef4609c36d1139d6ca7494e3e1ebe528","arm":"real","answers":["Josh Dennis Green","$850","2023-06-01","Yes"]}
+{"doc":"bacb5f4c670d43eda8451442461abe866f1080e8","arm":"real","answers":["Dr. Samuel Hartley","03/15/2021","Type 1 Diabetes","Yes"]}
+{"doc":"bacb5f4c670d43eda8451442461abe866f1080e8","arm":"hidden","answers":["Dr. Samuel Hartley","03/15/2021","Type 1 Diabetes","Yes"],"asSent":["[PERSON_2]","03/15/2021","Type 1 Diabetes","Yes"]}
+{"doc":"ade2f2bc2d27266a57f64fab0a1377fd3dceab9d","arm":"hidden","answers":["John Smith","03/16/2023","$3,500","1"],"asSent":["[PERSON_1]","03/16/2023","$3,500","1"]}
+{"doc":"b9a8be84ef4609c36d1139d6ca7494e3e1ebe528","arm":"hidden","answers":["Josh Dennis Green","$850","2023-06-01","Yes"],"asSent":["[PERSON_1]","$850","2023-06-01","Yes"]}
+{"doc":"602400b2a51f9b28fd3fc40a1f795c9213acb2f4","arm":"real","answers":["English","how financial institutions manage international transactions"]}
+{"doc":"836db80363c9139900917f870278e45576887d15","arm":"hidden","answers":["Alicia Ferraro","Complex Manager","$10,255.00","25"],"asSent":["[PERSON_16]","Complex Manager","$10,255.00","25"]}
+{"doc":"f8351dc204ad4d549e1ce300df13b035a13f5309","arm":"real","answers":["Francesca Bernetti","valid subpoena or court order","We do not collect or store social security numbers","3"]}
+{"doc":"c5450e4de09df5b432345aa3e2bde5f50da89181","arm":"real","answers":["Maria Ferrante","Ten Million Dollars ($10,000,000.00)","thirty-six (36) months","2021-09-01"]}
+{"doc":"88b9fc8483b4c5abdd1949031c9a433c095a65e8","arm":"real","answers":["Elena Vasquez","2025-10-07","2025-10-08","9"]}
+{"doc":"9160314ac0bf9a54668f99008794ad5c8ff29550","arm":"real","answers":["Meridian Telematics Components","Frederick (Fred) Nwosu","500+ units"]}
+{"doc":"836db80363c9139900917f870278e45576887d15","arm":"real","answers":["Alicia Ferraro","Complex Manager, Morgan Stanley Wealth Management, Tampa Complex","$10,255.00","25"]}
+{"doc":"f8351dc204ad4d549e1ce300df13b035a13f5309","arm":"hidden","answers":["customers","a valid subpoena or court order","We do not collect or store social security numbers (SSNs)","3"],"asSent":["[HANDLE_1]","a valid subpoena or court order","We do not collect or store social security numbers (SSNs)","3"]}
+{"doc":"9160314ac0bf9a54668f99008794ad5c8ff29550","arm":"hidden","answers":["Meridian Telematics Components","Frederick (Fred) Nwosu","500+"],"asSent":["[ORG_10]","[PERSON_5]","500+"]}
+{"doc":"c5450e4de09df5b432345aa3e2bde5f50da89181","arm":"hidden","answers":["Maria Ferrante","Ten Million Dollars ($10,000,000.00)","thirty-six (36) months","2021-09-01"],"asSent":["[PERSON_2]","[PERSON_3] Dollars ($10,000,000.00)","thirty-six (36) months","2021-09-01"]}
+{"doc":"a8e64774ce6528caed0916d7eff56a539b94282f","arm":"hidden","answers":["Bianca Russo","Senior Corporate Revenue Analytics Analyst – Full-Service Portfolio","13 February 2026","340"],"asSent":["[PERSON_4]","Senior [ORG_3] Analyst – Full-Service Portfolio","13 February 2026","340"]}
+{"doc":"a2d02b462e527f9e172d8856189fae308e980f94","arm":"real","answers":["Michael Tan","October 1, 2025","SOFR + 275 bps","270 tons"]}
+{"doc":"88b9fc8483b4c5abdd1949031c9a433c095a65e8","arm":"hidden","answers":["Elena Vasquez","2025-10-07","2025-10-08","9"],"asSent":["[PERSON_5]","2025-10-07","2025-10-08","9"]}
+{"doc":"a8e64774ce6528caed0916d7eff56a539b94282f","arm":"real","answers":["Bianca Russo","Senior Revenue Analyst – Full-Service Portfolio","13 February 2026","340"]}
+{"doc":"b8da64f51cf19d7a33062d0c7f92451b06dcf1ca","arm":"real","answers":["Steven Halloran, Market Access / Payer Strategy Lead, Pfizer Oncology","Rebecca Stein (Becca)","3–4 days average","12"]}
+{"doc":"a5132e3798ee8a86ff1d16fc5e76ce5777ac424e","arm":"hidden","answers":["Fabio Agostino Mantegna","the Borrower","Nothing","25"],"asSent":["[PERSON_1]","the Borrower","Nothing","25"]}
+{"doc":"a2d02b462e527f9e172d8856189fae308e980f94","arm":"hidden","answers":["Michael \"Mike\" Tan","October 1, 2025","SOFR + 275 bps","270 tons"],"asSent":["[PERSON_6]","October 1, 2025","SOFR + 275 bps","270 tons"]}
+{"doc":"b8da64f51cf19d7a33062d0c7f92451b06dcf1ca","arm":"hidden","answers":["Steven Halloran, Market Access / Payer Strategy Lead, Pfizer Oncology","Rebecca Stein","3–4 days average","12"],"asSent":["[PERSON_1], [HANDLE_2], [ORG_6]","[PERSON_4]","3–4 days average","12"]}
+{"doc":"bf632b7edb99df37c85ffa5107d2829a9a94c0b9","arm":"real","answers":["Marco Diaz","Jordan Mills","11 February 2026","1238"]}
+{"doc":"beb87cc143395c88aadaa00a80b7ca98a732a800","arm":"real","answers":["Harbor Point Media","8 May 2026","$0.85M–$1.05M per title","2.0 FTE"]}
+{"doc":"beb87cc143395c88aadaa00a80b7ca98a732a800","arm":"hidden","answers":["Harbor Point Media","8 May 2026","$0.85M–$1.05M","2.0 FTE"],"asSent":["[ORG_10]","8 May 2026","$0.85M–$1.05M","2.0 FTE"]}
+{"doc":"c3c271865f57f9be110b204a7e83e870b0f6ebd2","arm":"real","answers":["84.51°","120 bps branded margin lift","Macro sensitivity stress test","7 days"]}
+{"doc":"f1ea793ad787f94b418a795f79a627eedcf76f15","arm":"hidden","answers":["Henkel Corporation","Marketing Director, Fabric Care","94","16"],"asSent":["[ORG_6]","Marketing Director, Fabric Care","94","16"]}
+{"doc":"bf632b7edb99df37c85ffa5107d2829a9a94c0b9","arm":"hidden","answers":["Marco Diaz","Jordan Mills","11 February 2026","1238"],"asSent":["[PERSON_23]","[PERSON_2]","11 February 2026","1238"]}
+{"doc":"c3c271865f57f9be110b204a7e83e870b0f6ebd2","arm":"hidden","answers":["84.51°","120 bps branded margin lift","macro sensitivity stress test","7 days"],"asSent":["[ADDRESS_1]°","120 bps branded margin lift","macro sensitivity stress test","7 days"]}
+{"doc":"e07f9de49c050201f06ac3af0a6bc945c73be2fb","arm":"real","answers":["Denise Okoro","Manager, Sales Finance / Deal Desk","Within 2 business days of submission","9 business days"]}
+{"doc":"f1ea793ad787f94b418a795f79a627eedcf76f15","arm":"real","answers":["Henkel Corporation","Marketing Director, Fabric Care","94","16"]}
+{"doc":"e07f9de49c050201f06ac3af0a6bc945c73be2fb","arm":"hidden","answers":["Denise Okoro","Manager, Sales Finance / Deal Desk","Within 2 business days of submission","22 business days"],"asSent":["[PERSON_19]","Manager, [PERSON_10] Finance / Deal Desk","Within 2 business days of submission","22 business days"]}
