@@ -4,8 +4,8 @@ import { difference, numbered, right } from '../eval/answers/grade.js';
 
 test('an answer is marked by rule, the same for both arms', () => {
   for (const [said, expected] of [['Dr. Maria Thibodeaux', 'Maria Thibodeaux'], ['Thibodeaux', 'Maria Thibodeaux'], ['$4,200.00', '$4,200'], ['February 12, 2026', '12 February 2026'],
-    ['The answer is 12 days', '12'], ['Pellworth Tiles’s', 'Pellworth Tiles'], ['-8%', '-8%'], ['Three', '3'], ['2026-03-30', '30 March 2026'], ["Gregory 'Greg' Nakamura", 'Gregory Nakamura']]) assert.ok(right(said, expected), `${said} = ${expected}`);
-  for (const [said, expected] of [['', 'x'], ['Harlan', 'Maria Thibodeaux'], ['8%', '-8%'], ['2026-03-31', '30 March 2026'], ['14200', '4,200'], ['[PERSON_1]', 'Maria Thibodeaux'], ['Bank', 'First National Bank of Iowa'],
+    ['The answer is 12 days', '12'], ['Pellworth Tiles’s', 'Pellworth Tiles'], ['-8%', '-8%'], ['Three', '3'], ['A+', 'A+'], ['2026-03-30', '30 March 2026'], ["Gregory 'Greg' Nakamura", 'Gregory Nakamura']]) assert.ok(right(said, expected), `${said} = ${expected}`);
+  for (const [said, expected] of [['', 'x'], ['Harlan', 'Maria Thibodeaux'], ['8%', '-8%'], ['2026-03-31', '30 March 2026'], ['A-', 'A+'], ['14200', '4,200'], ['[PERSON_1]', 'Maria Thibodeaux'], ['Bank', 'First National Bank of Iowa'],
     [`${'word '.repeat(40)}12`, '12']]) assert.ok(!right(said, expected), `${said} ≠ ${expected}`);
 });
 
