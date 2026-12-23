@@ -15,7 +15,7 @@ COPY tools.py .
 # archived: its last release needs the packages of its own time (torch 2.16 no longer has what its transformers calls)
 FROM base AS llm-guard
 RUN uv pip install --torch-backend cpu torch==2.7.0
-RUN UV_EXCLUDE_NEWER=2025-06-30 uv pip install llm-guard==0.3.16 "spacy-pkuseg>=1.0,<2" \
+RUN UV_EXCLUDE_NEWER=2025-07-31 uv pip install llm-guard==0.3.16 spacy-pkuseg==1.0.1 \
   && uv pip install --no-deps https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl \
     https://github.com/explosion/spacy-models/releases/download/zh_core_web_sm-3.8.0/zh_core_web_sm-3.8.0-py3-none-any.whl
 COPY tools.py .

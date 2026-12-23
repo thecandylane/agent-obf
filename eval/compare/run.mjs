@@ -82,7 +82,8 @@ async function runContainer(name) {
     appendFileSync(file(fresh, name), line + '\n');
     if (++n % 50 === 0) console.error(`${name}: ${n} of ${todo.length}`);
   }
-  if (await done || n !== todo.length) throw new Error(`${name} stopped after ${n} of ${todo.length} documents:\n${said}`);
+  const code = await done;
+  if (code || n !== todo.length) throw new Error(`${name} stopped after ${n} of ${todo.length} documents${code === 137 ? ' (killed: Docker needs 8 GB of memory for the long ones)' : ''}. Run it again to go on.\n${said}`);
 }
 
 async function runOurs() { // the models once, kept as they answered; the rules every time, since they take milliseconds

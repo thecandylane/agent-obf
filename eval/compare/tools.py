@@ -28,6 +28,10 @@ def llm_guard(everything=False):
     # as shipped it hides no companies, addresses or links; `everything` turns on the ones its model can find
     more = ['ORGANIZATION', 'LOCATION', 'URL', 'DATE_OF_BIRTH']
     scanner = Anonymize(Vault(), entity_types=[*DEFAULT_ENTITY_TYPES, *more] if everything else None)
+    # It splits a text longer than its tokenizer's limit into pieces, but this model's tokenizer states no limit: a text of
+    # 26,000 characters is read in one go and takes more than 6 GB. Over 4,000 characters its own splitter is switched on.
+    tokenizer = next(r for r in scanner._analyzer.registry.recognizers if hasattr(r, 'pipeline')).pipeline.tokenizer
+    no_limit = tokenizer.model_max_length
     last = []
     replace = scanner._anonymize
 
@@ -39,6 +43,7 @@ def llm_guard(everything=False):
     def find(text):
         last.clear()
         scanner._vault = Vault()  # each document on its own
+        tokenizer.model_max_length = 512 if len(text) > 4000 else no_limit
         scanner.scan(text)
         return list(last)
     return find
