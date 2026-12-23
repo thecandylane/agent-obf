@@ -200,7 +200,15 @@ function abbreviationOf(type, v) {
 }
 
 /** Words a found value brings with it: a person's or organization's name parts, an email's name, a domain's name. */
-function aliasesOf(spans, text) {
+// A word of a longer name that the text itself also uses as a plain word does not stand for the name: after "Customer
+// Success Team", in a text about "the customer", the Customer of a heading is not that team. A person's own names
+// always count: Grace Okonkwo is Grace, grace period or not.
+const plainWords = (text) => {
+  const lower = new Set(text.match(/(?<![\p{L}\p{N}@._/-])\p{Ll}[\p{Ll}'’]{2,}(?![\p{L}\p{N}@_/])/gu));
+  return (p, parts, type) => parts.length > 1 && (lower.has(p) || lower.has(`${p}s`)) && isOrdinaryWord(p) && !(type === 'PERSON' && isNamePart(p));
+};
+
+function aliasesOf(spans, text, plain) {
   const list = [];
   const abbr = new Map(); // an abbreviation or a nickname → { item, entities }: one two names share belongs to neither
   for (const s of spans) {
@@ -220,7 +228,8 @@ function aliasesOf(spans, text) {
       // a part two entities share is still found everywhere, but as its own entity. A person the text names in lower
       // case ("mike donnelly") is found in lower case too ("ask mike").
       const caps = s.type !== 'PRIVATE' && !(s.source === 'first-name' && /^\p{Ll}/u.test(v));
-      for (const p of nameParts(v)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps && !anyCase(p, v) });
+      const parts = nameParts(v);
+      for (const p of parts) if (!plain(p, parts, s.type)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps && !anyCase(p, v) });
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
       // ...but not a person's job title: Marguerite Thibodeaux (CFO), Gregory Tan (SVP)
@@ -264,7 +273,7 @@ function words(list, opts) {
     for (const x of more) { let e = items.get(x.word); if (!e) items.set(x.word, (e = new Map())); if (!e.has(x.entity)) e.set(x.entity, x); }
   };
   add(list);
-  return { add, has: m.has, find: (f) => m(f, span).filter((h) => wordHit(f, h, items.get(h.word)?.get(h.entity))) };
+  return { add, has: m.has, find: (f, skip) => m(f, span).filter((h) => { const x = items.get(h.word)?.get(h.entity); return !(x?.part && skip?.(h)) && wordHit(f, h, x); }) };
 }
 const wordHit = (f, h, item) => {
   const raw = f.text.slice(h.start, h.end);
@@ -284,7 +293,7 @@ function stateOf(session) {
   if (old && session[SEQ] === old.seq) return old;
   const st = { seq: 0, ents: new Map(), byId: new Map(), counter: {}, names: termMatcher([], fold), parts: new Map(),
     partWords: termMatcher([], fold), multi: new Set(), gate: null };
-  for (const e of session?.entities ?? []) { const x = st.ents.get(e.key) ?? entity(st, e.key, e.type, e.id); for (const v of e.values) value(st, x, v); }
+  for (const e of session?.entities ?? []) { const x = st.ents.get(e.key) ?? entity(st, e.key, e.type, e.id); for (const v of e.values) value(st, x, v); for (const p of e.plain ?? []) x.plain.add(p); }
   mark(session, st);
   return st;
 }
@@ -294,7 +303,7 @@ const mark = (session, st) => {
   Object.defineProperty(session, SEQ, { value: st.seq, writable: true, configurable: true });
 };
 function entity(st, key, type, id) {
-  const e = { id, type, key, values: new Map(), seq: ++st.seq }; // values: value → when it was added
+  const e = { id, type, key, values: new Map(), plain: new Set(), seq: ++st.seq }; // values: value → when it was added; plain: its words that do not stand for it
   st.ents.set(key, e); st.byId.set(id, e);
   const n = /_(\d+)$/.exec(id);
   if (n) st.counter[type] = Math.max(st.counter[type] ?? 0, +n[1]);
@@ -315,11 +324,11 @@ function value(st, e, v) {
   if (st.gate) gateAdd(st.gate, e, v);
 }
 // the parts of a session's earlier names ("Maria", "Thibodeaux"), each only if one earlier entity has it
-function sessionParts(f, st) {
+function sessionParts(f, st, plain) {
   const out = [];
   for (const h of st.partWords(f, span)) {
     const e = st.parts.get(h.word);
-    if (!e) continue;
+    if (!e || e.plain.has(h.word) || plain(h.word, st.multi.has(e) ? [0, 1] : [0], e.type)) continue;
     const item = { word: h.word, type: e.type, capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !(st.multi.has(e) && !isOrdinaryWord(h.word)) };
     if (wordHit(f, h, item)) out.push({ ...h, type: e.type, entity: e.key, source: 'session' });
   }
@@ -343,7 +352,7 @@ function gateAdd(g, e, v) {
     const bare = v.replace(LEGAL_FORM, '');
     const multi = bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean).length >= 2;
     const needles = [{ word: v, type: e.type, entity: e.key, capsOnly: WORDY.has(e.type) && e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !multi }];
-    for (const p of parts) needles.push({ word: p, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' && !(multi && !isOrdinaryWord(p)) });
+    for (const p of parts) needles.push({ word: p, part: true, type: e.type, entity: e.key, capsOnly: e.type !== 'PRIVATE' && !(multi && !isOrdinaryWord(p)) });
     if (multi && WORDY.has(e.type)) {
       const forms = parts.length >= 2 ? [bare, parts.join(' '), `${parts[0]} ${parts.at(-1)}`, `${parts.at(-1)} ${parts[0]}`] : [bare];
       for (const w of forms) needles.push({ word: w, type: e.type, entity: e.key, capsOnly: false });
@@ -361,7 +370,7 @@ const snapshot = (st, at) => {
   for (const e of st.ents.values()) if (e.seq <= at) {
     const values = [];
     for (const [v, s] of e.values) if (s <= at) values.push(v);
-    list.push({ id: e.id, type: e.type, key: e.key, values });
+    list.push({ id: e.id, type: e.type, key: e.key, values, ...(e.plain.size ? { plain: [...e.plain] } : {}) });
   }
   return list;
 };
@@ -470,10 +479,11 @@ export function scrub(text, opts = {}) {
   ];
   for (const s of spans) s.entity ??= canonical(s.type, s.name ?? text.slice(s.start, s.end)); // a nickname's `name` is the full name
 
-  spans = spans.concat(sessionParts(f, st));
+  const plain = plainWords(text);
+  spans = spans.concat(sessionParts(f, st, plain));
 
   // aliases: the parts of every name, the name in every email address and domain, acronyms
-  const aliases = aliasesOf(spans, text);
+  const aliases = aliasesOf(spans, text, plain);
   spans = spans.concat(findWords(f, aliases)); // concat, not push(...): a big document has more spans than a call takes arguments
 
   // initials right before a person's name are part of it: A. D. Goldberg, J. Okafor. Not after a capitalized word:
@@ -497,7 +507,9 @@ export function scrub(text, opts = {}) {
 
   const idFor = (s) => {
     const e = st.ents.get(s.entity) ?? entity(st, s.entity, s.type, `${s.type}_${(st.counter[s.type] ?? 0) + 1}`);
-    value(st, e, text.slice(s.start, s.end));
+    const v = text.slice(s.start, s.end);
+    value(st, e, v);
+    if (WORDY.has(e.type)) { const parts = nameParts(v); for (const p of parts) if (plain(p, parts, e.type)) e.plain.add(p); }
     return e.id;
   };
   let out = '';
@@ -576,7 +588,7 @@ export const leaksIn = (text, entities) => {
 /** One pass of the leak gate: every entity's values, name parts and numbers looked for in the text. */
 function leakPass(out, st, g, aliases) {
   const f = deepFold(out, { markup: true });
-  let hits = g.words.find(f);
+  let hits = g.words.find(f, (h) => st.ents.get(h.entity)?.plain.has(h.word));
   // an alias whose word is already a value's is that value's, as one list of words would have it
   const more = aliases.filter((a) => st.ents.has(a.entity) && !g.words.has(a.word));
   if (more.length) hits = hits.concat(findWords(f, more, { anySep: true }));

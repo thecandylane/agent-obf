@@ -449,9 +449,10 @@ export function detectHandles(f, on, spanOf) {
   return out;
 }
 
-/** The significant words of a person's or organization's name, for finding it again alone ("Smith", "Teche"). */
+/** The significant words of a person's or organization's name, for finding it again alone ("Smith", "Teche"). A year
+ *  is not one: CLM-2026-0788 would make every 2026 in the document part of that code, and dates come back wrong. */
 export function nameParts(value) {
-  return value.split(/[^\p{L}\p{N}'’]+/u).map(bare).filter((w) => w.length >= 3 && !ORG_SUFFIX.has(w) && !CONNECT.has(w) && !HONORIFIC.has(w) && !NOT_FIRST.has(w));
+  return value.split(/[^\p{L}\p{N}'’]+/u).map(bare).filter((w) => w.length >= 3 && !/^(?:19|20)\d\d$/.test(w) && !ORG_SUFFIX.has(w) && !CONNECT.has(w) && !HONORIFIC.has(w) && !NOT_FIRST.has(w));
 }
 
 /** Whether a name part found at text[end] is the first word of a place: Morgan City, Lafayette Parish. */
