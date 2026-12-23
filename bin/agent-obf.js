@@ -2,11 +2,11 @@
 // agent-obf: scrub a document before an AI model sees it, and put the real values back into the answer.
 // Nothing leaves this machine unless you ask for it: text to the Ollama URL you give (--model), and a scrubbed note you
 // confirm (feedback). `models pull` downloads from Hugging Face and sends no text.
-import { readFileSync, writeFileSync, existsSync, statSync, lstatSync, readdirSync, mkdirSync, realpathSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { homedir } from 'node:os';
+import { readFileSync, writeFileSync, existsSync, statSync, lstatSync, readdirSync, mkdirSync, realpathSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { homedir, tmpdir } from 'node:os';
 import { join, basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { scrub, restore, CATEGORIES } from '../src/node.js';
+import { scrub, restore, parseTermList, CATEGORIES } from '../src/node.js';
 import { extract, decodeText } from '../src/docs.js';
 import { findWithModel } from '../src/llm.js';
 import { MODELS, modelsDir, pullModel, verifyModel, hasModel } from '../src/detect/models.js';
@@ -16,6 +16,9 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
 
   agent-obf scrub <file|->  [--out file|copy.docx] [--key file] [--terms file] [--detectors list] [--model name] [--ollama url]
                             [--on category] [--off category] [--keep value] [--strict] [--show]
+  agent-obf review <file>    the same in your browser: see every change, check what may have been missed, and save the
+                             words you hide to your word list (--terms client.txt keeps one list a client). It runs
+                             the local models you have pulled. The page is on this machine only (--no-open: print it)
   agent-obf restore <file|-> --key file [--out file]
   agent-obf scrub-dir <folder> --out <folder> [--surrogates] [--jsonl corpus.jsonl]
                              every file, one key: the same person keeps one placeholder across the folder
@@ -59,7 +62,7 @@ The key holds the real values: keep it, never send it with the scrubbed text.`;
 const argv = process.argv.slice(2);
 const cmd = argv.shift();
 const opts = { on: [], off: [], keep: [] };
-const FLAGS = ['--strict', '--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages', '--allow-partial', '--skip-unreadable'];
+const FLAGS = ['--no-open', '--strict', '--yes', '--no-diag', '--show', '--force', '--surrogates', '--redact', '--stream', '--keep-ids', '--allow-image-pages', '--allow-partial', '--skip-unreadable'];
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -254,7 +257,7 @@ if (cmd === 'scrub-dir') {
   process.exit(0);
 }
 
-if (cmd !== 'scrub' && cmd !== 'check') die(`unknown command: ${cmd} (agent-obf --help)`);
+if (!['scrub', 'check', 'review'].includes(cmd)) die(`unknown command: ${cmd} (agent-obf --help)`);
 const src = pos[0] ?? '-';
 if (opts.stream) {
   // logs and transcripts: one line at a time, one session, written as it arrives
@@ -269,9 +272,16 @@ if (opts.stream) {
   }
   process.exit(0);
 }
-const { text, notes = [], pdf } = await input(src);
+const reviewing = cmd === 'review';
+if (reviewing) {
+  if (src === '-') die('review needs a file');
+  // the models already here, unless --detectors names others
+  opts.detectors ??= ['gliner-pii', 'privacy-filter'].filter((m) => hasModel(m)).join(',');
+  if (!opts.detectors) process.stderr.write('no local model is here, so the rules work alone and will list little to check (agent-obf models pull gliner-pii)\n');
+}
+const { text, notes = [], pdf, kind } = await input(src);
 const termsFile = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt');
-const terms = existsSync(termsFile) ? decodeText(readFileSync(termsFile)).text : opts.terms ? die(`no such file: ${opts.terms}`) : '';
+const terms = existsSync(termsFile) ? decodeText(readFileSync(termsFile)).text : opts.terms && !reviewing ? die(`no such file: ${opts.terms}`) : '';
 const categories = {};
 for (const c of opts.on) categories[c] = true;
 for (const c of opts.off) categories[c] = false;
@@ -293,11 +303,36 @@ if (opts.model) {
   }
 }
 if (opts.detectors) {
+  if (reviewing) process.stderr.write(`reading it with ${opts.detectors.replaceAll(',', ' and ')}…\n`);
   // a running daemon (agent-obf daemon) answers at once; otherwise the models load here for this run
   const { findWith } = await import('../src/detect/daemon.js');
   const more = await findWith(opts.detectors.split(',').filter(Boolean), text).catch((e) => die(`a model detector failed, nothing was written: ${e.message}`));
   if (more.failed.length) die(`a model detector failed, nothing was written: ${more.failed.join('; ')}`);
   found = [...found, ...more];
+}
+if (reviewing) {
+  const keyFile = resolve(opts.key ?? `${src}.key.json`);
+  if (existsSync(keyFile) && !opts.force) die(`${keyFile} exists; pass --force to replace it (the old key can't restore answers after that), or --key to name another`);
+  const { serveReview, wordSaver } = await import('../src/review-server.js');
+  const { url, close } = await serveReview({
+    doc: { name: basename(src), text, found, terms: parseTermList(terms), termsName: basename(termsFile), categories, strict: !!opts.strict, keep: opts.keep },
+    bytes: kind === 'docx' ? readFileSync(src) : null,
+    saveWords: wordSaver(resolve(termsFile)),
+    saveKey: (key) => writeKey(keyFile, JSON.stringify(key, null, 1) + '\n'),
+  });
+  // the address opens the document, and every user of the machine can read a command line: the browser is handed a
+  // private file that leads there instead
+  const dir = mkdtempSync(join(tmpdir(), 'agent-obf-')), lead = join(dir, 'open.html');
+  const stop = async () => { rmSync(dir, { recursive: true, force: true }); await close(); process.exit(0); };
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, stop);
+  if (!opts['no-open']) {
+    writeFileSync(lead, `<!doctype html><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${url}">`, { mode: 0o600 });
+    const [c, ...a] = process.platform === 'darwin' ? ['open', lead] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', lead] : ['xdg-open', lead];
+    spawn(c, a, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+  }
+  process.stderr.write([...notes.map((n) => `note: ${n}`), `reviewing ${basename(src)} at ${url}`, `words you hide are saved in ${termsFile}`,
+    `the key is written to ${keyFile} when you copy or download`, 'press Ctrl-C here when you are done'].join('\n') + '\n');
+  await new Promise(() => {}); // the server runs until then
 }
 const r = scrub(text, { terms, categories, found, keep: opts.keep, strict: !!opts.strict });
 

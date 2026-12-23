@@ -73,6 +73,9 @@ label.policy select { font: inherit; color: var(--ink); background: var(--panel)
 .kept { text-decoration: underline dotted var(--kept); text-underline-offset: 4px; cursor: pointer; }
 .doc del { color: var(--del); background: var(--del-bg); text-decoration-thickness: 1.5px; border-radius: 3px; padding: 0 2px; }
 .doc ins { text-decoration: none; }
+.maybe, .list .orig.go { background: transparent; color: inherit; text-decoration: underline dotted var(--warn-ink) 2px; text-underline-offset: 3px; cursor: pointer; }
+.doc .maybe.here { background: var(--warn-bg); }
+.list .orig.go { border: 0; padding: 0; font-family: inherit; text-align: left; }
 
 .rail { display: grid; gap: 14px; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 72px); }
 @media (max-width: 900px) { .rail { position: static; } }
@@ -139,10 +142,12 @@ textarea { width: 100%; box-sizing: border-box; min-height: 230px; resize: verti
     <article class="sheet" aria-label="The document"><div id="doc" class="doc"></div></article>
     <aside class="rail">
       <section class="card"><h2>Needs review <span id="n-review">0</span></h2><ul id="review" class="list"></ul></section>
+      <section id="check-card" class="card" hidden><h2>Check these <span id="n-check">0</span></h2>
+        <p class="note" style="margin:0 0 10px">Still in the text. Any of these may be a name, a brand or a project.</p><ul id="check" class="list"></ul></section>
       <section class="card"><h2>Hidden <span id="n-hidden">0</span></h2><ul id="hidden" class="list"></ul>
         <p class="note">Untick one to send the original. Every mention follows.</p></section>
       <section class="card"><h2>Your words <span id="n-words">0</span></h2><ul id="words" class="list"></ul>
-        <p class="note">Highlight text in the memo to add it. A firm's list carries client and project names across every document.</p></section>
+        <p class="note" id="words-note">Highlight text in the memo to add it. A firm's list carries client and project names across every document.</p></section>
     </aside>
   </div>
 
@@ -185,7 +190,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const st = { terms: [], keep: new Set(), confirmed: new Set(), view: 'bubbles', policy: 'flag' };
+  const st = { terms: [], keep: new Set(), confirmed: new Set(), left: new Set(), view: 'bubbles', policy: 'flag' };
   let TEXT = '', NAME = '', BYTES = null; // BYTES: the original .docx, for an edited copy
   let full = null; // every finding, nothing kept
   let sent = null; // what gets sent, with the kept ones left in
@@ -193,10 +198,33 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   const weakOf = (s) => { const own = s.sources.filter((x) => x !== 'alias'); return own.length === 1 && WEAK.has(own[0]); };
   const entityKeyOf = (r, id) => r.entities.find((e) => e.id === id)?.key;
 
+  // what `agent-obf review` hands over (src/review-server.js): the models' finds, the word list, the command's settings
+  let GIVEN = { found: [], terms: [], keep: [] };
+  let saveWords = () => {}, saveKey = () => {}; // and where words and the key are saved; a page opened from disk saves nothing
+  const allTerms = () => [...GIVEN.terms, ...st.terms.map((t) => ({ word: t.word, type: t.type }))];
+  let checks = []; // words left in that may be names: [{ text, type, at: [offsets] }]
+
+  /** Where a word stands in the text as a whole word, outside everything hidden. */
+  function mentions(word) {
+    const at = [], letter = /[\p{L}\p{N}]/u;
+    for (let i = TEXT.indexOf(word); i >= 0; i = TEXT.indexOf(word, i + word.length)) {
+      const end = i + word.length;
+      if (!letter.test(TEXT[i - 1] ?? '') && !letter.test(TEXT[end] ?? '') && !sent.spans.some((s) => s.start < end && s.end > i)) at.push(i);
+    }
+    return at;
+  }
+
+  // a word the person hides: here at once, and in their word list
+  function addWord(word, type) { st.terms.push({ word, type }); run(); saveWords(); }
+
   function run() {
-    const terms = st.terms.map((t) => ({ word: t.word, type: t.type }));
-    full = AgentObf.scrub(TEXT, { terms });
-    sent = AgentObf.scrub(TEXT, { terms, keep: [...st.keep] });
+    const { found, categories, strict, keep } = GIVEN, terms = allTerms();
+    full = AgentObf.scrub(TEXT, { terms, found, categories, strict, keep });
+    sent = AgentObf.scrub(TEXT, { terms, found, categories, strict, keep: [...keep, ...st.keep] });
+    // not what the person already chose to leave, here or among the hidden values
+    const kept = full.entities.filter((e) => st.keep.has(e.key)).flatMap((e) => e.values);
+    checks = sent.residual.filter((r) => !st.left.has(r.text) && !kept.some((v) => v.includes(r.text) || r.text.includes(v)))
+      .map((r) => ({ ...r, at: mentions(r.text) })).filter((r) => r.at.length).sort((a, b) => b.at.length - a.at.length);
     // an entity is weak when every one of its own mentions rests on thin evidence and nobody confirmed it
     const ents = new Map();
     for (const s of sent.spans) {
@@ -217,17 +245,26 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     return b;
   }
 
+  function checkButtons(c) {
+    const hide = el('button', 'mini go', 'Hide it'); hide.onclick = () => { hideTip(true); addWord(c.text, c.type); };
+    const leave = el('button', 'mini', 'Leave it in'); leave.onclick = () => { hideTip(true); st.left.add(c.text); run(); };
+    return [hide, leave];
+  }
+
   function render(ents) {
     const doc = $('doc'); doc.replaceChildren();
     // kept values: where the full run found something the sent run left in
     const keptRanges = full.spans.filter((s) => st.keep.has(entityKeyOf(full, s.id)));
-    const marks = [...sent.spans.map((s) => ({ ...s, kind: 'chip' })), ...keptRanges.map((s) => ({ ...s, kind: 'kept' }))]
+    const marks = [...sent.spans.map((s) => ({ ...s, kind: 'chip' })), ...keptRanges.map((s) => ({ ...s, kind: 'kept' })),
+      ...checks.flatMap((c, i) => c.at.map((start) => ({ start, end: start + c.text.length, text: c.text, check: i, kind: 'maybe' })))]
       .sort((a, b) => a.start - b.start);
     let at = 0;
     for (const m of marks) {
       if (m.start < at) continue;
       doc.append(TEXT.slice(at, m.start));
-      if (m.kind === 'kept') {
+      if (m.kind === 'maybe') {
+        const k = el('mark', 'maybe', m.text); k.dataset.check = m.check; k.title = 'Still in the text. Click to hide it or leave it in.'; doc.append(k);
+      } else if (m.kind === 'kept') {
         const k = el('span', 'kept', m.text); k.dataset.keep = entityKeyOf(full, m.id); k.title = 'Sent as written. Click to hide it again.'; doc.append(k);
       } else if (st.view === 'redline') {
         doc.append(el('del', null, m.text), el('ins', null, ' '), chipFor(m, ents.get(m.id)));
@@ -248,6 +285,20 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
       acts.append(ok, keep); li.append(acts); return li;
     }) : [el('p', 'empty', 'Nothing doubtful left.')]));
 
+    $('check-card').hidden = !checks.length;
+    $('n-check').textContent = checks.length;
+    $('check').replaceChildren(...checks.map((c, i) => {
+      const li = el('li'), at = c.at[0], near = (a, b) => TEXT.slice(Math.max(0, a), b).replace(/\s+/g, ' ');
+      const word = el('button', 'orig go', c.text); word.type = 'button'; word.title = 'Show it in the document';
+      word.onclick = () => {
+        for (const n of document.querySelectorAll('#doc .here')) n.classList.remove('here');
+        const n = document.querySelector(`#doc .maybe[data-check="${i}"]`);
+        n?.classList.add('here'); n?.scrollIntoView({ block: 'center' });
+      };
+      li.append(el('span', 'chip', c.type), word, el('span', 'meta', `${c.at.length} mention${c.at.length > 1 ? 's' : ''}: \u2026${near(at - 28, at)}${c.text}${near(at + c.text.length, at + c.text.length + 28)}\u2026`));
+      const acts = el('span', 'acts'); acts.append(...checkButtons(c)); li.append(acts); return li;
+    }));
+
     const shown = full.entities;
     $('n-hidden').textContent = sent.entities.length;
     $('hidden').replaceChildren(...shown.map((fe) => {
@@ -263,16 +314,16 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
 
     $('n-words').textContent = st.terms.length;
     $('words').replaceChildren(...(st.terms.length ? st.terms.map((t, i) => {
-      const li = el('li'); const x = el('button', 'mini', 'Remove'); x.onclick = () => { st.terms.splice(i, 1); run(); };
+      const li = el('li'); const x = el('button', 'mini', 'Remove'); x.onclick = () => { st.terms.splice(i, 1); run(); saveWords(); };
       li.append(el('span', 'chip', t.type), el('span', 'orig', t.word)); const a = el('span', 'acts'); a.append(x); li.append(a); return li;
     }) : [el('p', 'empty', 'None yet.')]));
 
     const by = {}; for (const e of sent.entities) by[e.type] = (by[e.type] ?? 0) + 1;
     $('counts').textContent = Object.entries(by).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(' \u00b7 ');
-    const waiting = review.length;
+    const waiting = review.length + checks.length;
     const status = $('status'); status.replaceChildren(el('span', 'dot'));
     status.className = 'pill ' + (waiting ? 'warn' : 'ok');
-    status.append(waiting ? (st.policy === 'block' ? `${waiting} to review before sending` : `${waiting} flagged, masked anyway`) : 'Ready to send');
+    status.append(waiting ? (st.policy === 'block' ? `${waiting} to review before sending` : [review.length && `${review.length} flagged, masked anyway`, checks.length && `${checks.length} left in, to check`].filter(Boolean).join('; ')) : 'Ready to send');
     $('copy').disabled = st.policy === 'block' && waiting > 0;
     restoreAnswer();
   }
@@ -319,12 +370,19 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     row.append(keep); tip.append(row);
     pinned = pin; place(tip, chip.getBoundingClientRect());
   }
+  function showCheck(c, node) {
+    const row = el('div', 'row'); row.append(...checkButtons(c));
+    tip.replaceChildren(el('div', 'lbl', 'Still in the text'), el('div', 'val', c.text),
+      el('p', 'ev', `This may be ${{ PERSON: 'a person', ORG: 'a company, brand or project' }[c.type] ?? 'private'}. ${c.at.length} mention${c.at.length > 1 ? 's' : ''} in this document.`), row);
+    pinned = true; place(tip, node.getBoundingClientRect());
+  }
   function hideTip(force) { if (pinned && !force) return; tip.hidden = true; pinned = false; }
   document.addEventListener('mouseover', (e) => { const c = e.target.closest?.('#doc .chip'); if (c && !pinned) showTip(c, false); });
   document.addEventListener('mouseout', (e) => { const c = e.target.closest?.('#doc .chip'); if (c && !tip.contains(e.relatedTarget)) hideTip(false); });
   tip.addEventListener('mouseleave', () => hideTip(false));
   document.addEventListener('click', (e) => {
     const c = e.target.closest('#doc .chip'); if (c) { showTip(c, true); return; }
+    const q = e.target.closest('#doc .maybe'); if (q) { showCheck(checks[q.dataset.check], q); return; }
     const k = e.target.closest('#doc .kept'); if (k) { st.keep.delete(k.dataset.keep); run(); return; }
     if (!tip.contains(e.target)) hideTip(true);
     if (!pop.contains(e.target)) pop.hidden = true;
@@ -343,7 +401,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     const row = el('div', 'row');
     for (const [type, label] of [['ORG', 'Company'], ['PERSON', 'Person'], ['PLACE', 'Place'], ['PRIVATE', 'Other']]) {
       const b = el('button', 'mini go', label);
-      b.onclick = () => { st.terms.push({ word, type }); pop.hidden = true; sel.removeAllRanges(); run(); };
+      b.onclick = () => { pop.hidden = true; sel.removeAllRanges(); addWord(word, type); };
       row.append(b);
     }
     pop.append(row); place(pop, box);
@@ -370,7 +428,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
 
   function load(text, name) {
     TEXT = String(text).replace(/\r\n?/g, '\n'); NAME = name || 'Pasted text'; BYTES = null;
-    st.terms = []; st.keep.clear(); st.confirmed.clear();
+    st.terms = []; st.keep.clear(); st.confirmed.clear(); st.left.clear();
     $('fname').textContent = NAME;
     for (const id of ['work', 'desk', 'intro']) $(id).hidden = false;
     $('load').hidden = true;
@@ -401,8 +459,9 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   // a file is often named after the person or client in it: downloads get the name scrubbed like the text
-  const base = () => AgentObf.scrub(NAME.replace(/\.[^.]+$/, ''), { terms: st.terms.map((t) => ({ word: t.word, type: t.type })), session: sent.session }).text || 'document';
+  const base = () => AgentObf.scrub(NAME.replace(/\.[^.]+$/, ''), { terms: allTerms(), session: sent.session }).text || 'document';
   $('download').onclick = async () => {
+    saveKey(); // whenever the text leaves the page
     if (!BYTES) return save(`${base()} (scrubbed).txt`, 'text/plain', sent.text);
     // the same Word file, values replaced in place; it is read back and refused if anything survived
     try { save(`${base()} (scrubbed).docx`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await AgentObf.scrubDocx(BYTES, sent)); }
@@ -417,7 +476,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     const record = {
       tool: 'agent-obf', at: new Date().toISOString(), document: { sha256: digest }, policy: st.policy, policyLocked: locked,
       replaced: [...ids.values()].map((e) => ({ ...e, evidence: [...e.evidence], reviewed: !pending.includes(e.id) })),
-      keptByReviewer: st.keep.size, addedByReviewer: st.terms.map((t) => t.type), leakGateCatches: sent.gate.length,
+      keptByReviewer: st.keep.size, addedByReviewer: st.terms.map((t) => t.type), leftInUnchecked: checks.length, leakGateCatches: sent.gate.length,
       note: 'No values are in this record. The key that maps placeholders to values stayed with the reviewer.',
     };
     // no file name, in the record or on it: a name the scrub missed would be a value in a record meant to be filed anywhere
@@ -429,6 +488,7 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     post({ type: 'agent-obf:scrubbed', name: base() + (NAME.match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? ''), text: sent.text, counts: sent.counts });
     try { await navigator.clipboard.writeText(sent.text); b.textContent = 'Copied'; }
     catch { b.textContent = parent ? 'Sent to the app' : 'Copy blocked here'; }
+    saveKey();
     setTimeout(() => { b.textContent = was; }, 1600);
   };
   $('answer').addEventListener('input', restoreAnswer);
@@ -444,7 +504,29 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   }
 
   AgentObf.setNameLists(/*NAMES*/);
-  if (params.get('sample') === '1') load(SAMPLE, SAMPLE_NAME);
+  // `agent-obf review` serves this page with one document
+  if (/*LOCAL*/false) (async () => {
+    const put = async (path, body, what) => {
+      try {
+        const r = await fetch(path, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        const o = await r.json(); if (!r.ok) throw new Error(o.error);
+        return o;
+      } catch (e) { $('status').className = 'pill warn'; $('status').textContent = `${what} not saved: ${e.message}`; return null; }
+    };
+    $('open').hidden = $('load').hidden = true; // one document a run: its key and word list are the command's
+    GIVEN = await (await fetch('doc')).json();
+    load(GIVEN.text, GIVEN.name);
+    if (GIVEN.docx) BYTES = new Uint8Array(await (await fetch('file')).arrayBuffer());
+    saveKey = () => put('key', sent.key, 'The key was');
+    // one save at a time, each the whole list, so quick clicks can't land out of order
+    let saving = Promise.resolve();
+    saveWords = () => { saving = saving.then(async () => {
+      const o = await put('words', st.terms, 'Your word was');
+      if (o) $('words-note').textContent = `Saved in ${GIVEN.termsName}, so your next document hides them too.${o.notSaved.length ? ` Hidden here only: ${o.notSaved.join(', ')}.` : ''}`;
+    }); };
+    $('words-note').textContent = `Highlight text to add it. Words you hide are saved in ${GIVEN.termsName}${GIVEN.terms.length ? ` (${GIVEN.terms.length} there now)` : ''}, so your next document hides them too.`;
+  })().catch((e) => { $('load').hidden = false; $('loadnote').textContent = `Could not load the document: ${e.message}`; });
+  else if (params.get('sample') === '1') load(SAMPLE, SAMPLE_NAME);
   post({ type: 'agent-obf:ready' });
 })();
 </script>

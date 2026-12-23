@@ -32,6 +32,7 @@ network, each only when you use it:
 agent-obf scrub memo.docx --out memo.txt        # writes memo.txt and memo.docx.key.json (mode 600)
 # send memo.txt to Claude, ChatGPT or anyone; save the answer as answer.txt
 agent-obf restore answer.txt --key memo.docx.key.json
+agent-obf review memo.docx --terms kroger.txt    # the same in your browser, with a list of what may have been missed
 agent-obf check memo.docx                       # list what would be replaced; writes nothing
 agent-obf scrub memo.docx --out memo-safe.docx  # the same Word file, values replaced in place, formatting kept
 ```
@@ -47,7 +48,7 @@ the same copy.
   They are found in every spelling: any case, possessive, plural, hyphenated, inside identifiers, glued into a domain.
 - **A local model:** `--model qwen3:8b` asks Ollama at `--ollama` (default `http://127.0.0.1:11434`).
 - **What it is unsure of:** with a local model on, words the model half suspects are left in and listed for you to
-  check ("still looks identifying"). Add the ones that matter to your word list.
+  check ("still looks identifying"). `agent-obf review` lets you hide them with a click.
 - **Categories:** `--on dates`, `--off ids` and so on; `agent-obf --help` lists them. Dates and ages are off by
   default, because the analysis usually needs them.
 - **In a browser:** [schliewesystems.com/obfuscate](https://schliewesystems.com/obfuscate) runs the same engine
@@ -120,7 +121,15 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
 
 ## The review page and the browser extension
 
-- **Review page:** `npm run build:web` makes `dist/review.html`, one file you can open from disk or host anywhere.
+- **`agent-obf review <file>`** runs the local models you have pulled and opens the review page for that document.
+  - **Check these** lists words still in the text that a model half suspects are names, brands or projects. One click
+    hides a word everywhere, and one leaves it in. You can also highlight any other text to hide it.
+  - Words you hide are saved in your word list, so your next document hides them from the start. Give each client its
+    own list with `--terms client.txt`; the file is made if it is not there. Removing a word takes it out again.
+  - The key is written beside the document when you copy or download, for `agent-obf restore` later.
+  - The page is served by the command itself, to this machine only, at an address with a random token in it. It loads
+    and sends nothing beyond that, and stops when you press Ctrl-C.
+- **Review page as one file:** `npm run build:web` makes `dist/review.html`, one file you can open from disk or host anywhere.
   - Open a document or paste text. Every replacement is a green bubble you can hover, confirm or undo, and you can
     highlight anything that was missed.
   - Download the scrubbed text, or an audit record. The audit record lists each replacement's id, type and evidence,
@@ -391,7 +400,10 @@ any firm has, such as Legal, as identifiers; without those the page rate is 35.5
 (a bare number is not a person), which changed no leak on dev.
 
 On dev, listing what GLiNER half suspects tells the person about some of what was missed: a miss with no note was left
-in 27% of long pages instead of 53%, for about 8 notes per document. This was not measured on the holdout.
+in 27% of long pages instead of 53%, for about 8 notes per document. About one note in eight was a real identifier. Going
+through those 45 documents client by client, hiding the right ones and keeping each client's list for the next document
+brought the leak rate from 53% to 22%. That assumes a person who picks every right one. None of this was measured on the
+holdout.
 
 The two local models find what the rules can't: lowercase names and nicknames in chat, and companies with no Inc or
 LLC. GLiNER's score cut-off (0.3) was chosen on the dev split, where lowering it from 0.5 roughly halved leaks for a

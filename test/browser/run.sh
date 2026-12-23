@@ -14,6 +14,7 @@ python3 -m http.server 4192 --bind 127.0.0.1 >/dev/null 2>&1 & c=$!
 trap 'kill $a $b $c' EXIT
 sleep 1
 echo "== review page"; uv run -q --with playwright python "$here/review.py" "$work"
+echo "== agent-obf review"; uv run -q --with playwright python "$here/review-local.py" "$root" "$work"
 echo "== extension";   uv run -q --with playwright python "$here/extension.py" "$root/dist/extension" "$work"
 echo "== Word add-in (office.js stand-in)"; uv run -q --with playwright python "$here/office.py" "$root/dist/office" "$here/office-stub.js" "$here/fixture.docx"
 echo "== gateway review page"; uv run -q --with playwright python "$here/review-admin.py" "$root"
