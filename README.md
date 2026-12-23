@@ -28,7 +28,7 @@ network, each only when you use it:
 
 ## One memo, there and back
 
-A made-up client memo went through the review page to a chat AI on 2026-12-23. The page takes the names out; the answer
+A made-up client memo went through the review page to ChatGPT on 2026-12-23. The page takes the names out; the answer
 comes back with placeholders and gets its names again, on your machine.
 
 ![The review page: the memo with bubbles where names were, the AI's answer with placeholders, and the same answer with the real names back](docs/img/round-trip.png)
@@ -47,14 +47,14 @@ This is one memo; the numbers are below.
 
 ## Beside other tools
 
-570 documents that no rule here was written on, run through each tool and scored by the same script. The numbers are the
+570 documents that no rule here was tuned on, run through each tool and scored by the same script. The numbers are the
 share of documents where a name, company, contact detail, account or ID number, address or credential **could still be
 read in full afterwards**. Lower is better.
 
 | | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents | Ordinary text hidden by mistake |
 |---|---|---|---|---|---|---|
-| **agent-obf**, rules + both models | 2.0% | 9.0% | 3.8% | 0.0% | 53.3% | 8.8% |
-| agent-obf, rules only | 11.5% | 19.0% | 30.0% | 0.0% | 73.3% | 5.6% |
+| **agent-obf**, rules + both models | 2.0% | 9.0% | 3.8% | 0.0% | 53.3% | 7.7% |
+| agent-obf, rules only | 11.5% | 19.0% | 30.0% | 0.0% | 73.3% | 5.1% |
 | OpenAI privacy-filter, alone | 62.0% | 58.0% | 43.3% | 96.7% | 100.0% | 1.1% |
 | GLiNER-PII base, alone | 75.0% | 40.0% | 6.7% | 83.3% | 100.0% | 4.4% |
 | DeTars-PII 3.1.1 | 44.0% | 20.0% | 15.2% | 53.3% | 100.0% | 5.4% |
@@ -64,7 +64,7 @@ read in full afterwards**. Lower is better.
 | LLM Guard 0.3.16, companies and addresses on | 70.5% | 45.0% | 24.3% | 26.7% | 100.0% | 2.9% |
 | LLM Guard 0.3.16, as shipped | 93.0% | 78.0% | 31.9% | 90.0% | 100.0% | 1.7% |
 
-Long documents hold about 250 such values each. agent-obf removes 96.4% of them and the next best tool 90.6%, so
+Long documents hold about 250 such values each. agent-obf removes 96.3% of them and the next best tool 90.6%, so
 something is often left, which is why a person has to read the result.
 
 The last column is the price: agent-obf hides more ordinary text than most of the others. We made both the tool and this
@@ -449,7 +449,7 @@ intervals. On the holdout, last run with the models on 2026-12-22 at commit 8375
 **A part of an identifier can be left where the whole is not**: the suite and postcode of an address whose street is
 hidden, or "Insights" after a hidden "SocioSpark". Until 2026-12-23 the scorer counted those as removed, so the table
 above does not show them. It now prints both counts. On dev, with both models, a whole identifier or any word of one is
-left in 13.0% of Gretel documents (4.7% in full), 1.8% of Nemotron-PII (0.5%), 9.8% of PrivacyBench (7.3%) and 5.5% of
+left in 13.3% of Gretel documents (5.0% in full), 1.8% of Nemotron-PII (0.5%), 9.8% of PrivacyBench (7.4%) and 5.5% of
 TAB (4.7%); before the rules learned to take the rest of an address with its street, Gretel's was 32.3%. On the
 holdout this count has been run for the rules alone: 25.7% Gretel, 15.2% Nemotron-PII, 28.7% and 75.2% PrivacyBench
 messages and pages, 6.3% TAB. Every other leak rate in this README is the "in full" one unless it says otherwise.
@@ -477,9 +477,11 @@ laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` l
 **The documents** (`eval/data/compare`, built by `eval/fetch.py`): 200 Nemotron-PII forms, letters and records, 100 Gretel
 finance documents, 210 PrivacyBench emails and Slack messages, 30 TAB court cases and 30 long PrivacyBench documents
 (22,000 characters each on average). None is in dev or the holdout. They come from the same public datasets as dev, and the
-PrivacyBench ones are about the same fifteen invented people and firms, so agent-obf has some home advantage. Its rules were
-last changed at commit 4679dc1, before the full run and from dev alone. Ten of the 570 had been run before that, to try the
-script; what agent-obf missed in any of them was not looked at.
+PrivacyBench ones are about the same fifteen invented people and firms, so agent-obf has some home advantage. Its rules
+were settled on dev alone before the full run. Ten of the 570 had been run before that, to try the script; what agent-obf
+missed in any of them was not looked at. The rules changed once more on 2026-12-23, after the
+[answer test](#are-the-answers-as-good) showed too much hidden in 48 of these documents. Those fixes were tuned on dev too.
+They moved no number in the leak tables; ordinary text hidden by mistake went from 8.8% to 7.7%.
 
 **The tools** run as their makers ship them, at the versions named, in containers with no network
 ([Dockerfile](eval/compare/Dockerfile), [tools.py](eval/compare/tools.py)). Presidio and LLM Guard do not look for
@@ -521,8 +523,8 @@ Ordinary text hidden by mistake, as a share of its letters and digits:
 
 | | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents |
 |---|---|---|---|---|---|
-| **agent-obf**, rules + both models | 4.3% | 10.5% | 3.4% | 9.8% | 9.7% |
-| agent-obf, rules only | 3.6% | 8.5% | 0.7% | 3.3% | 6.5% |
+| **agent-obf**, rules + both models | 4.1% | 9.8% | 3.2% | 9.3% | 8.0% |
+| agent-obf, rules only | 3.4% | 8.1% | 0.7% | 3.1% | 5.8% |
 | OpenAI privacy-filter, alone | 0.2% | 2.3% | 0.2% | 0.3% | 1.4% |
 | GLiNER-PII base, alone | 0.8% | 3.0% | 2.6% | 7.4% | 4.9% |
 | DeTars-PII 3.1.1 | 0.7% | 5.4% | 3.8% | 7.5% | 6.2% |

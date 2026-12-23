@@ -2,7 +2,7 @@
 // with the real text, once with what agent-obf would send, the placeholders in the answer then restored.
 //
 //   node eval/answers/run.mjs                    score the answers saved here (a second; no AI, no account)
-//   --round 1   the first 48 documents (it found bugs, since fixed); the default is 2, the next 38, nobody had looked at
+//   --round 1   the first 48 documents (it found bugs, since fixed); the default is 2, 34 more that nobody had looked at
 //   node eval/answers/run.mjs --misses           and list every question the two did not both get right
 //   node eval/answers/run.mjs --run [claude,grok]    ask again, with your own accounts; continues where it stopped
 //   node eval/answers/run.mjs --run mine --ai 'mine=ollama run qwen3:8b'    any command that reads a prompt on stdin
