@@ -436,7 +436,7 @@ records the hash of every file so a later run is known to test the same document
 
 The headline is the **leak rate**: the share of documents where at least one direct identifier (a name, company, contact
 detail, account or ID number, address or credential) can still be read in full after scrubbing. Brackets are 95% Wilson
-intervals. On the holdout, last run with the models on 2026-12-22 at commit d3225e0:
+intervals. On the holdout, last run with the models on 2026-12-22 at commit 8375dfe:
 
 | Holdout | Documents | Leak rate, rules only | Leak rate, rules + both local models | Direct identifiers removed (with models) | Ordinary text replaced by mistake (with models) |
 |---|---|---|---|---|---|
@@ -478,7 +478,7 @@ laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` l
 finance documents, 210 PrivacyBench emails and Slack messages, 30 TAB court cases and 30 long PrivacyBench documents
 (22,000 characters each on average). None is in dev or the holdout. They come from the same public datasets as dev, and the
 PrivacyBench ones are about the same fifteen invented people and firms, so agent-obf has some home advantage. Its rules were
-last changed at commit 17d5ac1, before the full run and from dev alone. Ten of the 570 had been run before that, to try the
+last changed at commit 4679dc1, before the full run and from dev alone. Ten of the 570 had been run before that, to try the
 script; what agent-obf missed in any of them was not looked at.
 
 **The tools** run as their makers ship them, at the versions named, in containers with no network
