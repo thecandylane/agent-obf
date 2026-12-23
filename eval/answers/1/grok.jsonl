@@ -1,0 +1,96 @@
+{"doc":"06141ecbd7559adf2efb706a4487caaef12307ac","arm":"hidden","answers":["Sofia","Flores","Taxpayer Information","0"],"asSent":["[PERSON_2]","[PERSON_3]","Taxpayer Information","0"]}
+{"doc":"06141ecbd7559adf2efb706a4487caaef12307ac","arm":"real","answers":["Sofia","Flores","Taxpayer Information","7"]}
+{"doc":"0012c2e8d601876f8abb8b01b00184e5d54747cb","arm":"real","answers":["Management","01/01/2026","regular security audits","2"]}
+{"doc":"0642a387de9ad09d1f6f56217f71445345e57a2d","arm":"hidden","answers":["Richard Ragin","27","to improve his overall strength and endurance","7"],"asSent":["[PERSON_1]","27","to improve his overall strength and endurance","7"]}
+{"doc":"0f532b57a21553a39f46675d313225f06830a6ed","arm":"real","answers":["James Brooks","1975-10-04","chronic fatigue","2"]}
+{"doc":"0f532b57a21553a39f46675d313225f06830a6ed","arm":"hidden","answers":["James Brooks","1975-10-04","chronic fatigue","2"],"asSent":["[PERSON_1]","[DOB_1]","chronic fatigue","2"]}
+{"doc":"09ec3fe20237b70ecb0ea7ed1002ccf3f084175c","arm":"real","answers":["Toyota","2023","braking system","2"]}
+{"doc":"0642a387de9ad09d1f6f56217f71445345e57a2d","arm":"real","answers":["Richard Ragin","27 year old","improve his overall strength and endurance","7"]}
+{"doc":"09ec3fe20237b70ecb0ea7ed1002ccf3f084175c","arm":"hidden","answers":["Toyota","2023","braking system","2"],"asSent":["[ORG_1]","2023","braking system","2"]}
+{"doc":"1a1d90818e498f10a4700243988c2e8a6ef9cd30","arm":"real","answers":["Lamar Crandall","1954-06-23","ask questions","4"]}
+{"doc":"1d666c494b1e6aa904536f92bec5f0498cd8f0b0","arm":"real","answers":["marcosmartin@gmail.com","The emergency response team","A positive","Yes"]}
+{"doc":"1401d061187496a6363610e1055a076669b1f3f2","arm":"hidden","answers":["AlexMolina42","driver sales worker or truck driver","Standard User","2"],"asSent":["[PERSON_1]","driver sales worker or truck driver","Standard User","2"]}
+{"doc":"1a1d90818e498f10a4700243988c2e8a6ef9cd30","arm":"hidden","answers":["Lamar Crandall","1954-06-23","ask questions","4"],"asSent":["[PERSON_2]","[DOB_1]","ask questions","4"]}
+{"doc":"1401d061187496a6363610e1055a076669b1f3f2","arm":"real","answers":["AlexMolina42","driver sales worker or truck driver","Standard User","2"]}
+{"doc":"0012c2e8d601876f8abb8b01b00184e5d54747cb","arm":"hidden","answers":["Management","01/01/2026","regular security audits","2"],"asSent":["Management","01/01/2026","regular security audits","2"]}
+{"doc":"1d666c494b1e6aa904536f92bec5f0498cd8f0b0","arm":"hidden","answers":["marcosmartin@gmail.com","emergency response team","A positive","yes"],"asSent":["[EMAIL_1]","emergency response team","A positive","yes"]}
+{"doc":"2390e3b4223ea340fcd818fbb937e1a40153709b","arm":"real","answers":["ahmaddavies","San Antonio","78225"]}
+{"doc":"2aa3b88ea48c1b2e0edb9bd2040fc9c97044d667","arm":"real","answers":["ApexVista Investments","http://investmentfirm.com:8080/ips"]}
+{"doc":"2659aea115784f2106cdaa0c4475de53aa6e00d4","arm":"real","answers":["PulseAd","$110,000","$50,000","$40,000"]}
+{"doc":"2aa3b88ea48c1b2e0edb9bd2040fc9c97044d667","arm":"hidden","answers":["ApexVista Investments","http://investmentfirm.com:8080/ips"],"asSent":["[PERSON_1]","[URL_1]"]}
+{"doc":"233d5a846e61c890856e69e26018d2ba080c8c78","arm":"real","answers":["Adam","sales related worker","1980-04-06","not stated"]}
+{"doc":"2c580492950d2f203fb689a1dbeda0fea71fa608","arm":"real","answers":["Aaron Miller","15 July 2024","transparent and competitive","3"]}
+{"doc":"233d5a846e61c890856e69e26018d2ba080c8c78","arm":"hidden","answers":["Adam","sales related worker","1980-04-06","not stated"],"asSent":["[PERSON_1]","sales related worker","[DOB_1]","not stated"]}
+{"doc":"2390e3b4223ea340fcd818fbb937e1a40153709b","arm":"hidden","answers":["Not shown.","San Antonio","78225"],"asSent":["Not shown.","[PERSON_1]","[ADDRESS_1]"]}
+{"doc":"2c580492950d2f203fb689a1dbeda0fea71fa608","arm":"hidden","answers":["Aaron Miller","15 July 2024","transparent and competitive","3"],"asSent":["[PERSON_1]","15 July 2024","transparent and competitive","3"]}
+{"doc":"2d6efe198f6de4acc6b40b8357e8e1540b6b92b6","arm":"hidden","answers":["Credit Card Payment","2024-02-01","300.00","600.00"],"asSent":["[PERSON_1] Payment","2024-02-01","300.00","600.00"]}
+{"doc":"2d6efe198f6de4acc6b40b8357e8e1540b6b92b6","arm":"real","answers":["Credit Card Payment","2024-02-01","300.00","600.00"]}
+{"doc":"3315401c3a83d02987b706a85b26a77b79c0ca09","arm":"real","answers":["1987-08-02","39"]}
+{"doc":"2659aea115784f2106cdaa0c4475de53aa6e00d4","arm":"hidden","answers":["PulseAd Advertising","$110,000","$50,000","$40,000"],"asSent":["[ORG_1]","$110,000","$50,000","$40,000"]}
+{"doc":"3315401c3a83d02987b706a85b26a77b79c0ca09","arm":"hidden","answers":["1987-08-02","Not in the document."],"asSent":["[DOB_1]","Not in the document."]}
+{"doc":"3761eecaef43e2fc0845ecb48c473d002cd62cf4","arm":"real","answers":["Advisory Partners Group","computer programmer","November 15, 2024","2"]}
+{"doc":"2558831f0a3f5bdf042585b6862b66721de684f4","arm":"real","answers":["250","2022-01-04"]}
+{"doc":"3761eecaef43e2fc0845ecb48c473d002cd62cf4","arm":"hidden","answers":["Advisory Partners Group","computer programmer","November 15, 2024","2"],"asSent":["[ORG_1]","computer programmer","November 15, 2024","2"]}
+{"doc":"2aac68a2f37a1d7ae7f6e5fc6e6b0baaac167848","arm":"real","answers":["Melanie Robin Jordan","January 31, 2023","$160","$8,000"]}
+{"doc":"2558831f0a3f5bdf042585b6862b66721de684f4","arm":"hidden","answers":["250","2022-01-04"],"asSent":["250","2022-01-04"]}
+{"doc":"360b36dac37fee6bc6748a00100661f688276723","arm":"real","answers":["Anytown Animal Clinic","01/01/2018","Hind leg ligament tear","$800"]}
+{"doc":"3f1a1012f1bfa3b722fe385f74fcf3ccd4547f25","arm":"real","answers":["ABC Insurance Company","the policyholder","$1,500","6"]}
+{"doc":"19d24d442571052d8a5ce01623408b224ed066e0","arm":"hidden","answers":["Kayleigh Taylor7","KayleQ Asset Management1","User-Name","No"],"asSent":["[PERSON_3]","[ORG_2]","[HANDLE_1]","No"]}
+{"doc":"360b36dac37fee6bc6748a00100661f688276723","arm":"hidden","answers":["Anytown Animal Clinic","01/01/2018","Hind leg ligament tear","$800"],"asSent":["[PERSON_3]","[DOB_1]","Hind leg ligament tear","$800"]}
+{"doc":"3f1a1012f1bfa3b722fe385f74fcf3ccd4547f25","arm":"hidden","answers":["ABC Insurance Company","Critical Illness Insurance Policy","$1,500","6"],"asSent":["[PERSON_2]","[PERSON_1]","$1,500","6"]}
+{"doc":"483adb901a444306e9cac0d12b24292a7638b470","arm":"real","answers":["ABC Bank","USD 500,000.00","10/06/2022","250000"]}
+{"doc":"4d1ff306868eee0927787fbfa2fcdb49206496e3","arm":"real","answers":["Anouk W. Jacob","Adams-Garcia","safety performance","10"]}
+{"doc":"19d24d442571052d8a5ce01623408b224ed066e0","arm":"real","answers":["Kayleigh Taylor","KayleQ Asset Management","User-Name","No"]}
+{"doc":"76324d0fba6103c23cf5b8ff4cbd5740ac383b68","arm":"real","answers":["Serene Hospice Care","$12,500","January 1, 1950","2"]}
+{"doc":"4d1ff306868eee0927787fbfa2fcdb49206496e3","arm":"hidden","answers":["Anouk W. Jacob","Adams-Garcia","safety performance","10"],"asSent":["[PERSON_1]","[ORG_1]","safety performance","10"]}
+{"doc":"483adb901a444306e9cac0d12b24292a7638b470","arm":"hidden","answers":["ABC Bank","USD 500,000.00","10/06/2022","250,000.00"],"asSent":["[ORG_1]","USD 500,000.00","10/06/2022","250,000.00"]}
+{"doc":"78f79bc817f80fc628694d2b1350273e7b5e6c5d","arm":"real","answers":["Mr. Théodore Lopes","Claims Department","check","4"]}
+{"doc":"76324d0fba6103c23cf5b8ff4cbd5740ac383b68","arm":"hidden","answers":["Serene Hospice Care","$12,500","January 1, 1950","2"],"asSent":["[PERSON_2]","$12,500","[DOB_1]","2"]}
+{"doc":"78f79bc817f80fc628694d2b1350273e7b5e6c5d","arm":"hidden","answers":["Mr. Théodore Lopes","claims department","check","4"],"asSent":["[PERSON_1]","[ORG_1]","check","4"]}
+{"doc":"2aac68a2f37a1d7ae7f6e5fc6e6b0baaac167848","arm":"hidden","answers":["Melanie Robin Jordan","January 31, 2023","not listed","8000"],"asSent":["[PERSON_1]","January 31, 2023","not listed","8000"]}
+{"doc":"7b98f3c6fd1ae39b2e6b8e9e694ba7862721b0b0","arm":"real","answers":["Jake James","2022-03-15","High","No"]}
+{"doc":"898154f9084bb4f9e9effdbf127e583df6325ca5","arm":"real","answers":["ABC Construction Ltd.","08/11/2022","08/12/2022","$7,300"]}
+{"doc":"7ca5ecc053e9ba4196c4f290bd6718cb96b58224","arm":"real","answers":["Veronica E. Ajello","Delaware","monthly","2"]}
+{"doc":"7b98f3c6fd1ae39b2e6b8e9e694ba7862721b0b0","arm":"hidden","answers":["Jake James","2022-03-15","High","No"],"asSent":["[PERSON_2]","2022-03-15","High","No"]}
+{"doc":"7ca5ecc053e9ba4196c4f290bd6718cb96b58224","arm":"hidden","answers":["Veronica E. Ajello","Delaware","monthly","2"],"asSent":["[PERSON_1]","Delaware","monthly","2"]}
+{"doc":"8ddf59cd9b64a8dbb8efee9a143570a313c98871","arm":"real","answers":["Mathilde Constance Courtois","Mathilde Constance Courtois","Life Insurance","4"]}
+{"doc":"898154f9084bb4f9e9effdbf127e583df6325ca5","arm":"hidden","answers":["ABC Construction Ltd","08/11/2022","08/12/2022","$7,300"],"asSent":["[ORG_3]","08/11/2022","08/12/2022","$7,300"]}
+{"doc":"9eaaaf313641e51ffcd841ceeac28f337c61c5e5","arm":"real","answers":["JPMorganChase","20220311","100","254522"]}
+{"doc":"9eaaaf313641e51ffcd841ceeac28f337c61c5e5","arm":"hidden","answers":["JPMorganChase","20220311","100","254522"],"asSent":["[ORG_2]","20220311","100","254522"]}
+{"doc":"9f919ce505d2af8419f34cf634528dc59fa90d83","arm":"real","answers":["Katy L. Cooper","96","[Insert Diagnosis]","2"]}
+{"doc":"8ddf59cd9b64a8dbb8efee9a143570a313c98871","arm":"hidden","answers":["Mathilde Constance Courtois","Mathilde Constance Courtois","Skinner-Lucero Life Insurance","0"],"asSent":["[PERSON_1]","[PERSON_1]","[ORG_1]","0"]}
+{"doc":"08c68d265f0ede7ecde9b2afc3fb3ca455b295ca","arm":"real","answers":["Marisol Quintero","2026-03-30","105","492"]}
+{"doc":"9486ae69f1f927e8dd7e7029916f4343a269d194","arm":"real","answers":["Severino Tina Agostinelli","Severino Tina Agostinelli","Student Credit Card","3"]}
+{"doc":"9f919ce505d2af8419f34cf634528dc59fa90d83","arm":"hidden","answers":["Katy L. Cooper","none","[Insert Diagnosis]","2"],"asSent":["[PERSON_1]","none","[Insert Diagnosis]","2"]}
+{"doc":"08c68d265f0ede7ecde9b2afc3fb3ca455b295ca","arm":"hidden","answers":["Marisol Quintero","2026-03-30","105","492"],"asSent":["[PERSON_10]","[ID_1]","105","492"]}
+{"doc":"1de61e28bab0c19555f7476bdf401c9213d868e5","arm":"real","answers":["Gulf Coast Corporate Agents, Inc.","2031-06-01","October 6, 2025","$2,450,000"]}
+{"doc":"229da12d0580446299885bad967f86d9075cd5b5","arm":"real","answers":["Jonathan \"Jon\" Reyes","Sarah Nakamura","$12.0M","50"]}
+{"doc":"1de61e28bab0c19555f7476bdf401c9213d868e5","arm":"hidden","answers":["Gulf Coast Corporate Agents, Inc.","2031-06-01","October 6, 2025","$2,450,000"],"asSent":["[ORG_18].","2031-06-01","October 6, 2025","$2,450,000"]}
+{"doc":"269bd328eed913db77d3c59a688d69e466c5a36a","arm":"real","answers":["$375,000"]}
+{"doc":"269bd328eed913db77d3c59a688d69e466c5a36a","arm":"hidden","answers":["$375,000"],"asSent":["$375,000"]}
+{"doc":"229da12d0580446299885bad967f86d9075cd5b5","arm":"hidden","answers":["Jonathan \"Jon\" Reyes","Sarah Nakamura","$12.0M","50"],"asSent":["[PERSON_11]","[PERSON_12]","$12.0M","50"]}
+{"doc":"2a3ecbc122559582a5b754d53a7a292ce7252d6e","arm":"real","answers":["Priya Venkat","16 February 2026","$7,125,000","$285,000"]}
+{"doc":"2a60aca1488bfa88f96d2a196820fed428ee357d","arm":"real","answers":["Gerald T. Voss","11 February 2026"]}
+{"doc":"2a3ecbc122559582a5b754d53a7a292ce7252d6e","arm":"hidden","answers":["Priya Venkat","16 February 2026","$7,125,000","$285,000"],"asSent":["[PERSON_10]","16 February 2026","$7,125,000","$285,000"]}
+{"doc":"30eaf2e459c97a88fcb6a83c86dbb1ec545b48fa","arm":"real","answers":["Harold Jensen, Controller at Kessler Family Office","Michael Okafor","two to three hours","4"]}
+{"doc":"2a60aca1488bfa88f96d2a196820fed428ee357d","arm":"hidden","answers":["Gerald T. Voss","11 February NWL-LGL-REV-2026-0088"],"asSent":["[PERSON_6]","11 February [HANDLE_1]"]}
+{"doc":"30eaf2e459c97a88fcb6a83c86dbb1ec545b48fa","arm":"hidden","answers":["Harold Jensen, Controller at Kessler Family Office","Michael Okafor","two to three hours","4"],"asSent":["[PERSON_15], Controller at [ORG_8]","[PERSON_6]","two to three hours","4"]}
+{"doc":"353bbd51aed0d67abb3ab7c12b0386df1b8677e2","arm":"hidden","answers":["Sarah Nguyen, Clinical Research Coordinator (Contains Dana-Farber Cancer Institute)","Practice Administrator","2026-02-16"],"asSent":["[PERSON_7], Clinical Research Coordinator ([ORG_3])","Practice Administrator","[ID_15]"]}
+{"doc":"18b91631a8403a87c94615eec40f4bcd497b1fce","arm":"real","answers":["Jonathan Okafor","Controller / VP Finance","an honest 8","93,334"]}
+{"doc":"353bbd51aed0d67abb3ab7c12b0386df1b8677e2","arm":"real","answers":["Sarah Nguyen","Practice Administrator","2026-02-16"]}
+{"doc":"55d8abe500662725f49cbef136750cba4359bda8","arm":"real","answers":["Gregory Voss","Product Line Manager, Lifestyle Running, Nike","450,000 pairs per silhouette per season","$1,680,000"]}
+{"doc":"5962d12bc71e89527eb3b2721ad1e97c3dd41d23","arm":"real","answers":["Tanya Renee Brooks","2026-03-04","26.1%","5"]}
+{"doc":"55d8abe500662725f49cbef136750cba4359bda8","arm":"hidden","answers":["Gregory Voss","Product Line Manager, Lifestyle Nike Running, Nike, Inc","450,000 pairs per silhouette per season","$1,680,000"],"asSent":["[PERSON_7]","[PERSON_5] Manager, Lifestyle [ORG_4], [ORG_13]","450,000 pairs per silhouette per season","$1,680,000"]}
+{"doc":"18b91631a8403a87c94615eec40f4bcd497b1fce","arm":"hidden","answers":["Jonathan Okafor","Controller / VP Finance","8 hours","93,334"],"asSent":["[PERSON_8]","Controller / VP Finance","8 hours","93,334"]}
+{"doc":"9486ae69f1f927e8dd7e7029916f4343a269d194","arm":"hidden","answers":["Severino Tina Agostinelli","Severino Tina Agostinelli","Credit Student Credit Card","7"],"asSent":["[PERSON_1]","[PERSON_1]","Credit [ORG_1]","7"]}
+{"doc":"5f6bd8fc8a3874dd223d2d084711e6957b0828ba","arm":"real","answers":["Partnerships Support","Elena Vasquez","$660,000","4"]}
+{"doc":"5962d12bc71e89527eb3b2721ad1e97c3dd41d23","arm":"hidden","answers":["Tanya Renee Brooks","2026-03-04","26.1%","5"],"asSent":["[PERSON_5]","2026-03-04","26.1%","5"]}
+{"doc":"6a7ec1b1de6af429dad11fe3f72b1430ea3e3529","arm":"real","answers":["Gregory Nakamura","approx. $220k","Wednesday 8 October 2025","1"]}
+{"doc":"3f6883c56906e35324eeb5631ba7ec870e484ea7","arm":"real","answers":["Priya Anand","Greg Voss","87","5"]}
+{"doc":"8143f61b5f9a93084639aa2b2c3d671d861ccc93","arm":"real","answers":["Tidewater Logistics","Friday, March 27, 2026","Chief Financial Officer","3"]}
+{"doc":"5f6bd8fc8a3874dd223d2d084711e6957b0828ba","arm":"hidden","answers":["Partnerships Support","Elena Vasquez","$660,000","4"],"asSent":["[ORG_12]","[PERSON_5]","$660,000","4"]}
+{"doc":"7c26b99b3cf02865a345ff60554309bf6fb256d7","arm":"real","answers":["Margaret Halvorsen","Frederick Nwosu","Hybrid pattern confirmation","20"]}
+{"doc":"7c26b99b3cf02865a345ff60554309bf6fb256d7","arm":"hidden","answers":["Margaret Halvorsen (Margaret Halvorsen)","Frederick Nwosu (Frederick Nwosu)","Hybrid Work Policy Refresh pattern confirmation","20"],"asSent":["[PERSON_5] ([PERSON_5])","[PERSON_10] ([PERSON_10])","[ORG_3] pattern confirmation","20"]}
+{"doc":"8143f61b5f9a93084639aa2b2c3d671d861ccc93","arm":"hidden","answers":["Golden Gate Vineyards and Tidewater Logistics","Friday, March 27, 2026","CFO","3"],"asSent":["[ORG_16]","Friday, March 27, 2026","CFO","3"]}
+{"doc":"6a7ec1b1de6af429dad11fe3f72b1430ea3e3529","arm":"hidden","answers":["Gregory 'Greg' Nakamura","approx. $220k","Wednesday 8 October 2025","not stated"],"asSent":["[PERSON_4]","approx. $220k","Wednesday 8 October 2025","not stated"]}
+{"doc":"3f6883c56906e35324eeb5631ba7ec870e484ea7","arm":"hidden","answers":["Priya Anand","Gregory 'Greg' Voss","87","5"],"asSent":["[PERSON_6]","[PERSON_9]","87","5"]}

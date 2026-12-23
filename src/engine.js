@@ -4,7 +4,7 @@
 // restore(): put the real values back into an answer that uses the placeholders. The key never leaves the caller.
 
 import { fold, deepFold, span, key, digitFold } from './fold.js';
-import { CATEGORIES, detectPatterns } from './patterns.js';
+import { CATEGORIES, detectPatterns, isRole } from './patterns.js';
 import { detectNames, detectHandles, detectStrict, nameParts, isNamePart, isOrdinaryWord, beforePlace } from './names.js';
 import { isHeadingWord } from './patterns.js';
 import { termMatcher, parseTermList } from './terms.js';
@@ -201,10 +201,11 @@ function abbreviationOf(type, v) {
 
 /** Words a found value brings with it: a person's or organization's name parts, an email's name, a domain's name. */
 // A word of a longer name that the text itself also uses as a plain word does not stand for the name: after "Customer
-// Success Team", in a text about "the customer", the Customer of a heading is not that team. A person's own names
-// always count: Grace Okonkwo is Grace, grace period or not.
+// Success Team", in a text about "the customer", the Customer of a heading is not that team. It still does next to
+// another word of the name (Customer Success). A person's own names always count: Grace Okonkwo is Grace, grace
+// period or not.
 const plainWords = (text) => {
-  const lower = new Set(text.match(/(?<![\p{L}\p{N}@._/-])\p{Ll}[\p{Ll}'’]{2,}(?![\p{L}\p{N}@_/])/gu));
+  const lower = new Set(text.match(/(?<![\p{L}\p{N}@._/-])\p{Ll}[\p{Ll}'’]{2,}(?![.-]?[\p{L}\p{N}@_/])/gu)); // not the cam of cam.dubois@
   return (p, parts, type) => parts.length > 1 && (lower.has(p) || lower.has(`${p}s`)) && isOrdinaryWord(p) && !(type === 'PERSON' && isNamePart(p));
 };
 
@@ -229,7 +230,7 @@ function aliasesOf(spans, text, plain) {
       // case ("mike donnelly") is found in lower case too ("ask mike").
       const caps = s.type !== 'PRIVATE' && !(s.source === 'first-name' && /^\p{Ll}/u.test(v));
       const parts = nameParts(v);
-      for (const p of parts) if (!plain(p, parts, s.type)) list.push({ word: p, type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps && !anyCase(p, v) });
+      for (const p of parts) list.push({ word: p, plain: plain(p, parts, s.type), type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps && !anyCase(p, v) });
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
       // ...but not a person's job title: Marguerite Thibodeaux (CFO), Gregory Tan (SVP)
@@ -262,6 +263,14 @@ function aliasesOf(spans, text, plain) {
 
 /** Spans for a list of { word, type, entity, capsOnly }: capsOnly ones count only where the text writes them capitalized. */
 const findWords = (f, list, opts) => words(list, opts).find(f);
+/** The same, less the plain words of a name that stand alone: no other word of it right before or after. */
+function findAliases(f, list) {
+  const alone = new Set(list.filter((x) => x.plain).map((x) => `${x.entity}\n${x.word}`));
+  for (const x of list) if (!x.plain) alone.delete(`${x.entity}\n${x.word}`); // the whole of another form of the name
+  const hits = findWords(f, list).sort((a, b) => a.start - b.start);
+  const near = (a, b) => a && b && a.entity === b.entity && a.word !== b.word && /^[ \t]*(?:[&,–-]|and)?[ \t]*$/.test(f.text.slice(a.end, b.start));
+  return hits.filter((h, i) => !alone.has(`${h.entity}\n${h.word}`) || near(hits[i - 1], h) || near(h, hits[i + 1]));
+}
 // the same as a matcher that can grow: add(more) puts more words in, find(f) finds every word added so far
 function words(list, opts) {
   const m = termMatcher([], fold, opts);
@@ -471,7 +480,7 @@ export function scrub(text, opts = {}) {
     ...(on.names ? termMatcher(transcriptSpeakers(text).map((word) => ({ word, type: 'PERSON', source: 'speaker', category: 'names' })), fold)(f, span) : []),
     // a session's earlier documents: the same person or company keeps the same placeholder in every file
     ...st.names(f, span),
-    ...termMatcher((opts.found ?? []).filter((x) => x?.text && !x.maybe && x.text.trim().length >= 2 && !acronymAsName(x))
+    ...termMatcher((opts.found ?? []).filter((x) => x?.text && !x.maybe && x.text.trim().length >= 2 && !acronymAsName(x) && !isRole(x.text))
       .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
     ...encodedSpans(text, opts),
     // escapes nested deeper than deepFold reads: not read, hidden
@@ -484,7 +493,7 @@ export function scrub(text, opts = {}) {
 
   // aliases: the parts of every name, the name in every email address and domain, acronyms
   const aliases = aliasesOf(spans, text, plain);
-  spans = spans.concat(findWords(f, aliases)); // concat, not push(...): a big document has more spans than a call takes arguments
+  spans = spans.concat(findAliases(f, aliases)); // concat, not push(...): a big document has more spans than a call takes arguments
 
   // initials right before a person's name are part of it: A. D. Goldberg, J. Okafor. Not after a capitalized word:
   // "Plan B. Smith", "Appendix C. Okafor"
@@ -590,7 +599,7 @@ function leakPass(out, st, g, aliases) {
   const f = deepFold(out, { markup: true });
   let hits = g.words.find(f, (h) => st.ents.get(h.entity)?.plain.has(h.word));
   // an alias whose word is already a value's is that value's, as one list of words would have it
-  const more = aliases.filter((a) => st.ents.has(a.entity) && !g.words.has(a.word));
+  const more = aliases.filter((a) => !a.plain && st.ents.has(a.entity) && !g.words.has(a.word));
   if (more.length) hits = hits.concat(findWords(f, more, { anySep: true }));
   // numbers: the same digits with any spacing or punctuation between them. One scan of the text's digit runs, then
   // a substring search per value in each run, so the work stays linear in the text (a regex per value was not).

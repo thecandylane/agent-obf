@@ -2,6 +2,7 @@
 // with the real text, once with what agent-obf would send, the placeholders in the answer then restored.
 //
 //   node eval/answers/run.mjs                    score the answers saved here (a second; no AI, no account)
+//   --round 1   the first 48 documents (it found bugs, since fixed); the default is 2, the next 38, nobody had looked at
 //   node eval/answers/run.mjs --misses           and list every question the two did not both get right
 //   node eval/answers/run.mjs --run [claude,grok]    ask again, with your own accounts; continues where it stopped
 //   node eval/answers/run.mjs --run mine --ai 'mine=ollama run qwen3:8b'    any command that reads a prompt on stdin
@@ -21,9 +22,10 @@ import { scrub, restore } from '../../src/node.js';
 import { wilson } from '../score.js';
 import { difference, group, norm, numbered, right } from './grade.js';
 
-const here = fileURLToPath(new URL('.', import.meta.url)), fresh = `${here}out/`;
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); if (i === -1) return undefined; const v = args[i + 1]; return v && !v.startsWith('--') ? v : ''; };
+const round = +(opt('--round') || 2);
+const here = fileURLToPath(new URL('.', import.meta.url)), saved = `${here}${round}/`, fresh = `${here}out/${round}/`;
 const SYSTEM = 'You answer questions about a document. Use only the document.';
 const omp = (model) => ['omp', '-p', '--model', model, '--no-tools', '--no-session', '--no-skills', '--no-rules', '--no-context-files', '--no-extensions', '--no-lsp', '--no-title', '--max-cost', '0.25', '--system-prompt', SYSTEM];
 const AIS = { // name: [what the table calls it, the command]
@@ -35,12 +37,12 @@ const WRITERS = Object.keys(AIS);
 if (opt('--ai')) { const [name, command] = opt('--ai').split(/=(.*)/s); AIS[name] = [name, command.split(' ')]; }
 const lines = (path) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-function documents() { // 16 of each kind: long enough to ask about, four or more different identifiers, in the order of their hash
+function documents() { // up to 16 of each kind a round: long enough to ask about, four or more different identifiers, in the order of their hash
   const sets = [['nemotron_us_200', 'Forms, letters, records'], ['gretel_fin_en_100', 'Finance documents'], ['privacybench_documents', 'Long documents']];
   return sets.flatMap(([file, title]) => lines(`${here}../data/compare/${file}.jsonl`)
     .filter((d) => d.text.length >= 700 && new Set(d.spans.filter((s) => s.tier === 'direct').map((s) => d.text.slice(s.start, s.end).toLowerCase())).size >= 4)
     .map((d) => ({ doc: createHash('sha1').update(d.text).digest('hex'), set: title, text: d.text }))
-    .sort((a, b) => (a.doc < b.doc ? -1 : 1)).slice(0, 16));
+    .sort((a, b) => (a.doc < b.doc ? -1 : 1)).slice(16 * (round - 1), 16 * round));
 }
 
 const empty = mkdtempSync(`${tmpdir()}/answers-`);
@@ -74,7 +76,7 @@ const CHECK = `Someone proposes these questions about the document above, with a
 if (args.includes('--questions')) {
   mkdirSync(fresh, { recursive: true });
   const path = `${fresh}questions.jsonl`, have = new Set(lines(path).map((x) => x.doc));
-  await each([...documents().entries()].filter(([, d]) => !have.has(d.doc)), 4, async ([i, d]) => {
+  await each([...documents().entries()].filter(([, d]) => !have.has(d.doc)), +(opt('--width') || 4), async ([i, d]) => {
     const by = WRITERS[i % 3], checkedBy = WRITERS[(i + 1) % 3];
     const flat = (s) => s.replace(/\s+/g, ' ');
     const questions = (await ask(by, `${d.text}\n\n---\n${WRITE}`)).split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } })
@@ -88,7 +90,7 @@ if (args.includes('--questions')) {
 }
 
 const asked = opt('--run') ? opt('--run').split(',') : WRITERS;
-const questions = lines(`${here}questions.jsonl`).filter((x) => x.questions.length);
+const questions = lines(`${saved}questions.jsonl`).filter((x) => x.questions.length);
 if (args.includes('--run')) {
   mkdirSync(fresh, { recursive: true });
   const found = new Map(lines(`${here}../compare/out/models.jsonl`).map((x) => [x.key, x.found]));
@@ -120,7 +122,7 @@ const count = (rows, test) => rows.filter(test).length;
 const signed = (x) => `${x > 0 ? '+' : ''}${x.toFixed(1)}`;
 const everything = [];
 for (const ai of asked) {
-  const got = new Map(lines(`${args.includes('--run') ? fresh : here}${ai}.jsonl`).map((x) => [x.doc + x.arm, x]));
+  const got = new Map(lines(`${args.includes('--run') ? fresh : saved}${ai}.jsonl`).map((x) => [x.doc + x.arm, x]));
   const missing = questions.filter((x) => !got.has(x.doc + 'real') || !got.has(x.doc + 'hidden')).length;
   if (missing) { console.error(`${ai}: left out, ${missing} of ${questions.length} documents have no answer`); continue; }
   for (const x of questions) x.questions.forEach((q, i) => {
@@ -141,4 +143,4 @@ if (everything.length) {
   table('Documents', by('set'));
 }
 if (args.includes('--misses')) for (const x of everything) if (!x.real || !x.hidden) console.log(`${x.ai} ${x.doc.slice(0, 8)} ${x.kind} | ${x.q}\n   expected ${x.a}\n   real     ${x.real ? 'ok ' : 'NO '} ${x.said.real}\n   hidden   ${x.hidden ? 'ok ' : 'NO '} ${x.said.hidden}   (as sent: ${x.said.asSent})`);
-if (args.includes('--save')) for (const ai of asked) copyFileSync(`${fresh}${ai}.jsonl`, `${here}${ai}.jsonl`);
+if (args.includes('--save')) for (const ai of asked) copyFileSync(`${fresh}${ai}.jsonl`, `${saved}${ai}.jsonl`);

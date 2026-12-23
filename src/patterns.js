@@ -164,7 +164,7 @@ export const DETECTORS = [
   ['ID', 'ids', R(String.raw`(?<=\b(?:nos?|numbers?|applications?|case|cases|file|files|docket|matter|ref|reference|claim)\.?\s[^\n]{0,48}?)(?<![\p{L}\p{N}/.-])\d{1,6}(?:[-–]\d{1,6})?\/\d{2,4}(?![\p{L}\p{N}/-])`, 'i')],
 
   // addresses and places
-  ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?\s+(?:[NSEW]\.?\s+|(?:north|south|east|west)\s+)?(?:[\p{L}\p{N}][\p{L}\p{N}'.-]*\s+){0,4}(?:${STREET})\b\.?${UNIT}(?:\s*,?\s*\p{L}[\p{L}.'-]+(?:[ \t]+\p{L}[\p{L}.'-]+){0,2}(?:,\s*|\s+)(?:${STATES})\b\.?\s+\d{5}(?:-\d{4})?)?`, 'i')],
+  ['ADDRESS', 'address', R(String.raw`${B}(?<!\d\.)(?!\d+x\s)\d{1,6}[A-Z]?\s+(?:[NSEW]\.?\s+|(?:north|south|east|west)\s+)?(?:[\p{L}\p{N}][\p{L}\p{N}'.-]*\s+){0,4}(?:${STREET})\b\.?${UNIT}(?:\s*,?\s*\p{L}[\p{L}.'-]+(?:[ \t]+\p{L}[\p{L}.'-]+){0,2}(?:,\s*|\s+)(?:${STATES})\b\.?\s+\d{5}(?:-\d{4})?)?`, 'i')],
   // the rest of the USPS street suffixes (Publication 28, appendix C1), written capitalized after capitalized words:
   // "740 Olson Summit, Apt. 461", "30376 Burke Curve"
   ['ADDRESS', 'address', R(String.raw`${B}\d{1,6}[A-Z]?[ \t]+(?:\p{Lu}[\p{L}'.-]*[ \t]+){1,3}(?:${STREET_MORE})\b\.?${UNIT}`)],
@@ -269,6 +269,8 @@ const ci = (src) => src.replace(/\\.|\[[^\]]*\]|[a-z]/g, (c) => (/^[a-z]$/.test(
 // (“the applicant”), Egret Energy, a Delaware corporation (the "Company"). The role says the words before it are a name.
 const PERSON_ROLE = 'applicant|claimant|plaintiff|defendant|petitioner|respondent|appellant|appellee|employee|executive|consultant|decedent|testator|patient|insured|grantor|grantee|affiant|deponent|witness';
 const FIRM_ROLE = 'company|corporation|partnership|firm|fund|bank|lender|borrower|guarantor|client|customer|vendor|supplier|contractor|subcontractor|service provider|provider|seller|buyer|purchaser|tenant|landlord|lessee|lessor|licensee|licensor|employer|issuer|trustee|insurer|agent|broker|distributor|manufacturer|franchisee|franchisor|sponsor|investor|holder|disclosing party|receiving party|parent|subsidiary|taxpayer|assignor|assignee|manager|advis[eo]r|party [ab12]';
+/** A role alone is nobody's name: the applicant, Customer, a user. */
+export const isRole = (t) => new RegExp(`^(?:the |an? |our |your )?(?:${PERSON_ROLE}|${FIRM_ROLE}|user|candidate)(?:['’]?s|s['’])?$`, 'i').test(t.trim());
 const PARTY = String.raw`(?<v>\p{Lu}[\p{L}\p{N}'’.&-]*(?:,?[ \t]+(?:\p{Lu}[\p{L}\p{N}'’.&-]*|&|and|of|de|la|van|von|der)){0,7}[\p{L}\p{N}.])`;
 const NOT_PARTY = /^(?:the\s+)?(?:(?:agreement|contract|act|convention|board|committee|court|government|state|federal|republic|kingdom|commission)\b|.*\b(?:agreement|act|government|commission|convention|plan|date|services?|department)$)/i;
 // not a place, a heading or one ordinary word (Regional, Mortgage)

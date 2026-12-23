@@ -46,8 +46,9 @@ const ORG_SUFFIX = words(`inc incorporated llc l.l.c lp llp lllp pllc pc p.c pa 
 const PRODUCTS = words(`javascript typescript powerpoint onedrive sharepoint linkedin youtube github gitlab paypal wordpress
   quickbooks fedex docusign hubspot mailchimp whatsapp facetime phd macos playstation openai chatgpt deepseek`);
 const CONNECT = words('& and of the for de du la le von van der den da di y');
+const JOB = /^(?:officer|analyst|manager|director|engineer|specialist|coordinator|administrator|assistant|associate|representative|supervisor|technician|architect|counsel)s?$/;
 // Capitalized words that start a place or a phrase, never a person's first word
-const NOT_FIRST = words(`new north south east west united saint st fort port lake mount mt great the a an in on of for to dear hi hello
+const NOT_FIRST = words(`new san los las north south east west united saint st fort port lake mount mt great the a an in on of for to dear hi hello
   from by with at as if or and but our your my his her their this that these those all any each every no not please thank thanks
   january february march april may june july august september october november december monday tuesday wednesday thursday friday
   saturday sunday section table figure exhibit appendix chapter article schedule part item note page total annual quarterly
@@ -119,7 +120,8 @@ export function detectNames(f, on, spanOf) {
         (/^(?:&|and|y)$/.test(bare(toks[k].t)) || ORG_SUFFIX.has(bare(toks[k - 1].t)) || /^(?:the)$/.test(bare(toks[k].t)));
       while (s > 0 && joined(s - 1, s, s === i ? /^[ \t]*,?[ \t]+$/ : /^[ \t]+$|^[ \t]*&[ \t]*$/) && (capish(toks[s - 1].t) || crosses(s - 1)) && i - s < 6) s--;
       while (s < i && CONNECT.has(bare(toks[s].t))) s++;
-      if (s < i) push('ORG', s, i, 'org-suffix');
+      // Chief Financial Officer, Senior Credit Analyst: a job, not a company
+      if (s < i && !(toks[i + 1] && joined(i, i + 1) && isCap(toks[i + 1].t) && JOB.test(bare(toks[i + 1].t)))) push('ORG', s, i, 'org-suffix');
     }
     if (!on.names) continue;
 
@@ -127,7 +129,7 @@ export function detectNames(f, on, spanOf) {
     if (HONORIFIC.has(lc.replace(/\.$/, '')) && isCap(t)) {
       let j = i + 1;
       while (j < toks.length && j - i <= 3 && joined(j - 1, j, /^\.?[ \t]+$/) && isCap(toks[j].t) && !NOT_FIRST.has(bare(toks[j].t))) j++;
-      if (j > i + 1) push('PERSON', i + 1, j - 1, 'honorific');
+      if (j > i + 1 && !JOB.test(bare(toks[j - 1].t))) push('PERSON', i + 1, j - 1, 'honorific'); // Chief Hopper, not Chief Financial Officer
       continue;
     }
 
@@ -158,8 +160,8 @@ export function detectNames(f, on, spanOf) {
     }
     if (!isCap(t) || NOT_FIRST.has(lc)) continue;
 
-    // Morgan City, Lafayette Parish: a place, not a person
-    if (beforePlace(f.text, toks[i].b)) continue;
+    // Morgan City, Lafayette Parish, San Antonio: a place, not a person
+    if (beforePlace(f.text, toks[i].b) || (i && /^(?:San|Santa|Los|Las)$/.test(toks[i - 1].t) && joined(i - 1, i))) continue;
 
     // First [M.] Last
     // in a text that is not all capitals, EDI and ROI are acronyms, not Edi and Roi
@@ -183,7 +185,7 @@ export function detectNames(f, on, spanOf) {
     const mid = n && /^\p{Lu}\.$/u.test(n.t) && toks[i + 2] && joined(i, i + 2) && !/^\p{Lu}+$/u.test(t);
     const sn = mid ? toks[i + 2] : n;
     // at a sentence's start capitalization says nothing, so the first word must then be a known first name
-    if (sn && (mid || joined(i, i + 1)) && isCap(sn.t) && isLast(sn.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(sn.t)) && !AMBIGUOUS.has(bare(sn.t)) && !ORG_SUFFIX.has(bare(sn.t)) && lc.length > 1 && !loud && (!toks[i].sentence || isFirst(t))) {
+    if (sn && (mid || joined(i, i + 1)) && isCap(sn.t) && isLast(sn.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(sn.t)) && !AMBIGUOUS.has(bare(sn.t)) && !JOB.test(bare(sn.t)) && !ORG_SUFFIX.has(bare(sn.t)) && lc.length > 1 && !loud && (!toks[i].sentence || isFirst(t))) {
       push('PERSON', i, mid ? i + 2 : i + 1, 'surname');
       i += mid ? 2 : 1;
       continue;

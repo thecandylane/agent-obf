@@ -1,4 +1,4 @@
-// examples/round-trip: a memo that went to a chat AI on 2026-12-23, and the answer as it came back. A record, not a
+// examples/round-trip: a memo that went to ChatGPT on 2026-12-23, and the answer as it came back. A record, not a
 // fixture: sent.txt and key.json are what that answer was written from, so they are never made again.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

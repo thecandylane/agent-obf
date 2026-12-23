@@ -1,7 +1,12 @@
 // Is this answer the expected one? By rule, the same for both arms; no AI judges another.
 const SMALL = /\b(?:the|a|an|mr|mrs|ms|dr|prof)\b/g;
+const NUMBERS = 'zero one two three four five six seven eight nine ten eleven twelve'.split(' ');
+const MONTHS = 'january february march april may june july august september october november december'.split(' ');
 export const norm = (s) => String(s ?? '').normalize('NFKC').toLowerCase()
   .replace(/(\d),(?=\d{3})/g, '$1').replace(/(\d)\.0+(?!\d)/g, '$1').replace(/(^|[\s(])[-−–][$€£]?(?=\d)/g, '$1minus')
+  .replace(/\b(\d{4})-(\d\d)-(\d\d)\b/g, (m, y, mo, d) => (MONTHS[mo - 1] ? `${+d} ${MONTHS[mo - 1]} ${y}` : m)) // 2026-03-30 is 30 March 2026
+  .replace(/\s['‘“"]\p{L}+['’”"](?=\s\p{L})/gu, '') // Gregory 'Greg' Nakamura is Gregory Nakamura
+  .replace(/\b[a-z]+\b/g, (w) => (NUMBERS.includes(w) ? NUMBERS.indexOf(w) : w))
   .replace(/['’]s\b/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').replace(SMALL, ' ').replace(/\s+/g, ' ').trim();
 
 /** Right when it holds the expected answer, or is at least half of it, or is the same words in another order. */
