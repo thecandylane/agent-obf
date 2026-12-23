@@ -1,5 +1,6 @@
 eval/data/
 eval/compare/out/
+eval/answers/out/
 node_modules/
 *.key.json
 dist/
