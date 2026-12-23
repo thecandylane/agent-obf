@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { wilson, scoreDoc, summarize, isDepartment } from '../eval/score.js';
+import { wilson, scoreDoc, summarize, isDepartment, mask } from '../eval/score.js';
 
 test('wilson interval', () => {
   const [lo, hi] = wilson(84, 100);
@@ -42,4 +42,15 @@ test('a value the leak gate removed from the output counts as removed', () => {
 test('a department any firm may have is told from a team that points to one client', () => {
   for (const v of ['Legal', 'the HR team', 'Finance & Accounting', 'Legal & Regulatory', 'Supply Chain', 'R&D']) assert.ok(isDepartment(v), v);
   for (const v of ['737 Supply Chain', 'Artist Relations', 'Fabric Care', 'Acme Legal', 'Simple Truth', '', 'On']) assert.ok(!isDepartment(v), v);
+});
+
+test('mask joins the finds of another tool, in any order, and scores like scrub', () => {
+  const text = 'Ann Lee 🙂 wrote to Bob Roy at ann@x.com';
+  const at = (s) => [text.indexOf(s), text.indexOf(s) + s.length, 'X'];
+  const r = mask(text, [at('ann@x.com'), at('Lee'), at('Ann Lee'), [5, 5, 'X'], at('Roy')]);
+  assert.equal(r.text, '[HIDDEN_1] 🙂 wrote to Bob [HIDDEN_1] at [HIDDEN_1]');
+  const span = (s) => ({ start: at(s)[0], end: at(s)[1], label: 'NAME', tier: 'direct', entity: null });
+  const d = scoreDoc({ id: 1, text, spans: [span('Ann Lee'), span('Bob Roy'), span('ann@x.com')] }, r);
+  assert.deepEqual(d.leaks.map((x) => x.value), ['Bob Roy']); // half a name hidden is still a leak
+  assert.equal(d.plainCut, 0);
 });

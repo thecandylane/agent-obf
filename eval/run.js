@@ -17,8 +17,8 @@
 //                                         holdout: never tune against it; every run is logged in eval/holdout-log.jsonl
 //   node eval/run.js --json out.json      every number, for a report
 //
-// The headline is the leak rate: the share of documents that still hold at least one direct identifier after
-// scrubbing. Each rate carries a 95% Wilson interval.
+// The headline is the leak rate: the share of documents that still hold a direct identifier, or a word of one, after
+// scrubbing. "in full" is the share where a whole one can still be read. Each rate carries a 95% Wilson interval.
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
@@ -119,7 +119,7 @@ for (const file of files) {
     d.flags = told.length;
     const real = d.leaks.filter((m) => !(/^(?:org|company)/i.test(m.label) && isDepartment(m.value)));
     d.leaked = real.length > 0;
-    d.silent = real.some((m) => { const v = m.value.toLowerCase(); return !told.some((x) => x.includes(v) || (x.length > 3 && v.includes(x))); });
+    d.silent = real.some((m) => { if (!m.whole) return false; const v = m.value.toLowerCase(); return !told.some((x) => x.includes(v) || (x.length > 3 && v.includes(x))); });
     docs.push(d);
     if (showMisses) for (const m of d.leaks) if (showMisses === 'all' || showMisses === m.label) {
       misses.push(`${file} ${m.label}: ${JSON.stringify(m.value)}  …${JSON.stringify(row.text.slice(Math.max(0, m.at - 50), m.at + m.value.length + 50))}`);
@@ -136,10 +136,10 @@ times.sort((a, b) => a - b);
 const q = (p) => times[Math.min(times.length - 1, Math.floor(p * times.length))] ?? 0;
 const using = [strict ? 'rules (strict)' : 'rules', ...detectors, ...(model ? [model] : [])];
 console.log(`${split} · ${using.join(' + ')}${failed ? ` · ${failed} detector failure(s)` : ''}${allOn ? ' · every category on' : ''} · ${times.length} docs · ${q(0.5).toFixed(1)} ms median, ${q(0.95).toFixed(1)} ms p95${model ? ` · model skipped ${skipped} piece(s)` : ''}`);
-console.log('\nset                        docs  leak rate (lower is better)  direct removed              quasi removed  wrong text cut  split · merged ids');
+console.log('\nset                        docs  leak rate (lower is better)  in full  direct removed              quasi removed  wrong text cut  split · merged ids');
 for (const [name, t] of Object.entries(results)) {
   const c = t.consistency;
-  console.log(name.padEnd(25) + String(t.docs).padStart(6) + '  ' + rate(t.leakedDocs, t.docs).padEnd(28) + rate(t.directRemoved, t.direct).padEnd(28)
+  console.log(name.padEnd(25) + String(t.docs).padStart(6) + '  ' + rate(t.leakedDocs, t.docs).padEnd(29) + `${pct(t.wholeDocs / (t.docs || 1))}%`.padStart(7) + '  ' + rate(t.directRemoved, t.direct).padEnd(28)
     + `${pct(t.quasi ? t.quasiRemoved / t.quasi : 0)}%`.padStart(13) + `${pct(t.plain ? t.plainCut / t.plain : 0)}%`.padStart(16)
     + (c.entities ? `${c.split}/${c.entities} · ${c.merged}/${c.ids}` : '-').padStart(20));
 }
@@ -157,7 +157,7 @@ if (misses.length) console.log('\n' + misses.slice(0, +(process.env.MISSES ?? 80
 
 // --- what the run leaves behind -------------------------------------------------------------------------------
 const headline = Object.fromEntries(Object.entries(results).map(([k, t]) => [k, {
-  docs: t.docs, leakRate: t.leakedDocs / t.docs, leakRateNoDept: t.leakedNoDept / t.docs, silentRate: t.silentDocs / t.docs, flagsPerDoc: t.flags / t.docs, directRemoved: t.directRemoved / t.direct,
+  docs: t.docs, leakRate: t.leakedDocs / t.docs, leakRateInFull: t.wholeDocs / t.docs, leakRateNoDept: t.leakedNoDept / t.docs, silentRate: t.silentDocs / t.docs, flagsPerDoc: t.flags / t.docs, directRemoved: t.directRemoved / t.direct,
   quasiRemoved: t.quasi ? t.quasiRemoved / t.quasi : null, wrongCut: t.plainCut / t.plain,
   split: t.consistency.split, merged: t.consistency.merged,
 }]));

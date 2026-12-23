@@ -13,11 +13,15 @@ export function wilson(k, n, z = 1.96) {
   return [Math.max(0, mid - half), Math.min(1, mid + half)];
 }
 
+// Words that point to nobody when they are all that is left of a value: "Mr [PERSON_1]", "[PERSON_1] and [PERSON_2]"
+const FILLER = /^(?:mr|mrs|ms|miss|dr|and|or|of|the|a|at|for|in|on|to|by|v|vs)$/i;
+
 /**
  * Scores one document.
- * A labelled span counts as removed when every letter and digit in it was inside a replaced span, or when its
- * value no longer appears in the output (the leak gate works on the output, so it can remove a value no input
- * span covered).
+ * A labelled span counts as removed when every word of it was inside a replaced span, but for FILLER, or when none of
+ * it was and its value no longer appears in the output (the leak gate works on the output, so it can remove a value no
+ * input span covered). A leak is `whole` when the value can still be read in full, and otherwise a part of it is left:
+ * the suite of a hidden street, "Insights" after a hidden "SocioSpark". Until 2026-12-23 those parts were not counted.
  */
 export function scoreDoc(row, r) {
   const covered = new Uint8Array(row.text.length);
@@ -33,7 +37,8 @@ export function scoreDoc(row, r) {
     let alnum = 0, hit = 0;
     for (let k = g.start; k < g.end; k++) if (ALNUM.test(row.text[k])) { alnum++; hit += covered[k]; }
     const value = row.text.slice(g.start, g.end);
-    const removed = alnum === 0 || hit === alnum || !out.includes(value.toLowerCase());
+    const gone = !out.includes(value.toLowerCase());
+    const removed = alnum === 0 || hit === alnum || (gone && (hit === 0 || !left(row.text, g, covered)));
     const st = (doc.labels[g.label] ??= { tier: g.tier, n: 0, removed: 0, partial: 0 });
     st.n++;
     if (removed) st.removed++;
@@ -41,7 +46,7 @@ export function scoreDoc(row, r) {
     if (g.tier === 'direct') {
       doc.direct++;
       if (removed) doc.directRemoved++;
-      else doc.leaks.push({ label: g.label, value, at: g.start });
+      else doc.leaks.push({ label: g.label, value, at: g.start, whole: !gone });
     } else {
       doc.quasi++;
       if (removed) doc.quasiRemoved++;
@@ -52,6 +57,28 @@ export function scoreDoc(row, r) {
     }
   }
   return doc;
+}
+
+/** Is a word of the span, or a part of one, still to be read? */
+function left(text, g, covered) {
+  for (const m of text.slice(g.start, g.end).matchAll(/[\p{L}\p{N}]+/gu)) {
+    const a = g.start + m.index;
+    if (!covered.subarray(a, a + m[0].length).every(Boolean) && !FILLER.test(m[0])) return true;
+  }
+  return false;
+}
+
+/** The result a tool's finds give, as scrub() would report them: [[start, end, kind]] in any order, overlaps joined. */
+export function mask(text, finds) {
+  const spans = [];
+  for (const [start, end] of finds.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])) {
+    const last = spans.at(-1);
+    if (last && start <= last.end) last.end = Math.max(last.end, end);
+    else spans.push({ start, end });
+  }
+  let out = '', at = 0;
+  for (const s of spans) { out += text.slice(at, s.start) + '[HIDDEN_1]'; at = s.end; }
+  return { text: out + text.slice(at), spans };
 }
 
 /**
@@ -77,9 +104,10 @@ export function consistency(links) {
 
 /** Totals for a list of scored documents. */
 export function summarize(docs) {
-  const t = { docs: docs.length, leakedDocs: 0, direct: 0, directRemoved: 0, quasi: 0, quasiRemoved: 0, plain: 0, plainCut: 0, labels: {}, links: [] };
+  const t = { docs: docs.length, leakedDocs: 0, wholeDocs: 0, direct: 0, directRemoved: 0, quasi: 0, quasiRemoved: 0, plain: 0, plainCut: 0, labels: {}, links: [] };
   for (const d of docs) {
     if (d.leaks.length) t.leakedDocs++;
+    if (d.leaks.some((l) => l.whole)) t.wholeDocs++;
     for (const k of ['direct', 'directRemoved', 'quasi', 'quasiRemoved', 'plain', 'plainCut']) t[k] += d[k];
     for (const [l, s] of Object.entries(d.labels)) {
       const a = (t.labels[l] ??= { tier: s.tier, n: 0, removed: 0, partial: 0 });

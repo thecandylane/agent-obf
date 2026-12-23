@@ -10,6 +10,7 @@ import { isHeadingWord } from './patterns.js';
 import { termMatcher, parseTermList } from './terms.js';
 import { detectStructured, transcriptSpeakers } from './structure.js';
 import { NICKNAMES } from './nicknames.js';
+import { widen } from './widen.js';
 
 export { CATEGORIES };
 
@@ -483,6 +484,7 @@ export function scrub(text, opts = {}) {
     const m = /(?<![\p{L}\p{N}.])(?:\p{Lu}\.[ \t]?){1,3}$/u.exec(before);
     if (m && !/\p{Lu}[\p{L}'’-]*[ \t]+$/u.test(before.slice(0, m.index))) s.start -= m[0].length;
   }
+  for (const s of widen(spans, text)) if (s.code && WORDY.has(s.type)) { s.type = 'ID'; s.entity = canonical('ID', text.slice(s.start, s.end)); }
   spans = merge(spans);
   linkMentions(spans, text);
   spans = spans.filter((s) => !keep.has(s.entity) && !keep.has(text.slice(s.start, s.end)));
