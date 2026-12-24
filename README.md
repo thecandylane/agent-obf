@@ -79,6 +79,32 @@ npm run compare -- --run                                    # needs Docker and t
 
 [What the documents are, what else was measured, and when another tool fits better](#the-comparison-in-full).
 
+## Are the answers as good?
+
+Hiding names is only worth it if the AI can still do the work. So the same questions were asked twice: about the real
+text, and about what agent-obf would send, with the names then put back into the answer. That is 176 questions about 46
+public test documents that nobody had looked at before. Every AI got every document both ways, with no tools and no hint
+about placeholders.
+
+| | Right, real names | Right, names hidden and put back |
+|---|---|---|
+| Claude Sonnet 5.6 | 99.4% | 96.6% |
+| DeepSeek V4 Pro | 100.0% | 95.5% |
+| Grok 4.7 | 97.7% | 89.2% |
+| **All three** | **99.1%** | **93.8%** |
+
+So hiding costs about 5 answers in 100 (95% range 2 to 9), and more with Grok, which more often says that something is not
+in the document. Some of that cannot be helped: with the birth date hidden, no AI can work out an age. The rest is ordinary
+text hidden by mistake, or one value that got two placeholders.
+
+```sh
+node eval/answers/run.mjs             # score the saved answers: a second, no AI and no account
+node eval/answers/run.mjs --misses    # every question that was not answered right both times
+node eval/answers/run.mjs --run       # ask again, with your own accounts
+```
+
+[How it was done, and the two rounds before it](#the-answer-test-in-full).
+
 ## Use it
 
 ```sh
@@ -561,6 +587,35 @@ npm run compare -- --run                              # or --run presidio,agent-
 ```
 
 At the end it prints in how many documents each tool hid the same text as in the saved run.
+
+### The answer test in full
+
+`eval/answers` holds the questions, every answer as it came back, and the script. The documents are public and made up
+(Nemotron-PII, Gretel, PrivacyBench), picked by the order of their hash among those with 700 characters and four different
+identifiers or more. Each AI set the questions for a third of the documents, from the real text, so none had a home
+advantage; a second one had to agree with each answer, or the question was dropped. The questions were committed before
+anything was asked. Of each four, one asks for a name, one takes two places in the document, one asks for a fact about
+someone named, and one has to be worked out. A question that holds a name is hidden with the document's own key, as the
+gateway does it.
+
+The answers are marked by rule ([grade.js](eval/answers/grade.js)), the same for both. After the first run the rules were
+made to accept "three" for 3, 2026-03-30 for 30 March 2026, "Gregory 'Greg' Nakamura" for Gregory Nakamura, and to tell a
+blood type A+ from A-. The ranges come from resampling documents.
+
+| Right | Documents | Questions | Real names | Hidden, before the fixes | Hidden, after the fixes |
+|---|---|---|---|---|---|
+| Round 1 | 48 | 179 | 98.5% | 91.6% | 93.9% |
+| Round 2 | 34 | 130 | 99.2% | 91.5% | 95.6% |
+| Round 3 | 46 | 176 | 99.1% | | 93.8% |
+
+The first two rounds found bugs that no leak rate shows. A reference number such as CLM-2026-0788 hid every "2026" in the
+document, so dates came back wrong. The `|` after a phone number in a table was read as a 1 and could take the next cell with
+it. An address that a model found with a comma in it was not matched, and part of it stayed in. The fixes were checked on
+dev, and the same questions asked again; round 3 is the one that counts, because its documents had no part in the fixes.
+
+What this does not show: round 3 has no long documents, since none were left that had not been used (in rounds 1 and 2 they
+went from 91.1% to 97.0% with the fixes, against 99.0% with real names). Each question was asked once. And it tests reading, not
+how well a letter or a memo is written.
 
 **Do placeholders survive a model?** `eval/survival.js` sends scrubbed dev documents to a local model with two
 ordinary tasks (summarize it; write a reply), restores each answer, and counts anything left that still looks like

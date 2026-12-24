@@ -3,7 +3,7 @@
 //
 //   node eval/answers/run.mjs                    score the answers saved here (a second; no AI, no account)
 //   --round 1   48 documents; 2, 34 more. Both found bugs. 1b and 2b: the same questions again after the fixes.
-//               3, the default: 48 documents nobody had looked at, asked after the fixes
+//               3, the default: 46 documents nobody had looked at, asked after the fixes
 //   node eval/answers/run.mjs --misses           and list every question the two did not both get right
 //   node eval/answers/run.mjs --run [claude,grok]    ask again, with your own accounts; continues where it stopped
 //   node eval/answers/run.mjs --run mine --ai 'mine=ollama run qwen3:8b'    any command that reads a prompt on stdin

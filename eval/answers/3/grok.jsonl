@@ -1,0 +1,92 @@
+{"doc":"15690ed87f1f93406e3349d0c4a8f9e0a388d72d","arm":"real","answers":["Donald Gillham","$500.00","None","4"]}
+{"doc":"15690ed87f1f93406e3349d0c4a8f9e0a388d72d","arm":"hidden","answers":["Donald Gillham","$500.00","None","4"],"asSent":["[PERSON_1]","$500.00","None","4"]}
+{"doc":"3867a4020b9db1ba8f2b4b7fd4c3c78dc90b23cf","arm":"real","answers":["MomentumMark","the senior management team","within 24 hours","24"]}
+{"doc":"034b898a2b27e5b14e929d04dd92e6d57a123e58","arm":"real","answers":["Harborview Capital Partners","30%","15-07-2024","50"]}
+{"doc":"2d8ca0b071471378d5932f96503f53612524cf54","arm":"real","answers":["Athletica Sports Management","Spanish","a minimum of 10 individuals","No"]}
+{"doc":"3867a4020b9db1ba8f2b4b7fd4c3c78dc90b23cf","arm":"hidden","answers":["MomentumMark","the senior management team","within 24 hours","24"],"asSent":["[PERSON_1]","the senior management team","within 24 hours","24"]}
+{"doc":"034b898a2b27e5b14e929d04dd92e6d57a123e58","arm":"hidden","answers":["Harborview Capital Partners'","Not in the document.","15-07-2024","50"],"asSent":["[ORG_1]","Not in the document.","15-07-2024","50"]}
+{"doc":"4407fb362e9342accac2473d9a9ab3dfae9e379f","arm":"real","answers":["Hartford Strategic Solutions","20300715","optimizing operational efficiencies","Yes"]}
+{"doc":"2d8ca0b071471378d5932f96503f53612524cf54","arm":"hidden","answers":["Athletica Sports Management","Not stated.","10 individuals","No"],"asSent":["[ORG_2]","Not stated.","10 individuals","No"]}
+{"doc":"4407fb362e9342accac2473d9a9ab3dfae9e379f","arm":"hidden","answers":["Hartford Strategic Solutions","20300715","optimizing operational efficiencies","Yes"],"asSent":["[ORG_1]","20300715","optimizing operational efficiencies","Yes"]}
+{"doc":"57f89890a4f1a6206ff9d78f9c61e6d259f6343e","arm":"hidden","answers":["cashier","degenerative disc disease","3"],"asSent":["cashier","degenerative disc disease","3"]}
+{"doc":"663f89438f17ea3874d3a86a23c811be8be1ee7c","arm":"real","answers":["Marcial Portieles","15/09/2028","annually","2"]}
+{"doc":"663f89438f17ea3874d3a86a23c811be8be1ee7c","arm":"hidden","answers":["Marcial Portieles","15/09/2028","annually","2"],"asSent":["[PERSON_1]","15/09/2028","annually","2"]}
+{"doc":"57f89890a4f1a6206ff9d78f9c61e6d259f6343e","arm":"real","answers":["cashier","degenerative disc disease","3"]}
+{"doc":"7ba7335fee6a7135708df751b1e407d0a1f2c0e4","arm":"real","answers":["Ricardo Maselli","assembler fabricator","1979-05-09","3"]}
+{"doc":"7ba7335fee6a7135708df751b1e407d0a1f2c0e4","arm":"hidden","answers":["Ricardo Maselli","assembler fabricator","1979-05-09","3"],"asSent":["[PERSON_1]","assembler fabricator","[DOB_1]","3"]}
+{"doc":"8b07f471b343ea7acf666dc62a03bcc18eeb9451","arm":"real","answers":["Steven Johnson","firefighter","1"]}
+{"doc":"8b07f471b343ea7acf666dc62a03bcc18eeb9451","arm":"hidden","answers":["Steven Johnson","firefighter","1"],"asSent":["[PERSON_1]","firefighter","1"]}
+{"doc":"a05503ef1b05b9fa6e7ccc2530d34e5f4f991fec","arm":"real","answers":["BrokerJoy","$500 billion","7.5%","300"]}
+{"doc":"a05503ef1b05b9fa6e7ccc2530d34e5f4f991fec","arm":"hidden","answers":["BrokerJoy","$500 billion","7.5%","300"],"asSent":["[ORG_1]","$500 billion","7.5%","300"]}
+{"doc":"ad188609bca7abfcba490fec8a6c9fdf3ba35976","arm":"real","answers":["a.cervantes","Florida","A positive","No"]}
+{"doc":"b10f9e9f0661e7474347f4391e9bb935f36603a0","arm":"real","answers":["Kaliah Stinfil","client","moderate"]}
+{"doc":"ad188609bca7abfcba490fec8a6c9fdf3ba35976","arm":"hidden","answers":["The user, with the email acervantes24@gmail.com","Florida","A positive","No"],"asSent":["The user, with the email [EMAIL_1]","[PERSON_1]","A positive","No"]}
+{"doc":"b10f9e9f0661e7474347f4391e9bb935f36603a0","arm":"hidden","answers":["Kaliah Stinfil","client","moderate"],"asSent":["[PERSON_1]","client","moderate"]}
+{"doc":"b17cb406dcc8ec3dfa168c4515e61d71fceaa52b","arm":"real","answers":["VerdaEco","2024-09-24T17:05:31","40.7128, -74.1720","2"]}
+{"doc":"b17cb406dcc8ec3dfa168c4515e61d71fceaa52b","arm":"hidden","answers":["VerdaEco","2024-09-24T17:05:31","40.7128, -74.1720","2"],"asSent":["[ORG_1]","2024-09-24T17:05:31","[COORD_1]","2"]}
+{"doc":"b7ab39464e00a1d68efcde47fda0f406c5dc1675","arm":"real","answers":["Shirley","1982-03-14","1982-03-14","2"]}
+{"doc":"bf95fe44fe97b93cb0496bba6d8dce28db8102a7","arm":"real","answers":["Isabella Loftin","IT Specialist","$500,000","$750,000"]}
+{"doc":"bf95fe44fe97b93cb0496bba6d8dce28db8102a7","arm":"hidden","answers":["Isabella Loftin","IT Specialist","$500,000","$750,000"],"asSent":["[PERSON_1]","IT Specialist","$500,000","$750,000"]}
+{"doc":"c412dff45ff014d089d6e0bc2e6e2cf1be57d66e","arm":"real","answers":["Bong Liang","January 15, 2024","1958-11-19","Yes"]}
+{"doc":"c412dff45ff014d089d6e0bc2e6e2cf1be57d66e","arm":"hidden","answers":["Bong Liang","January 15, 2024","1958-11-19","Yes"],"asSent":["[PERSON_2]","January 15, 2024","[DOB_1]","Yes"]}
+{"doc":"c7d2210206f165c85036cd5127b2fe55eb55826a","arm":"real","answers":["Nathan Pink","PhD in linguistics","30"]}
+{"doc":"c7d2210206f165c85036cd5127b2fe55eb55826a","arm":"hidden","answers":["Nathan Pink","PhD in linguistics","30"],"asSent":["[PERSON_1]","PhD in linguistics","30"]}
+{"doc":"d5ddf2bf5a97ed88e3c6fb47909693d48612ad29","arm":"real","answers":["bankofamerica.com","andrew2025","firewall settings","2"]}
+{"doc":"d5ddf2bf5a97ed88e3c6fb47909693d48612ad29","arm":"hidden","answers":["none","andrew2025","none","2"],"asSent":["none","[HANDLE_1]","none","2"]}
+{"doc":"b7ab39464e00a1d68efcde47fda0f406c5dc1675","arm":"hidden","answers":["Shirley","1982-03-14","1982-03-14","2"],"asSent":["[PERSON_1]","[DOB_1]","[DOB_1]","2"]}
+{"doc":"d65fa7f2d923e3643c9e6c42f2696cf7f9ce1050","arm":"hidden","answers":["Harborview Properties","Property Owner","30-day written notice","20"],"asSent":["[ORG_1]","Property Owner","30-day written notice","20"]}
+{"doc":"d662c465a6b7898339193ebd04f56acc57842c28","arm":"real","answers":["VistaTrust Bank","VistaTrust Bank","convenience and flexibility"]}
+{"doc":"d662c465a6b7898339193ebd04f56acc57842c28","arm":"hidden","answers":["VistaTrust Bank","VistaTrust Bank","convenience and flexibility"],"asSent":["[ORG_1]","[ORG_1]","convenience and flexibility"]}
+{"doc":"08c1825763d219f7ff9d88f8812fdef41be970a4","arm":"real","answers":["Stefano Irma Carosone","2022-03-15","an email","500"]}
+{"doc":"08c1825763d219f7ff9d88f8812fdef41be970a4","arm":"hidden","answers":["Stefano Irma Carosone","2022-03-15","an email","500"],"asSent":["[PERSON_3]","2022-03-15","an email","500"]}
+{"doc":"1e947a56552631a213f135799de321f997de2363","arm":"real","answers":["Mr. Ciro Massimiliano Ovadia","Claims Department","50-mile radius","Yes"]}
+{"doc":"1e947a56552631a213f135799de321f997de2363","arm":"hidden","answers":["Mr. Ciro Massimiliano Ovadia","not stated","outside of a 50-mile radius","Yes"],"asSent":["[PERSON_1]","not stated","outside of a 50-mile radius","Yes"]}
+{"doc":"204c9f9a0c2528578445f95f33c17cb907676123","arm":"real","answers":["ASHLEE MILLER","20220315","NEW YORK, NY"]}
+{"doc":"592dd8b94c00086833d73878f6665d2542d33378","arm":"real","answers":["wayne.rioslopez at waynealbertorioslopez98@gmail.com","$2,000","$5,000","$3,000"]}
+{"doc":"582ec5887570542bd46cc2afcfe3e48bed58d706","arm":"real","answers":["techradar","API Access","Immediate","5"]}
+{"doc":"d65fa7f2d923e3643c9e6c42f2696cf7f9ce1050","arm":"real","answers":["Harborview Properties","Property Owner","30-day written notice","20"]}
+{"doc":"26eb6d3ff47e220e9e470f56535d7d86a7696134","arm":"real","answers":["Calixta Valls","The reporting team","Compliance Officer","3"]}
+{"doc":"592dd8b94c00086833d73878f6665d2542d33378","arm":"hidden","answers":["wayne.rioslopez","$2,000","$5,000","$3,000"],"asSent":["[PERSON_2]","$2,000","$5,000","$3,000"]}
+{"doc":"2d660cbdd76f062fd866e7c66f057d4cd936f6ce","arm":"real","answers":["Charles Hall","$300 monthly","Active","4"]}
+{"doc":"2d660cbdd76f062fd866e7c66f057d4cd936f6ce","arm":"hidden","answers":["Charles Hall Fraud","$300 monthly","Active","4"],"asSent":["[PERSON_1]","$300 monthly","Active","4"]}
+{"doc":"26eb6d3ff47e220e9e470f56535d7d86a7696134","arm":"hidden","answers":["Calixta Valls","The reporting team","Compliance Officer","3"],"asSent":["[PERSON_1]","The reporting team","Compliance Officer","3"]}
+{"doc":"39164643fbba4d2746790264fd9c6a168ca3513f","arm":"real","answers":["CyberSafe Corp.","March 1, 2023","$125,000","5"]}
+{"doc":"39164643fbba4d2746790264fd9c6a168ca3513f","arm":"hidden","answers":["CyberSafe Corp","March 1, 2023","$125,000","5"],"asSent":["[PERSON_1]","March 1, 2023","$125,000","5"]}
+{"doc":"4bb9388688df1d646556141f8e26a473357b83ec","arm":"real","answers":["Consuela Garcés-Canet","Jack","SU","2"]}
+{"doc":"582ec5887570542bd46cc2afcfe3e48bed58d706","arm":"hidden","answers":["Not in the document","API Access","Not in the document","5"],"asSent":["Not in the document","API Access","Not in the document","5"]}
+{"doc":"4ee52e39ef6a48f9747296702ab2463bdd2ddfb8","arm":"real","answers":["Sandra M. Puga","86311 Peterson Garden, Suite 528","non-renewal"]}
+{"doc":"4ee52e39ef6a48f9747296702ab2463bdd2ddfb8","arm":"hidden","answers":["Sandra M. Puga","86311 Peterson Garden, Suite 528","non-renewal"],"asSent":["[PERSON_1]","[ADDRESS_1]","non-renewal"]}
+{"doc":"5316f3691f97a2b356e9ba1b0b98f12f1b7a78b4","arm":"real","answers":["David Burton","David Burston","medical information","2"]}
+{"doc":"5317114cc8baa7b38d49dc5709b1dad3cc513a23","arm":"real","answers":["Lauren Andrea Perry","£3,500","5 years","4"]}
+{"doc":"436f81a683f35d6d2d16175997f3bc0b1e86830b","arm":"real","answers":["","","",""]}
+{"doc":"5316f3691f97a2b356e9ba1b0b98f12f1b7a78b4","arm":"hidden","answers":["David Burton","David Burston","medical information","0"],"asSent":["[PERSON_1]","[PERSON_5]","medical information","0"]}
+{"doc":"54353eb21c8df1e338eff003e865c502d4890ded","arm":"real","answers":["Brigitte Millet-Toussaint","$1,500,000","$5,000,000","$8,500,000"]}
+{"doc":"436f81a683f35d6d2d16175997f3bc0b1e86830b","arm":"hidden","answers":["Lee E. Moody","2024-05-25","$5,000","437"],"asSent":["[PERSON_1]","2024-05-25","$5,000","437"]}
+{"doc":"5317114cc8baa7b38d49dc5709b1dad3cc513a23","arm":"hidden","answers":["Lauren Andrea Perry","Not in the document","5 years","4"],"asSent":["[PERSON_1]","Not in the document","5 years","4"]}
+{"doc":"583f39c5cf2464246f71700cd3b68f93cb89063c","arm":"real","answers":["Pénélope Martinez","$320,000","$80,000","$120,000"]}
+{"doc":"54353eb21c8df1e338eff003e865c502d4890ded","arm":"hidden","answers":["Not in the document.","$1,500,000","Not in the document.","Not in the document."],"asSent":["Not in the document.","$1,500,000","Not in the document.","Not in the document."]}
+{"doc":"583f39c5cf2464246f71700cd3b68f93cb89063c","arm":"hidden","answers":["Pénélope Martinez & Associates","$320,000","$80,000","$120,000"],"asSent":["[PERSON_1]","$320,000","$80,000","$120,000"]}
+{"doc":"5d98af97ca6a38dfcb8a9e53508eb38c88ad5a4c","arm":"hidden","answers":["Our Insurance","policyamendments@ourinsurance.com","up to date","5"],"asSent":["[ORG_1]","[ACCOUNT_1]","up to date","5"]}
+{"doc":"5be79c81d918c3b78b83f30ea2e05f683aff1c72","arm":"real","answers":["Mirco Mariana Saffi","Mirco Mariana Saffi","12","100"]}
+{"doc":"5d98af97ca6a38dfcb8a9e53508eb38c88ad5a4c","arm":"real","answers":["Our Insurance","policyamendments@ourinsurance.com","up to date","5"]}
+{"doc":"62f3b587f65a7a64c6f0e1af299bc1f01434b210","arm":"real","answers":["John Doe, Fraud Department","-500.00","Invalid account number","700.00"]}
+{"doc":"5be79c81d918c3b78b83f30ea2e05f683aff1c72","arm":"hidden","answers":["Mirco Mariana Saffi","Mirco Mariana Saffi","12","100"],"asSent":["[PERSON_1]","[PERSON_1]","12","100"]}
+{"doc":"6adc2261b859d84e66a76abb73b86b42c54aea77","arm":"real","answers":["Sophie Raymond","the mediator","73814","4"]}
+{"doc":"7e0e26b15a270554e3f3876c603f2505a757ca6c","arm":"real","answers":["John Doe","Jane Smith","£2,500.00 GBP","2"]}
+{"doc":"91b5359200ee92b22a3ee1df179e8340fe163506","arm":"real","answers":["Matthew J. Wu","Chief Executive Officer","$50,000"]}
+{"doc":"62f3b587f65a7a64c6f0e1af299bc1f01434b210","arm":"hidden","answers":["John Doe, Fraud Department","-500.00","Invalid account number","Not in the document."],"asSent":["[PERSON_2], [ORG_2]","-500.00","Invalid account number","Not in the document."]}
+{"doc":"7e0e26b15a270554e3f3876c603f2505a757ca6c","arm":"hidden","answers":["John Doe","Jane Smith","£2,500.00 GBP","2"],"asSent":["[PERSON_2]","[PERSON_3]","£2,500.00 GBP","2"]}
+{"doc":"95041caf1527669b347c88fe5dfa4d0e8ebf9d71","arm":"real","answers":["Maya Fischer","Maya Fischer","In Transit","155"]}
+{"doc":"9ad2e42752966ea59bc804f2bcebc51963aed760","arm":"real","answers":["Jack S. Guerrero","MV Harmony","CARRIER","No"]}
+{"doc":"91b5359200ee92b22a3ee1df179e8340fe163506","arm":"hidden","answers":["Matthew J. Wu","Chief Executive Officer. We","$50,000"],"asSent":["[PERSON_1]","Chief [PERSON_2]","$50,000"]}
+{"doc":"c1ab24f6c53ea3bdf42800976eba72743bed1338","arm":"real","answers":["Julia Jenkins","$547.96 (GBP)","Bank Transfer","2"]}
+{"doc":"6adc2261b859d84e66a76abb73b86b42c54aea77","arm":"hidden","answers":["Sophie Raymond","the mediator","not in the document","4"],"asSent":["[PERSON_1]","the mediator","not in the document","4"]}
+{"doc":"4bb9388688df1d646556141f8e26a473357b83ec","arm":"hidden","answers":["Consuela Garcés-Canet","Jack","SU","3"],"asSent":["[PERSON_2]","[PERSON_3]","SU","3"]}
+{"doc":"c1ab24f6c53ea3bdf42800976eba72743bed1338","arm":"hidden","answers":["Julia Jenkins","$547.96 (GBP)","Bank Transfer","2"],"asSent":["[PERSON_1]","$547.96 (GBP)","Bank [ORG_3]","2"]}
+{"doc":"db6659a97dce81044badeec120b4be164f8186d5","arm":"real","answers":["Florentino R. Viñas","03/15/2022","Natural Causes","No"]}
+{"doc":"cdd0c28f7360562d65260a50ff2f4e9bb4c5adc5","arm":"real","answers":["Global Risk Protection Inc.","Insured","$2,500","497500"]}
+{"doc":"cdd0c28f7360562d65260a50ff2f4e9bb4c5adc5","arm":"hidden","answers":["Global Risk Protection Inc","Insured","$2,500","497500"],"asSent":["[ORG_2]","Insured","$2,500","497500"]}
+{"doc":"db6659a97dce81044badeec120b4be164f8186d5","arm":"hidden","answers":["Florentino R. Viñas","03/15/2022","Natural Causes","No"],"asSent":["[PERSON_2]","03/15/2022","Natural Causes","No"]}
+{"doc":"95041caf1527669b347c88fe5dfa4d0e8ebf9d71","arm":"hidden","answers":["Customer: No","Name: Maya Fischer","in transit","155"],"asSent":["[PERSON_1]","[PERSON_4]","in transit","155"]}
+{"doc":"9ad2e42752966ea59bc804f2bcebc51963aed760","arm":"hidden","answers":["Jack S. Guerrero","MV Harmony","CARRIER","No"],"asSent":["[PERSON_1]","MV Harmony","CARRIER","No"]}
+{"doc":"204c9f9a0c2528578445f95f33c17cb907676123","arm":"hidden","answers":["Not in the document.","Not in the document.","NEW YORK, NY"],"asSent":["Not in the document.","Not in the document.","NEW YORK, NY"]}
