@@ -64,7 +64,7 @@ read in full afterwards**. Lower is better.
 | LLM Guard 0.3.16, companies and addresses on | 70.5% | 45.0% | 24.3% | 26.7% | 100.0% | 2.9% |
 | LLM Guard 0.3.16, as shipped | 93.0% | 78.0% | 31.9% | 90.0% | 100.0% | 1.7% |
 
-Long documents hold about 250 such values each. agent-obf removes 96.4% of them and the next best tool 90.6%, so
+Long documents hold about 250 such values each. agent-obf removes 96.5% of them and the next best tool 90.6%, so
 something is often left, which is why a person has to read the result.
 
 The last column is the price: agent-obf hides more ordinary text than most of the others. We made both the tool and this
@@ -550,8 +550,8 @@ Ordinary text hidden by mistake, as a share of its letters and digits:
 
 | | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents |
 |---|---|---|---|---|---|
-| **agent-obf**, rules + both models | 3.9% | 9.9% | 3.1% | 9.3% | 8.2% |
-| agent-obf, rules only | 3.3% | 8.0% | 0.6% | 3.1% | 5.8% |
+| **agent-obf**, rules + both models | 4.0% | 10.0% | 3.1% | 9.3% | 8.3% |
+| agent-obf, rules only | 3.3% | 8.1% | 0.6% | 3.1% | 5.8% |
 | OpenAI privacy-filter, alone | 0.2% | 2.3% | 0.2% | 0.3% | 1.4% |
 | GLiNER-PII base, alone | 0.8% | 3.0% | 2.6% | 7.4% | 4.9% |
 | DeTars-PII 3.1.1 | 0.7% | 5.4% | 3.8% | 7.5% | 6.2% |
@@ -611,7 +611,8 @@ blood type A+ from A-. The ranges come from resampling documents.
 The first two rounds found bugs that no leak rate shows. A reference number such as CLM-2026-0788 hid every "2026" in the
 document, so dates came back wrong. The `|` after a phone number in a table was read as a 1 and could take the next cell with
 it. An address that a model found with a comma in it was not matched, and part of it stayed in. The fixes were checked on
-dev, and the same questions asked again; round 3 is the one that counts, because its documents had no part in the fixes.
+dev, and the same questions asked again; round 3 is the one that counts, because its documents had no part in the fixes. It was asked with the code of commit 69eae33; one
+rule changed since (a plain word right beside a hidden name goes with it), from dev alone.
 
 What this does not show: round 3 has no long documents, since none were left that had not been used (in rounds 1 and 2 they
 went from 91.1% to 97.0% with the fixes, against 99.0% with real names). Each question was asked once. And it tests reading, not
