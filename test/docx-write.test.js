@@ -65,9 +65,38 @@ test('parts the reader never shows (glossary, customXml, embeddings, thumbnail, 
 });
 
 test('a value the scrub cannot reach in some other part stops the copy', async () => {
-  // split across two text nodes in a part with no paragraph structure: replaced in neither node
+  // split across two text nodes that are no text run: replaced in neither node
   const bytes = await docx('<w:p><w:r><w:t>Maria Thibodeaux called.</w:t></w:r></w:p>',
-    [['word/diagrams/data1.xml', enc.encode('<dgm:dataModel xmlns:dgm="d" xmlns:a="a"><a:t>Maria Thibo</a:t><a:t>deaux</a:t></dgm:dataModel>')]]);
+    [['word/diagrams/data1.xml', enc.encode('<dgm:dataModel xmlns:dgm="d" xmlns:a="a"><dgm:x>Maria Thibo</dgm:x><dgm:x>deaux</dgm:x></dgm:dataModel>')]]);
   const r = scrub((await extract(bytes, 'a.docx')).text);
   await assert.rejects(scrubDocx(bytes, r), /not written/);
+});
+
+test('charts, SmartArt, header links, document variables: read, found and replaced though the body never names them', async () => {
+  const rels = (t) => enc.encode(`<Relationships><Relationship Id="r1" Type="hyperlink" Target="${t}" TargetMode="External"/></Relationships>`);
+  const drawing = (t) => `<a:p><a:r><a:t>${t}</a:t></a:r></a:p>`;
+  const bytes = await docx('<w:p><w:r><w:t>Revenue by client is in the chart.</w:t></w:r></w:p>', [
+    ['word/charts/chart1.xml', enc.encode(`<c:chartSpace xmlns:c="c" xmlns:a="a"><c:title><c:tx><c:rich>${drawing('Sales to Pelican Marine LLC')}</c:rich></c:tx></c:title><c:ser>
+      <c:cat><c:strRef><c:f>'Heron Group LLC'!$A$2:$A$3</c:f><c:strCache><c:pt idx="0"><c:v>Bayou Freight Inc</c:v></c:pt><c:pt idx="1"><c:v>Dr. Maria Thibodeaux</c:v></c:pt></c:strCache></c:strRef></c:cat>
+      <c:val><c:numRef><c:f>Sheet1!$B$2:$B$3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:pt idx="0"><c:v>41200</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:chartSpace>`)],
+    ['word/diagrams/data1.xml', enc.encode(`<dgm:dataModel xmlns:dgm="d" xmlns:a="a"><dgm:t><a:p><a:r><a:t>Mr. Kedrin </a:t></a:r><a:r><a:t>Olufsen, partner</a:t></a:r></a:p></dgm:t></dgm:dataModel>`)],
+    ['word/diagrams/drawing1.xml', enc.encode(`<dsp:drawing xmlns:dsp="s" xmlns:a="a">${drawing('Mr. Kedrin Olufsen, partner')}</dsp:drawing>`)],
+    ['word/settings.xml', enc.encode(`<w:settings ${W}><w:docVars><w:docVar w:name="Client" w:val="Cocodrie Holdings LLC"/></w:docVars></w:settings>`)],
+    ['word/_rels/header1.xml.rels', rels('mailto:ann.lee@egret.example')],
+    ['word/people.xml', enc.encode('<w15:people xmlns:w15="w15"><w15:person w15:author="Remy Guidry"/></w15:people>')],
+    ['word/webextensions/webextension1.xml', enc.encode('<we:property name="last" value="Maria Thibodeaux"/>')],
+    ['word/media/image1.png', enc.encode('\x89PNG')],
+  ]);
+  const ex = await extract(bytes, 'a.docx');
+  assert.match(ex.text, /--- Charts ---\nSales to Pelican Marine LLC\nHeron Group LLC\nBayou Freight Inc\nDr\. Maria Thibodeaux\n/);
+  assert.equal(ex.text.split('Kedrin Olufsen').length, 2, 'SmartArt kept twice in the file is listed once');
+  assert.ok(!/41200|General/.test(ex.text), 'a chart\'s figures are not text');
+  assert.ok(ex.notes.some((n) => /^1 picture in the file was not read/.test(n)), ex.notes.join('\n'));
+  const out = await scrubDocx(bytes, scrub(ex.text));
+  const parts = unzip(out);
+  assert.ok(!parts.has('word/webextensions/webextension1.xml'));
+  for (const [name, read] of parts) {
+    const xml = new TextDecoder().decode(await read());
+    assert.ok(!/Pelican|Heron|Bayou|Thibodeaux|Kedrin|Olufsen|Cocodrie|ann\.lee|Remy/.test(xml), `${name}: ${xml}`);
+  }
 });

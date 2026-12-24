@@ -11,6 +11,7 @@ with zipfile.ZipFile(memo, 'w') as z:
     z.writestr('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
     z.writestr('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
     z.writestr('word/document.xml', f'<?xml version="1.0"?><w:document xmlns:w="{W}"><w:body>' + ''.join(f'<w:p><w:r><w:t>{p}</w:t></w:r></w:p>' for p in paras) + '</w:body></w:document>')
+    z.writestr('word/media/image1.png', b'not looked at')
 open(home + '/kroger.txt', 'w').write('Teche Consulting = ORG\n')
 # the server as the command starts it, with finds a model would be unsure of (no model needed here)
 srv = home + '/srv.mjs'
@@ -20,9 +21,9 @@ import {{ serveReview, wordSaver }} from {json.dumps('file://' + root + '/src/re
 import {{ extract }} from {json.dumps('file://' + root + '/src/docs.js')};
 import {{ parseTermList }} from {json.dumps('file://' + root + '/src/terms.js')};
 const list = {json.dumps(home + '/kroger.txt')}, bytes = readFileSync({json.dumps(memo)});
-const {{ text }} = await extract(bytes, 'reset plan.docx');
+const {{ text, notes }} = await extract(bytes, 'reset plan.docx');
 const found = ['Simple Truth', 'Fresh Clean', 'northwynd', 'Group Seven'].map((t) => ({{ text: t, type: 'ORG', maybe: true }}));
-const s = await serveReview({{ doc: {{ name: 'reset plan.docx', text, found, terms: parseTermList(readFileSync(list, 'utf8')), termsName: 'kroger.txt', categories: {{}}, strict: false, keep: [] }}, bytes,
+const s = await serveReview({{ doc: {{ name: 'reset plan.docx', text, notes, found, terms: parseTermList(readFileSync(list, 'utf8')), termsName: 'kroger.txt', categories: {{}}, strict: false, keep: [] }}, bytes,
   saveWords: wordSaver(list), saveKey: (k) => writeFileSync({json.dumps(home + '/key.json')}, JSON.stringify(k)) }});
 console.log(s.url);
 ''')
@@ -47,7 +48,8 @@ try:
         assert items[0] == 'Simple Truth' and set(items) == {'Simple Truth', 'Fresh Clean', 'northwynd', 'Group Seven'}, items
         assert pg.locator('#doc .maybe').count() == 5 and pg.locator('#load').is_hidden() and pg.locator('#open').is_hidden()
         print('to check:', items, '| status:', pg.locator('#status').inner_text())
-        pg.locator('#policy').select_option('block'); assert pg.locator('#copy').is_disabled(); pg.locator('#policy').select_option('flag')
+        pg.locator('#policy').select_option('block'); assert pg.locator('#copy').is_disabled() and pg.locator('#download').is_disabled(); pg.locator('#policy').select_option('flag')
+        note = pg.locator('#filenote').inner_text(); assert note == 'Checked by the rules only, no model. 1 picture in the file was not read: look for names in it yourself.', note
         # one click hides it everywhere and puts it in the client's list
         pg.locator('#check li').filter(has=pg.locator('.orig', has_text='Simple Truth')).get_by_role('button', name='Hide it').click()
         until(pg, lambda: 'Simple Truth = ORG' in words(), 'the word was not saved')
@@ -73,6 +75,9 @@ try:
         pg.locator('#copy').click(); until(pg, lambda: os.path.exists(home + '/key.json'), 'no key was written')
         sent = pg.evaluate('navigator.clipboard.readText()'); key = json.load(open(home + '/key.json'))
         assert 'Simple Truth' not in sent and 'Thibodeaux' not in sent and 'Simple Truth' in key['map'].values(), (sent, key)
+        # an answer written from an earlier copy still gets every value back: no placeholder changed hands on the way
+        org = next(k for k, v in key['map'].items() if v == 'Egret Energy LLC')
+        pg.locator('#answer').fill(f'[{org}] agreed.'); assert pg.locator('#restored').inner_text() == 'Egret Energy LLC agreed.', (key, pg.locator('#restored').inner_text())
         with pg.expect_download() as d: pg.locator('#download').click()
         out = zipfile.ZipFile(d.value.path()).read('word/document.xml').decode()
         assert 'Simple Truth' not in out and 'Thibodeaux' not in out and '[ORG_' in out, out[:300]

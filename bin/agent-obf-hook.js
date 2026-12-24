@@ -25,7 +25,7 @@
 import { readFileSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve, isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
-import { protectedBy, protectsBelow, sessionDir, withSession, copyPath, home, writeNew, CONFIG } from '../src/guard.js';
+import { protectedBy, withOwnTerms, protectsBelow, sessionDir, withSession, copyPath, home, writeNew, CONFIG } from '../src/guard.js';
 
 const out = (o) => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...o } })); process.exit(0); };
 const deny = (reason) => out({ permissionDecision: 'deny', permissionDecisionReason: reason });
@@ -78,7 +78,7 @@ try {
     }
     const dir = sessionDir(ev.session_id ?? 'default');
     const copy = copyPath(dir, file);
-    const r = await withSession(dir, (state) => scrub(text, { terms: guard.config.terms, categories: guard.config.categories, strict: guard.config.strict, found, session: state }));
+    const r = await withSession(dir, (state) => scrub(text, { terms: guard.root ? withOwnTerms(guard.config.terms) : undefined, categories: guard.config.categories, strict: guard.config.strict, found, session: state }));
     writeNew(copy, r.text);
     const summary = Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ') || 'nothing';
     out({
@@ -154,6 +154,7 @@ try {
 } catch (e) {
   // the error can name the file; it goes to the user's terminal, not to the model
   process.stderr.write(`agent-obf hook: ${e.message}\n`);
-  deny('agent-obf failed while scrubbing; the protected file was not read.');
+  deny(e.message.includes(CONFIG) ? `agent-obf: the ${CONFIG} that protects this has a mistake (not valid JSON, a field it does not know, or a terms file that is not there), so nothing was read. Tell the user to fix it.`
+    : 'agent-obf failed while scrubbing; the protected file was not read.');
 }
 process.exit(0);

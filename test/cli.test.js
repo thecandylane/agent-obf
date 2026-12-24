@@ -72,3 +72,100 @@ test('scrub --model: a piece the model failed on writes nothing unless --allow-p
     assert.ok(existsSync(out));
   } finally { ollama.close(); }
 });
+
+test('an option a command would ignore is refused, and so is a second file, a missing word list, a typo', () => {
+  const memo = join(t, 'opts.txt'); writeFileSync(memo, 'Dr. Maria Thibodeaux called.\n');
+  const no = (args, why) => { const r = run(args); assert.equal(r.status, 1, args.join(' ')); assert.match(r.stderr, why); assert.equal(r.stdout, ''); };
+  no(['scrub', memo, '--trems', 'x.txt'], /unknown option: --trems/);
+  no(['scan', memo, '--detectors', 'gliner-pii'], /scan does not take --detectors/);
+  no(['scrub', memo, '--key'], /--key needs a value/);
+  no(['scrub', memo, '--out', '--force'], /--out needs a value/);
+  no(['scrub', memo, join(t, 'second.txt')], /nothing was done with .*second\.txt/);
+  no(['scrub', memo, '--terms', join(t, 'none.txt')], /no such file: .*none\.txt/);
+  no(['scan', memo, '--terms', join(t, 'none.txt')], /no such file: .*none\.txt/);
+  no(['scrub', memo, '--off', 'nmaes'], /unknown category: nmaes/);
+  no(['scrub', memo, '--out', memo], /is .*opts\.txt itself/);
+  no(['scrub', memo, '--redact', '--key', join(t, 'x.json')], /--key does nothing with --redact/);
+  no(['scrub', memo, '--out', join(t, 'opts.docx')], /--out is text/);
+  no(['scrub', memo, '--stream', '--key', join(t, 'x.json')], /reads what is piped in/);
+  no(['scrub', t], /is a folder/);
+  assert.ok(!existsSync(`${memo}.key.json`)); assert.match(readFileSync(memo, 'utf8'), /Thibodeaux/);
+  // --off and --keep count in a folder and a scan too
+  assert.equal(run(['scan', memo, '--keep', 'Maria Thibodeaux']).status, 0);
+});
+
+test('a key that is there is not replaced without --force', () => {
+  const src = join(t, 'k-in'), key = join(t, 'k-out.key.json'); mkdirSync(src); writeFileSync(join(src, 'a.txt'), 'Dr. Maria Thibodeaux called.\n');
+  writeFileSync(key, '{"old": 1}\n');
+  for (const [args, input] of [[['scrub-dir', src, '--out', join(t, 'k-out')]], [['scrub', '-', '--stream', '--key', key], 'Hi.\n']]) {
+    const r = run(args, input); assert.equal(r.status, 1); assert.match(r.stderr, /exists; pass --force/); assert.equal(readFileSync(key, 'utf8'), '{"old": 1}\n');
+  }
+  assert.ok(!existsSync(join(t, 'k-out')));
+  assert.equal(run(['scrub-dir', src, '--out', join(t, 'k-out'), '--force']).status, 0);
+  assert.ok(JSON.parse(readFileSync(key, 'utf8')).map.PERSON_1);
+});
+
+test('scrub-dir: file names are scrubbed, a name met late is hidden early, and nothing is passed over in silence', () => {
+  const src = join(t, 'client'); mkdirSync(join(src, 'vendor/Maria Thibodeaux'), { recursive: true }); mkdirSync(join(src, 'node_modules'));
+  writeFileSync(join(src, 'a.txt'), 'Bluebonnet is late again.\n'); // known as a company only from the last file
+  writeFileSync(join(src, 'vendor/Maria Thibodeaux/W2 Maria Thibodeaux.txt'), 'Wages.\n');
+  writeFileSync(join(src, 'vendor/Maria Thibodeaux/W2 Thibodeaux.txt'), 'Wages again.\n');
+  writeFileSync(join(src, 'z.txt'), 'Bluebonnet Holdings LLC pays Dr. Maria Thibodeaux.\n');
+  writeFileSync(join(src, 'scan.png'), 'x'); writeFileSync(join(src, 'old.key.json'), '{}'); writeFileSync(join(src, 'bad.docx'), 'not a zip');
+  const r = run(['scrub-dir', src, '--out', join(t, 'client-safe'), '--jsonl', join(t, 'c.jsonl')]);
+  assert.equal(r.status, 0, r.stderr);
+  for (const said of [/kinds of file it does not read\): .*scan\.png/, /keys: .*old\.key\.json/, /could not be read: .*bad\.docx/, /folders\): .*node_modules/]) assert.match(r.stderr, said);
+  assert.match(readFileSync(join(t, 'client-safe/a.txt.txt'), 'utf8'), /^\[ORG_\d\] is late again/);
+  const { files, map } = JSON.parse(readFileSync(join(t, 'client-safe.key.json'), 'utf8'));
+  const made = Object.keys(files);
+  assert.equal(made.length, 4);
+  assert.ok(!/Thibodeaux|Maria/.test(made.join() + readFileSync(join(t, 'c.jsonl'), 'utf8')), made.join());
+  for (const f of made) assert.ok(existsSync(join(t, 'client-safe', f)), f);
+  // the two W2 files come to one name: both are kept
+  assert.deepEqual(made.filter((f) => f.startsWith('vendor/')).map((f) => files[f]).sort(), ['vendor/Maria Thibodeaux/W2 Maria Thibodeaux.txt', 'vendor/Maria Thibodeaux/W2 Thibodeaux.txt']);
+  assert.ok(Object.values(map).includes('Maria Thibodeaux'));
+});
+
+test('scan: a named file it cannot read fails, and the files it passed over are listed', () => {
+  const repo = join(t, 'repo2'); mkdirSync(join(repo, 'build'), { recursive: true });
+  writeFileSync(join(repo, 'clean.md'), 'Nothing personal.\n'); writeFileSync(join(repo, 'photo.png'), 'x'); writeFileSync(join(repo, 'a.key.json'), '{}');
+  const r = run(['scan', repo]);
+  assert.equal(r.status, 0); assert.match(r.stderr, /photo\.png/); assert.match(r.stderr, /never send or commit one\): .*a\.key\.json/); assert.match(r.stderr, /folders\): .*build/);
+  assert.equal(run(['scan', join(repo, 'gone.md')]).status, 2);
+  writeFileSync(join(repo, 'blob.bin'), Buffer.from([1, 0, 2, 0, 0, 0, 7]));
+  assert.equal(run(['scan', join(repo, 'blob.bin')]).status, 2);
+  assert.equal(run(['scan']).status, 1);
+});
+
+test('restore says what it restored and what it did not, reads an Office answer, and writes only text', () => {
+  const key = join(t, 'r.key.json'), ans = join(t, 'r.txt');
+  writeFileSync(key, JSON.stringify({ version: 1, map: { PERSON_1: 'Maria Thibodeaux', ORG_1: 'Egret Energy LLC' } }));
+  writeFileSync(ans, '[PERSON_1] of Org 1 and [PERSON_9]. [x](https://a.example/?q=[PERSON_1])\n');
+  const r = run(['restore', ans, '--key', key]);
+  assert.equal(r.stdout, 'Maria Thibodeaux of Egret Energy LLC and [PERSON_9]. [x](https://a.example/?q=[PERSON_1])\n');
+  assert.match(r.stderr, /restored 2 placeholder\(s\); left as they are, inside links: PERSON_1; not in this key .*: PERSON_9/);
+  const doc = new URL('./browser/fixture.docx', import.meta.url).pathname;
+  const d = run(['restore', doc, '--key', key]); assert.equal(d.status, 0, d.stderr); assert.match(d.stdout, /Lafourche/); assert.doesNotMatch(d.stdout, /^PK/);
+  assert.match(run(['restore', ans, '--key', key, '--out', join(t, 'r.docx')]).stderr, /is text/);
+  assert.match(run(['restore', ans, '--key', ans]).stderr, /could not read the key/);
+  assert.match(run(['restore', ans, '--key', join(t, 'nokey.json')]).stderr, /^agent-obf: could not read the key .*\n$/);
+});
+
+test('scrub: an --out that cannot be written stops before a key is left behind', () => {
+  const f = join(t, 'o.txt'); writeFileSync(f, 'Maria Thibodeaux called.\n');
+  assert.match(run(['scrub', f, '--detectors', 'none', '--out', join(t, 'nodir', 'x.txt')]).stderr, /no such folder/);
+  assert.match(run(['scrub', f, '--detectors', 'none', '--out', t]).stderr, /is a folder/);
+  assert.ok(!existsSync(f + '.key.json'));
+  assert.equal(run(['scrub', f, '--detectors', 'none', '--out', join(t, 'o.out.txt')]).status, 0);
+});
+
+test('table: an unknown column, one column or a k that is no number stops it; semicolons and the word list work', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => `P${i} Person${i};${30 + (i % 2)};${i % 2 ? 'Welder' : 'Fitter'};Cocodrie job`);
+  const csv = join(t, 'semi.csv'), words = join(t, 'w.txt'); writeFileSync(csv, 'Name;Age;Occupation;Site\n' + rows.join('\n') + '\n'); writeFileSync(words, 'Cocodrie = ORG\n');
+  const r = run(['table', csv, '--k', '3', '--direct', 'Name', '--terms', words]);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^Age,Occupation,Site\n/); assert.ok(!/Person|Cocodrie/.test(r.stdout), r.stdout);
+  assert.match(run(['table', csv, '--quasi', 'Agge']).stderr, /no column is named "Agge"; the table has: Name, Age, Occupation, Site/);
+  assert.match(run(['table', csv, '--k', 'five']).stderr, /whole number/);
+  writeFileSync(join(t, 'one.csv'), 'Name|Age\nA|1\n'); assert.match(run(['table', join(t, 'one.csv')]).stderr, /one column only/);
+  writeFileSync(join(t, 'kept.csv'), 'Age,Wage\n30,9\n30,8\n'); assert.match(run(['table', join(t, 'kept.csv'), '--k', '2']).stderr, /left as written, look them over: Wage/);
+});

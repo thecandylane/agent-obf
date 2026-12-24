@@ -9,9 +9,9 @@ import { basename, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
-import { scrub, restore } from '../src/node.js';
+import { scrub, restore, placeholders } from '../src/node.js';
 import { extract } from '../src/docs.js';
-import { protectedBy, sessionDir, withSession, home } from '../src/guard.js';
+import { protectedBy, withOwnTerms, sessionDir, withSession, home } from '../src/guard.js';
 
 const dir = sessionDir(`mcp-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}`);
 const detectors = (process.env.AGENT_OBF_DETECTORS ?? '').split(',').filter(Boolean);
@@ -28,7 +28,7 @@ async function run(input, path) {
     found = await pool.find(input);
     if (found.failed.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
   }
-  return withSession(dir, (state) => scrub(input, { terms: config.terms, categories: config.categories, strict: config.strict, found, session: state }));
+  return withSession(dir, (state) => scrub(input, { terms: withOwnTerms(config.terms), categories: config.categories, strict: config.strict, found, session: state }));
 }
 // one call at a time, in order, so a restore never runs ahead of the scrub it depends on
 let queue = Promise.resolve();
@@ -65,8 +65,7 @@ function server() {
     if (existsSync(file)) return fail(`${file} exists; choose a new file name`);
     if (!existsSync(`${dir}/key.json`)) return fail('nothing has been scrubbed in this session yet, so there is nothing to restore');
     const key = JSON.parse(readFileSync(`${dir}/key.json`, 'utf8'));
-    const ids = new Set(Object.keys(key.map));
-    const used = new Set([...t.matchAll(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g)].map((m) => `${m[1].toUpperCase()}_${m[2]}`).filter((id) => ids.has(id)));
+    const used = new Set(placeholders(t).filter((id) => Object.hasOwn(key.map, id)));
     writeFileSync(file, restore(t, key), { mode: 0o600, flag: 'wx' });
     return text(`wrote ${file} with ${used.size} placeholder(s) restored`);
   }));

@@ -12,7 +12,11 @@ exception is feedback you choose to send (below).
 - **Browser extension:** scrubs what you paste into the supported chat sites, inside your browser, before the site
   receives it. Keys are kept in the browser's session storage, which is cleared when the browser closes and which
   web pages cannot read. Real values are shown only in the extension's own panel, never written into the chat
-  site's page. Settings stay in the browser's local storage.
+  site's page. Settings and your word list stay in the browser's local storage.
+  - If you turn on **Terms and privacy policies**, the extension runs on every site you visit. It reads that site's
+    terms and privacy pages, fetched from the site itself without your cookies. It keeps a list in the browser's local
+    storage: address, title, a fingerprint of the text, the clauses it found, and when. That list shows which sites
+    you visited. It is never sent anywhere, leaves out private windows, and "Forget all" empties it.
   - If you choose to download the local model, the extension fetches one file from Hugging Face (huggingface.co
     and its download network). That request carries no text of yours. Hugging Face sees an ordinary download, as it
     would from any browser. The file is checked against a fixed fingerprint and kept in the extension's private
@@ -22,8 +26,8 @@ exception is feedback you choose to send (below).
   add-ins require.
 - **Gateway:** runs on your firm's own servers. It sends the scrubbed request to the model provider you configure,
   using your own API keys, and restores the answer. It stores no keys. Its audit log holds counts, timings and
-  outcomes, never values. Requests held for review stay in its memory for up to 30 minutes, and reviewers' decisions
-  are written to a file on your servers.
+  outcomes, never values. Requests held for review stay in its memory for up to 30 minutes. Reviewers' decisions,
+  with the values they are about, are written to a file on your servers when its config names one.
 
 ## Feedback you choose to send
 

@@ -16,6 +16,7 @@ config:
   upstreams:
     openai: https://api.openai.com
     anthropic: https://api.anthropic.com
+  restoreToolCalls: false # true: real values go back into an answer's tool calls too, never inside a link
   categories: {}
   detectors: []           # e.g. [gliner-pii]; needs models.claim
   terms: ""               # the firm's words, one a line, "Name = ORG". They go into a Secret mounted as a file,

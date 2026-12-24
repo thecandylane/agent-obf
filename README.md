@@ -11,9 +11,10 @@ model Egret's Q3 revenue ($4.2M, up 3.1%).                model [ORG_1] Q3 reven
 ```
 
 **A person has to read the result before it is sent.** agent-obf does most of the work and shows what it is unsure of,
-but it misses things, on long documents most of all ([measured below](#what-it-catches-measured)). The review page, the
-Word pane and the gateway's review policy show every value before anything leaves. The command line and the browser
-extension print or pop up a short list of what they left in and doubt; read that list, and the text.
+but it misses things, on long documents most of all ([measured below](#what-it-catches-measured)). The review page and
+the Word pane show every value before anything leaves; the gateway's review policy holds a request with a value it is
+unsure of until a person decides. The command line and the browser extension list what they left in and doubt; read
+that list, and the text.
 
 The rules engine runs in Node or a browser with no dependencies, and makes no network requests. These parts do use the
 network, each only when you use it:
@@ -116,8 +117,8 @@ agent-obf models pull gliner-pii        # 197 MB, once
 agent-obf models pull privacy-filter    # 917 MB, once
 ```
 
-The two models are optional, but the best numbers on this page need both. `agent-obf review` uses the models you have
-pulled; `scrub` and `check` use the rules alone unless you add `--detectors gliner-pii,privacy-filter`.
+The two models are optional, but the best numbers on this page need both. Once they are pulled, `scrub`, `check`,
+`review` and `scrub-dir` use them; `--detectors none` runs the rules alone.
 
 ## Use it
 
@@ -130,8 +131,8 @@ agent-obf check memo.docx                       # list what would be replaced; w
 agent-obf scrub memo.docx --out memo-safe.docx  # the same Word file, values replaced in place, formatting kept
 ```
 
-The edited Word copy replaces values in the body, tables, headers, footers, footnotes, comments and link field
-codes. It accepts tracked changes, so deleted text goes, and clears the author, editor and company. Before it is
+The edited Word copy replaces values in the body, tables, headers, footers, footnotes, comments, charts, SmartArt and
+link field codes. Text inside a picture or an embedded file is not read, and a note says how many there are. It accepts tracked changes, so deleted text goes, and clears the author, editor and company. Before it is
 written, the copy is read back, and it is refused if any value survived. The review page's Download button makes
 the same copy.
 
@@ -139,9 +140,14 @@ the same copy.
   comments, tracked deletions, headers, footers, notes and link targets; .pdf through `pdftotext` (poppler).
 - **Your words:** `--terms words.txt` (default `~/.config/agent-obf/terms.txt`), one a line, e.g. `Teche Consulting = ORG`.
   They are found in every spelling: any case, possessive, plural, hyphenated, inside identifiers, glued into a domain.
+  `Teche Consulting = KEEP` leaves a word in, everywhere, unless another line hides it.
 - **A local model:** `--model qwen3:8b` asks Ollama at `--ollama` (default `http://127.0.0.1:11434`).
 - **What it is unsure of:** with a local model on, words the model half suspects are left in and listed for you to
   check ("still looks identifying"). `agent-obf review` lets you hide them with a click.
+- **Restoring:** `restore` reads a text, Word, Excel, PowerPoint or PDF answer and writes text. It says which
+  placeholders it left as they are: those inside links, and those that are not in the key.
+- **Nothing is ignored in silence:** a misspelled option, one the command does not use, or a key that is already there
+  stops the command. `--force` replaces a key.
 - **Categories:** `--on dates`, `--off ids` and so on; `agent-obf --help` lists them. Dates and ages are off by
   default, because the analysis usually needs them.
 
@@ -199,7 +205,10 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
 - **Surrogates** keep first and last names separately, so a model that shortens "Claire Hebert" to "Claire" still
   restores. A stand-in never repeats a word of any real value in the document. Stand-in first names are not matched
   to gender.
-- **The scanner** prints file, line, column and type, never the value.
+  Columns are split at commas, semicolons or tabs.
+- **A folder** (`scrub-dir`): file and folder names are scrubbed too, and the key lists which copy came from which file.
+  A name met only in the last file is hidden in the first one as well. Files it could not read are listed.
+- **The scanner** prints file, line, column and type, never the value, and lists the files it did not check.
 - **Meetings:** transcript files from Teams, Zoom and Meet (WebVTT, SRT) are scrubbed like any text, and each
   speaker label (`<v Maria Thibodeaux>`, `Maria Thibodeaux:`) counts as a name for the whole file. A recording is
   transcribed on this machine first: `agent-obf models pull whisper-base` (77 MB), then
@@ -216,7 +225,8 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
   - **Check these** lists words still in the text that a model half suspects are names, brands or projects. One click
     hides a word everywhere, and one leaves it in. You can also highlight any other text to hide it.
   - Words you hide are saved in your word list, so your next document hides them from the start. Give each client its
-    own list with `--terms client.txt`; the file is made if it is not there. Removing a word takes it out again.
+    own list with `--terms client.txt`; the file is made if it is not there. Words you leave in are saved too
+    (`= KEEP`). Undoing either takes it out again.
   - The key is written beside the document when you copy or download, for `agent-obf restore` later.
   - The page is served by the command itself, to this machine only, at an address with a random token in it. It loads
     and sends nothing beyond that, and stops when you press Ctrl-C.
@@ -232,9 +242,18 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
   - Text you paste or drag into ChatGPT, Claude, Gemini, Copilot or Le Chat is scrubbed before the site sees it.
   - The answer, with the real values back, appears only in the extension's side panel, where the site's scripts
     can't read it.
+  - The panel lists what is hidden in the tab, and what was left in but may be private. One click unhides a word or
+    hides another. **Check the message box** does the same for text you typed instead of pasted.
+  - Under the block policy, a paste it is unsure of waits in the panel until you release it or throw it away.
+  - Your own word list is in the panel, with the same lines as `--terms`.
   - Keys stay in the browser's memory for that tab, and are gone when the browser closes.
   - A firm can set the policy and its word list, and lock them, through managed browser policy (`schema.json`).
     `"strict": true` there turns strict mode on for everyone; a person can also tick Strict in the panel.
+  - **Terms and privacy policies** (off until you tick it; the browser then asks to allow every site): it reads the
+    terms and privacy policy of the sites you visit and marks clauses worth a look, such as forced arbitration, selling
+    data or training AI on what you post. The toolbar shows a count when a policy is new or has changed. It checks
+    wording and is not legal advice. The list stays in the browser and leaves out private windows. A policy kept on
+    another site is read only when you open it.
 - `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
 
 **The local model in the browser:** the panel offers GLiNER-PII, the model the holdout measured, as an opt-in
@@ -242,8 +261,10 @@ download: 197 MB, fetched once from Hugging Face at a pinned revision, checked a
 extension's private storage. It runs in the browser with onnxruntime-web (an offscreen page in Chrome, the background
 page in Firefox), so the check itself sends no text anywhere. It catches what the rules miss in chat, such as lowercase names
 ("greg at heartland said remy would call"). The first paste loads it (about 3 s), and later ones take about 0.2 s.
-If it fails, the paste is stopped rather than sent less checked. The extension itself may connect to two places only
+If it fails, the paste is stopped rather than sent less checked. The extension's own pages may connect to two places only
 (`connect-src`): Hugging Face and its CDN, for that download, and schliewesystems.com, for feedback you choose to send.
+With the policy watch on, the page you are visiting also fetches its own site's terms and privacy pages, without your
+cookies.
 
 **Firefox:** `npm run build:firefox` makes `dist/extension-firefox/`. To try it, open `about:debugging`, choose This
 Firefox, then Load Temporary Add-on, and pick its `manifest.json`. The toolbar button opens a sidebar in place of
@@ -261,7 +282,7 @@ sideload it for testing, follow Microsoft's guide, "Sideload Office Add-ins for 
   Older versions of Word show the same list in the pane.
 - Untick a value to leave it as written; every mention follows.
 - **Your firm's words** (matters, code names, clients the checks would not know) go in the pane's word list, one a
-  line, as for `--terms`. It is kept in the pane on that computer. A firm can also put a `terms.txt` beside
+  line, as for `--terms` (`= KEEP` leaves one in). It is kept in the pane on that computer. A firm can also put a `terms.txt` beside
   `taskpane.html` on its host; every check uses both. If that file is there but does not load, nothing is checked.
 - **Open a scrubbed copy** opens a new document with placeholders in place, tracked changes accepted and the author
   cleared. The document you are working in is not changed.
@@ -276,19 +297,26 @@ out.
 
 `agent-obf-gateway config.json` is an OpenAI- and Anthropic-compatible proxy. Point a client's base URL at it.
 
-- Every request is scrubbed before it leaves, and the answer is restored on the way back, streamed or not. That
-  covers text, tool results, tool inputs and tool-call arguments. Only `/v1/chat/completions`, `/v1/messages` and
+- Every request is scrubbed before it leaves: text, tool results, tool inputs and tool-call arguments. The answer's
+  text is restored on the way back, streamed or not. Only `/v1/chat/completions`, `/v1/messages` and
   `/v1/messages/count_tokens` are sent on.
+- A tool call in an answer keeps its placeholders, because a tool can send what it is given anywhere.
+  `"restoreToolCalls": true` puts the real values back there too, but never inside a link.
 - An image, a PDF or a content type it does not know stops the request, since it cannot be scrubbed. Set
   `"allowAttachments": true` to send images and files as they are.
 - It stores no keys. Chat APIs resend the whole conversation each turn, so each request is scrubbed in order and
   gets the same placeholders as the turn before. The key lives in memory for one request.
 - The audit log holds counts, outcome, timing and a hash of the policy, never values.
-- Under the block policy, a request with a guess in it is refused with HTTP 422, and nothing is sent.
+- A policy or a config field it does not know stops the start.
+- Under the flag policy, the default, a guess is hidden like any other value and counted in the audit log.
+- Under the block policy, a request with a guess in it is refused with HTTP 422, and nothing is sent. The firm's word
+  list settles it: `Name = PERSON` hides the value, `Name = KEEP` leaves it in.
 - Under the review policy, that request is held instead, and the client gets a review id. A reviewer opens the
   review page (its own port, 8788), sees each value with the scrubbed text around it, and chooses: hide it, or leave
-  it as written. The choice joins the firm's word list, so the resent request goes through, and the same value is not
-  held again. Held requests stay in memory for 30 minutes; decisions are written to a file at 0600.
+  it as written. The choice counts for everyone, so the resent request goes through, and the same value is not
+  held again. The page lists past choices, and a reviewer can take one back. Held requests stay in memory for 30
+  minutes. Decisions are written at 0600 to the file named by `"decisions"`; without one, they are forgotten when the
+  gateway stops.
 - The review page signs reviewers in through an OIDC proxy in front of it (oauth2-proxy's `X-Forwarded-Email`,
   believed only with the shared secret the proxy injects as `X-Agent-Obf-Proxy-Secret`), or with a shared token
   for a small firm. Without either, it only listens on the machine itself.
@@ -307,7 +335,7 @@ can be moved in the registry, a digest cannot. The firm's word list (`config.ter
 `termsSecret`, key `terms.txt`) goes into a Secret mounted as a file, never the ConfigMap.
 
 The chart runs non-root on a read-only filesystem, and its network policy allows only DNS and HTTPS out. On k3s,
-`deploy/k3s-helmchart.yaml` installs it through k3s's own Helm controller.
+`deploy/helm/k3s-helmchart.yaml` installs it through k3s's own Helm controller.
 
 ## Local model detectors
 
@@ -411,17 +439,20 @@ Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detecto
 
 Read is scrubbed. Grep inside a protected folder or above one is refused; a shell command (Bash, PowerShell, Monitor)
 that names a protected file, runs inside a protected folder, or searches recursively (`grep -r`, `rg`, `find`) from
-above one asks first. Any other tool whose input names a protected file or a folder holding one (NotebookEdit,
-Edit, LSP, a `file://` WebFetch, an MCP file tool) is refused; writing a new file there is allowed. Glob is allowed:
-it lists file names, not contents, and names are not scrubbed anywhere. Looking below a folder stops after 20,000
-entries; a search the hook could not finish checking asks or is refused. agent-obf's own folder (the keys) and
-`.agent-obf.json` are never read, and no tool may write one (a shell command naming one asks). Every
-`.agent-obf.json` above a file counts, and together they protect the most any one asks for: words and detectors
-are joined, strict mode is on when any one turns it on, and a category is off only when every one of them turns it off, so a config planted above or below a
-folder can never weaken it. A shell command that changes folder (`cd`) or expands a name (a glob, `$PWD`, `~`,
-another variable) asks when the folder it could reach holds a protected folder or agent-obf's own folder. A `terms` file must be a regular file of at most 4 MB inside the config's own folder (links
-resolved); otherwise reads in that folder are refused. An agent can still reach files other ways, such as a
-script it writes and runs. For a hard boundary, also deny the folder in your agent's permission settings.
+above one asks first. Any other tool whose input names a protected file or a folder holding one (NotebookEdit, Edit,
+LSP, a `file://` WebFetch, an MCP file tool) is refused; writing a new file there is allowed. Glob is allowed: it
+lists file names, not contents, and those names are not scrubbed. Looking below a folder stops after 20,000 entries; a
+search the hook could not finish checking asks or is refused. agent-obf's own folder (the keys) and `.agent-obf.json`
+are never read, and no tool may write one (a shell command naming one asks). A `.agent-obf.json` with a field it does
+not know, or a `terms` file that is not there, refuses every read below it. The words you hide in
+`~/.config/agent-obf/terms.txt` are hidden here too; its `= KEEP` lines are not used, since an agent could write them.
+Every `.agent-obf.json` above a file counts, and together they protect the most any one asks for: words and detectors
+are joined, strict mode is on when any one turns it on, and a category is off only when every one of them turns it
+off, so a config planted above or below a folder can never weaken it. A shell command that changes folder (`cd`) or
+expands a name (a glob, `$PWD`, `~`, another variable) asks when the folder it could reach holds a protected folder or
+agent-obf's own folder. A `terms` file must be a regular file of at most 4 MB inside the config's own folder (links
+resolved); otherwise reads in that folder are refused. An agent can still reach files other ways, such as a script it
+writes and runs. For a hard boundary, also deny the folder in your agent's permission settings.
 
 Credential files are covered everywhere, with no `.agent-obf.json` needed. These are `.env` files, `.npmrc`,
 `.netrc`, `.git-credentials`, `*.pem`, `*.key`, `id_rsa`, `kubeconfig`, `*.tfvars`, `*.tfstate` and `secrets.yaml`.

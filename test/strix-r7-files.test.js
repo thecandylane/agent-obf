@@ -56,12 +56,15 @@ test('r7 #10 a found value in another case, width or spacing refuses the Word co
     ["Word's space-stripped styleId", [styles('[PRIVATE_1]', 'TechePartners')]],
     ['a zero-width space', [styles('Teche​ Partners')]],
     ['full width', [['word/theme/theme1.xml', '<a:theme xmlns:a="a" name="Ｔｅｃｈｅ Ｐａｒｔｎｅｒｓ"/>']]],
-    ['a document variable', [['word/settings.xml', `<w:settings ${W}><w:docVars><w:docVar w:name="Matter" w:val="teche-partners"/></w:docVars></w:settings>`]]],
   ]) {
     const bytes = await docx('Matter for Teche Partners. Contact Dr. Maria Thibodeaux, 337-555-0142.', extra);
     const r = scrub((await extract(bytes, 'a.docx')).text, { terms });
     await assert.rejects(scrubDocx(bytes, r), /still held/, label);
   }
+  // a document variable is read with the text, so there the value is replaced
+  const vars = await docx('Matter for Teche Partners.', [['word/settings.xml', `<w:settings ${W}><w:docVars><w:docVar w:name="Matter" w:val="teche-partners"/></w:docVars></w:settings>`]]);
+  const swapped = await scrubDocx(vars, scrub((await extract(vars, 'a.docx')).text, { terms }));
+  assert.match(new TextDecoder().decode(await unzip(swapped).get('word/settings.xml')()), /w:val="\[PRIVATE_1\]"/);
   // an ordinary document still gives a copy: styles, fonts and a theme hold no value
   const bytes = await docx('Matter for Teche Partners. Contact Dr. Maria Thibodeaux, 337-555-0142, on 2024-03-14 (v2.3.1, R&amp;D).', [
     styles('heading 1'), ['word/fontTable.xml', `<w:fonts ${W}><w:font w:name="Times New Roman"/><w:font w:name="Calibri"/></w:fonts>`],

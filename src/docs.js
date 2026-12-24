@@ -103,7 +103,7 @@ function ooxmlText(xml) {
 // tip, a simple field's code (w:fldSimple w:instr holds a link as w:instrText does), a VML shape's alt text, and the
 // alias, tag and list items of a content control or form field.
 const SHOWN = /^(?:descr|title|tooltip|w:tooltip|alt|o:title|w:instr|w:displayText|w:value)$/;
-const SHOWN_VAL = /^w:(?:alias|tag|default|listEntry|statusText|helpText)$/; // these hold it in w:val
+const SHOWN_VAL = /^w:(?:alias|tag|default|listEntry|statusText|helpText|docVar)$/; // these hold it in w:val; a document variable is not shown, and travels with the file
 function shownText(xml) {
   const out = [];
   // a tag on its own (a quoted value may hold '>'), then its attributes, either quote
@@ -116,7 +116,7 @@ function shownText(xml) {
 const shownPart = (xml) => [ooxmlText(xml), ...shownText(xml)].filter(Boolean).join('\n');
 
 /** Authors named in comments and tracked changes: w:author="…" and <p:cmAuthor name="…">. */
-const authors = (xml) => [...xml.matchAll(/\b(?:w:author|name|initials)="([^"]{1,100})"/g)].map((m) => xmlText(m[1]));
+const authors = (xml) => [...xml.matchAll(/\b(?:w:author|w15:author|name|initials)="([^"]{1,100})"/g)].map((m) => xmlText(m[1]));
 
 /** The file's properties: author, last editor, company, manager, title, subject, keywords, description, custom fields. */
 async function properties(entries) {
@@ -146,6 +146,29 @@ async function links(entries, relsName) {
     .filter(Boolean).map(xmlText);
 }
 
+/**
+ * The text of the parts nothing else reads: charts (titles, series and category labels; their figures are left out),
+ * SmartArt, text boxes and whatever else `re` lets through. SmartArt is stored twice, as data and as a drawing, so a
+ * line is listed once.
+ */
+async function otherParts(entries, re) {
+  const found = new Map([['Charts', new Set()], ['Diagrams', new Set()], ['Other text', new Set()]]);
+  for (const n of [...entries.keys()].filter((x) => re.test(x)).sort(byNumber)) {
+    const chart = /\/charts\//.test(n);
+    let xml = await part(entries, n);
+    if (chart) xml = xml
+      .replace(/<(c:f|cx:f)\b[^<>]*>((?:(?!<\/?\1\b)[\s\S])*)<\/\1>/g, (m, tag, f) => { // 'Egret Energy'!$B$2: the sheet's name
+        const sheet = f.match(/^\s*'?([^!]*?)'?!/)?.[1];
+        return sheet && !/^Sheet\d*$/i.test(sheet) ? `<a:t>${sheet}\n</a:t>` : '';
+      })
+      .replace(/<(c:numCache|c:numLit|cx:numDim)\b[^<>]*>(?:(?!<\/?\1\b)[\s\S])*<\/\1>/g, '')
+      .replace(/<\/(?:c:v|cx:pt|cx:v)>/g, '\n');
+    const into = found.get(chart ? 'Charts' : /\/diagrams\//.test(n) ? 'Diagrams' : 'Other text');
+    for (const line of shownPart(xml).split('\n')) if (line.trim()) into.add(line.trim());
+  }
+  return [...found].filter(([, lines]) => lines.size).map(([label, lines]) => `--- ${label} ---\n${[...lines].join('\n')}`);
+}
+
 const byNumber = (a, b) => (+(a.match(/(\d+)\.xml$/)?.[1] ?? 0)) - (+(b.match(/(\d+)\.xml$/)?.[1] ?? 0));
 
 async function docx(entries) {
@@ -164,8 +187,12 @@ async function docx(entries) {
       if (t) sections.push(`--- ${label} ---\n${t}`);
     }
   }
-  const l = await links(entries, 'word/_rels/document.xml.rels');
-  if (l.length) sections.push(`--- Links ---\n${l.join('\n')}`);
+  if (entries.has('word/people.xml')) authors(await dec('word/people.xml')).forEach((a) => who.add(a));
+  // every part of word/ not read above, but the ones the scrubbed copy leaves out (docx-write.js) and the theme
+  sections.push(...await otherParts(entries, /^word\/(?!(?:document|header\d*|footer\d*|footnotes|endnotes|comments|people)\.xml$|(?:glossary|embeddings|activeX|webextensions|theme)\/).*\.xml$/i));
+  const l = new Set();
+  for (const n of names.filter((x) => /^word\/_rels\/.*\.rels$/.test(x))) for (const t of await links(entries, n)) l.add(t);
+  if (l.size) sections.push(`--- Links ---\n${[...l].join('\n')}`);
   return { sections, who };
 }
 
@@ -189,6 +216,7 @@ async function pptx(entries) {
     const t = xmlText(xml.replace(/<p:text>((?:(?!<\/?p:text\b)[\s\S])*)<\/p:text>/g, '$1\n').replace(/<[^<>]+>/g, '')).trim();
     if (t) sections.push(`--- Comments ---\n${t}`);
   }
+  sections.push(...await otherParts(entries, /^ppt\/(?:charts|diagrams)\/[^/]*\.xml$/));
   return { sections, who };
 }
 
@@ -238,6 +266,7 @@ async function xlsx(entries) {
     const t = xmlText(xml.replace(/<author>(?:(?!<\/?author\b)[\s\S])*<\/author>/g, '').replace(/<\/comment>|<\/threadedComment>/g, '\n').replace(/<[^<>]+>/g, '')).trim();
     if (t) sections.push(`--- Comments ---\n${t}`);
   }
+  sections.push(...await otherParts(entries, /^xl\/(?:charts|diagrams|drawings)\/[^/]*\.xml$/));
   return { sections, who };
 }
 
@@ -307,6 +336,10 @@ export async function extract(bytes, name = '') {
     const notes = [];
     if (props.length) notes.push('the file\'s properties (author, company and the like) are included at the end, to be scrubbed too');
     if (sections.some((s) => s.includes('[deleted:'))) notes.push('tracked changes kept deleted text; it is included, marked [deleted: …]');
+    const count = (re) => [...entries.keys()].filter((n) => re.test(n)).length;
+    const pictures = count(/^(?:word|xl|ppt)\/media\/./), inside = count(/^(?:word|xl|ppt)\/embeddings\/.|^word\/(?!media\/|fonts\/|embeddings\/).*\.(?!xml$|rels$|vml$|bin$)\w+$/);
+    if (pictures) notes.push(`${pictures} picture${pictures > 1 ? 's' : ''} in the file ${pictures > 1 ? 'were' : 'was'} not read: look for names in ${pictures > 1 ? 'them' : 'it'} yourself`);
+    if (inside) notes.push(`${inside} file${inside > 1 ? 's' : ''} embedded in it (a chart's workbook, an attached document) ${inside > 1 ? 'were' : 'was'} not read`);
     if (/macroEnabled|vbaProject/.test([...entries.keys()].join(' '))) notes.push('the file contains macros; they are not read');
     return { text: [...sections, props.length ? `--- File properties ---\n${props.join('\n')}` : ''].filter(Boolean).join('\n\n'), kind, notes };
   }

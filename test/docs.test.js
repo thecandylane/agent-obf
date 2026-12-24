@@ -88,3 +88,17 @@ test('unzip refuses what it cannot read safely', async () => {
   await assert.rejects(extract(new TextEncoder().encode('%PDF-1.7 ...'), 'a.pdf'), /pdftotext/);
   await assert.rejects(extract(new Uint8Array(4), 'old.doc'), /old binary Office format/);
 });
+
+test('pptx and xlsx: chart labels, SmartArt and text boxes come out too', async () => {
+  const chart = '<c:chartSpace><c:cat><c:strCache><c:pt idx="0"><c:v>Bayou Freight</c:v></c:pt></c:strCache></c:cat></c:chartSpace>';
+  const pptx = await extract(await zip({
+    'ppt/presentation.xml': '<p:presentation/>', 'ppt/slides/slide1.xml': '<p:sld><a:p><a:r><a:t>Overview</a:t></a:r></a:p></p:sld>',
+    'ppt/charts/chart1.xml': chart, 'ppt/diagrams/data1.xml': '<dgm:t><a:p><a:r><a:t>Egret Energy</a:t></a:r></a:p></dgm:t>',
+  }), 'deck.pptx');
+  assert.match(pptx.text, /--- Charts ---\nBayou Freight\n\n--- Diagrams ---\nEgret Energy/);
+  const xlsx = await extract(await zip({
+    'xl/workbook.xml': '<workbook/>', 'xl/_rels/workbook.xml.rels': '<Relationships/>', 'xl/charts/chart1.xml': chart,
+    'xl/drawings/drawing1.xml': '<xdr:wsDr><xdr:sp><a:p><a:r><a:t>Ask Kedrin Olu</a:t></a:r></a:p></xdr:sp></xdr:wsDr>',
+  }), 'book.xlsx');
+  assert.match(xlsx.text, /--- Charts ---\nBayou Freight\n\n--- Other text ---\nAsk Kedrin Olu/);
+});

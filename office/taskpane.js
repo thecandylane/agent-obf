@@ -10,13 +10,16 @@ import names from '../data/names.json';
 setNameLists(names);
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-let TEXT = '', TERMS = '', STRICT = false, result = null;
-const keep = new Set(); // values left as written: for the document last checked only, cleared by every check
+let TEXT = '', TERMS = '', STRICT = false, NOTES = [], result = null;
+const keep = new Set(); // values left as written: for the document last checked only, cleared when another text is checked
+// Every placeholder this pane handed out, for any document and any choice of what to hide: none is used twice, so an
+// answer written from an older copy still gets the right values back.
+const ids = new Map(), key = { version: 1, map: {} };
 const annotationEntity = new Map(); // annotation id → entity id
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const status = (t) => { $('status').textContent = t; };
 
-function run() { result = scrub(TEXT, { keep: [...keep], terms: TERMS, strict: STRICT }); }
+function run() { result = scrub(TEXT, { keep: [...keep], terms: TERMS, strict: STRICT, ids }); Object.assign(key.map, result.key.map); }
 
 // The firm's own words, as the extension and the CLI take them (one a line, 'Teche Partners = ORG' allowed): a list
 // the firm serves beside this pane (terms.txt), and the person's own list from the field, kept in this pane's browser
@@ -39,11 +42,12 @@ async function check() {
   status('Reading the document…');
   // the whole document, as the CLI reads the .docx: body, headers, footers, footnotes, comments and properties.
   // body.text is the main story only, and the copy covers every part, so a value only in a header would pass.
-  TEXT = (await extract(await fileBytes(), 'document.docx')).text;
+  const { text, notes } = await extract(await fileBytes(), 'document.docx');
   firmTerms = await firmReady;
+  if (text !== TEXT) keep.clear(); // one pane serves every document in the window: a choice made about another file is not this one's
+  TEXT = text; NOTES = notes;
   TERMS = allTerms();
   STRICT = $('strict').checked;
-  keep.clear(); // one pane serves every document in the window: a choice made about another file is not this one's
   run();
   render();
   await mark();
@@ -53,7 +57,7 @@ async function check() {
 function render() {
   const list = $('list'); list.replaceChildren();
   const weak = new Set(weakIds(result));
-  const full = scrub(TEXT, { terms: TERMS, strict: STRICT }); // everything found, so a value the user kept can be ticked again
+  const full = scrub(TEXT, { terms: TERMS, strict: STRICT, ids }); // everything found, so a value the user kept can be ticked again
   for (const e of full.entities) {
     const now = result.entities.find((x) => x.key === e.key);
     const li = el('li'); li.dataset.id = now?.id ?? '';
@@ -64,7 +68,7 @@ function render() {
     list.append(li);
   }
   $('n').textContent = `(${result.entities.length})`;
-  status(`${result.entities.length} value(s) to hide${weak.size ? `, ${weak.size} on thin evidence` : ''}.${TERMS ? '' : ' No word list is set, so your firm\'s own words (matters, code names) were not looked for.'}`);
+  status(`${result.entities.length} value(s) to hide${weak.size ? `, ${weak.size} on thin evidence` : ''}.${TERMS ? '' : ' No word list is set, so your firm\'s own words (matters, code names) were not looked for.'}${NOTES.filter((n) => /\bread\b/.test(n)).map((n) => ` ${n[0].toUpperCase()}${n.slice(1)}.`).join('')}`);
 }
 
 /** Green annotations on every mention, paragraph by paragraph (WordApi 1.7). Older Word: the list is the review. */
@@ -123,14 +127,17 @@ function fileBytes() {
   }));
 }
 
+// the word list or Strict was changed since the check, so the list on screen is not what they ask for
+const stale = () => allTerms() !== TERMS || $('strict').checked !== STRICT;
+
 async function scrubbedCopy() {
   status('Making the copy…');
   try {
     const bytes = await fileBytes();
     // the review (and what was kept) is for the text that was checked: a document changed since then is checked again
-    if ((await extract(bytes, 'document.docx')).text !== TEXT || allTerms() !== TERMS) {
+    if ((await extract(bytes, 'document.docx')).text !== TEXT || stale()) {
       await check();
-      status('The document or the word list changed since it was checked, so no copy was made. Look over the list again, then make the copy.');
+      status('The document, the word list or Strict changed since the check, so no copy was made. Look over the list again, then make the copy.');
       return;
     }
     const out = await scrubDocx(bytes, result);
@@ -144,12 +151,18 @@ Office.onReady(() => {
   $('check').onclick = () => check().catch((e) => status(`Could not read the document: ${e.message}`));
   $('clear').onclick = () => clearMarks().catch(() => {});
   $('copydoc').onclick = scrubbedCopy;
-  $('copytext').onclick = async () => { try { await navigator.clipboard.writeText(result.text); status('Copied the scrubbed text.'); } catch { status('This Word blocks the clipboard here; use Open a scrubbed copy.'); } };
+  $('copytext').onclick = async () => {
+    if (stale()) {
+      try { await check(); status('The word list or Strict changed since the check, so nothing was copied. Look over the list again, then copy.'); } catch (e) { status(`Could not read the document: ${e.message}`); }
+      return;
+    }
+    try { await navigator.clipboard.writeText(result.text); status('Copied the scrubbed text.'); } catch { status('This Word blocks the clipboard here; use Open a scrubbed copy.'); }
+  };
   try { $('terms').value = localStorage.getItem(termsKey()) ?? ''; } catch {}
   $('terms').oninput = () => { try { localStorage.setItem(termsKey(), $('terms').value); } catch {} };
   try { $('strict').checked = localStorage.getItem(`${termsKey()}-strict`) === '1'; } catch {}
   $('strict').onchange = () => { try { localStorage.setItem(`${termsKey()}-strict`, $('strict').checked ? '1' : '0'); } catch {} };
-  $('answer').oninput = () => { $('restored').textContent = result ? restore($('answer').value, result.key) : ''; };
+  $('answer').oninput = () => { $('restored').textContent = restore($('answer').value, key); };
   // hovering a green mark points at its line in the list
   try {
     Word.run(async (ctx) => { ctx.document.onAnnotationHovered.add(async (args) => {

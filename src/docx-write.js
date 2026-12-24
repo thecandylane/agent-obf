@@ -28,18 +28,18 @@ function needlesOf(entities) {
   return list.map(([v, p]) => [new RegExp(`(?<![\\p{L}\\p{N}])${reEsc(v)}(?![\\p{L}\\p{N}])`, 'gu'), p, v]);
 }
 
-/** Replace inside one WordprocessingML part, paragraph by paragraph, across run boundaries. */
+/** Replace inside one WordprocessingML or DrawingML part (a chart, SmartArt), paragraph by paragraph, across run boundaries. */
 function scrubPart(xml, needles) {
   const runs = []; // { a, b: the inner text's offsets in xml, text, para }
   const stack = [];
   let next = 0;
   // w:t is text; w:instrText is a field code, which can hold a link: HYPERLINK "mailto:maria@…". Every pattern in
   // this file stays linear as docs.js's do: attributes are [^<>]*, a body stops at the next tag of its own name.
-  for (const m of xml.matchAll(/<w:p\b[^<>]*\/>|<w:p\b[^<>]*>|<\/w:p>|<w:(?:t|instrText)(\s[^<>]*)?>((?:(?!<\/?w:(?:t|instrText)\b)[\s\S])*)<\/w:(?:t|instrText)>/g)) {
-    if (m[0].startsWith('<w:t') || m[0].startsWith('<w:instrText')) {
+  for (const m of xml.matchAll(/<[wa]:p\b[^<>]*\/>|<[wa]:p\b[^<>]*>|<\/[wa]:p>|<(w:t|w:instrText|a:t)(?:\s[^<>]*)?>((?:(?!<\/?(?:w:t|w:instrText|a:t)\b)[\s\S])*)<\/\1>/g)) {
+    if (m[1]) {
       const a = m.index + m[0].indexOf('>') + 1;
       runs.push({ a, b: a + m[2].length, open: [m.index, a], text: unesc(m[2]), para: stack.at(-1) ?? -1 });
-    } else if (m[0] === '</w:p>') stack.pop();
+    } else if (m[0][1] === '/') stack.pop();
     else if (!m[0].endsWith('/>')) stack.push(next++);
   }
   const byPara = new Map();
@@ -73,7 +73,7 @@ function scrubPart(xml, needles) {
   for (const r of [...runs].reverse()) {
     if (!r.changed) continue;
     const tag = xml.slice(r.open[0], r.open[1]);
-    const preserved = /xml:space=/.test(tag) ? tag : tag.replace(/^<w:(t|instrText)/, '<w:$1 xml:space="preserve"');
+    const preserved = /^<a:|xml:space=/.test(tag) ? tag : tag.replace(/^<w:(t|instrText)/, '<w:$1 xml:space="preserve"');
     xml = xml.slice(0, r.open[0]) + preserved + esc(r.out) + xml.slice(r.b);
   }
   return xml;
@@ -90,8 +90,8 @@ function dropHistory(xml) {
 }
 
 // left out of the copy: glossary (building blocks), custom XML (content-control data), embedded files and controls,
-// the thumbnail, and any part that is neither XML nor a picture, font or recording Word shows (a .txt in word/media)
-const DROP = /^(?:word\/glossary\/|customXml\/|word\/embeddings\/|word\/activeX\/|docProps\/thumbnail\.)/i;
+// add-ins' saved settings, the thumbnail, and any part that is neither XML nor a picture, font or recording Word shows (a .txt in word/media)
+const DROP = /^(?:word\/glossary\/|customXml\/|word\/embeddings\/|word\/activeX\/|word\/webextensions\/|docProps\/thumbnail\.)/i;
 const isXml = (name) => /\.(?:xml|rels|vml)$/i.test(name);
 const MEDIA = /^word\/(?:media|fonts)\/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|emz|wmz|svg|webp|wdp|jxr|ico|odttf|ttf|otf|fntdata|wav|mp3|m4a|wma|mp4|wmv|avi|mov)$/i;
 const dropped = (name) => DROP.test(name) || (!isXml(name) && !MEDIA.test(name));
@@ -168,8 +168,10 @@ export async function scrubDocx(bytes, result) {
       .replace(/<(o:OLEObject|c:externalData|w:control)\b(?:[^<>"']|"[^<"]*"|'[^<']*')*?(?:\/>|>(?:(?!<\/?\1\b)[\s\S])*<\/\1>)/g, '');
     if (/^word\/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$/.test(name)) {
       xml = scrubPart(dropHistory(xml), needles);
+    } else if (/^word\/(?:charts|diagrams|drawings)\/[^/]*\.xml$/.test(name)) {
+      xml = scrubPart(xml, needles);
     } else if (/^word\/people\.xml$/.test(name)) {
-      xml = xml.replace(/\bw:author="[^"]*"/g, 'w:author="Reviewer"').replace(/<w15:presenceInfo\b[^<>]*\/>/g, '');
+      xml = xml.replace(/\b(w|w15):author="[^"]*"/g, '$1:author="Reviewer"').replace(/<w15:presenceInfo\b[^<>]*\/>/g, '');
     } else if (/\.rels$/.test(name)) {
       xml = xml.replace(/<Relationship\b[^<>]*>/g, (rel) => {
         const t = rel.match(/\bTarget="([^"]*)"/)?.[1];

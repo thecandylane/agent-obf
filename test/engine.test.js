@@ -194,3 +194,17 @@ test('weakIds: an entity is thin only when every mention rests on one weak rule'
   assert.deepEqual(weakIds(scrub('To: Dr. Maria Thibodeaux. Maria, wire it.')), []);
   assert.deepEqual(weakIds(scrub('Spoke with Maria about it.')), ['PERSON_1']);
 });
+
+test('ids: a placeholder that was handed out never comes to stand for another value, and nothing is hidden by it', () => {
+  const ids = new Map(), text = 'Dr. Maria Thibodeaux and Dr. Remy Guidry met Egret Energy LLC about Bluebird.';
+  const terms = 'Bluebird = PRIVATE';
+  assert.equal(scrub(text, { terms, ids }).text, 'Dr. [PERSON_1] and Dr. [PERSON_2] met [ORG_1] about [PRIVATE_1].');
+  // the first person left in: the second keeps their number, where a plain run would call them PERSON_1
+  const kept = scrub(text, { terms, ids, keep: ['Maria Thibodeaux'] });
+  assert.equal(kept.text, 'Dr. Maria Thibodeaux and Dr. [PERSON_2] met [ORG_1] about [PRIVATE_1].');
+  assert.deepEqual(Object.keys(kept.key.map).sort(), ['ORG_1', 'PERSON_2', 'PRIVATE_1']);
+  // a word taken off the list is back in the text, which a session would not allow
+  assert.equal(scrub(text, { ids }).text, 'Dr. [PERSON_1] and Dr. [PERSON_2] met [ORG_1] about Bluebird.');
+  // another document: the same value keeps its number, a new one gets a number nobody had
+  assert.equal(scrub('Dr. Claire Hebert wrote to Dr. Remy Guidry.', { ids }).text, 'Dr. [PERSON_3] wrote to Dr. [PERSON_2].');
+});

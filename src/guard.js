@@ -2,7 +2,8 @@
 //
 // A folder is protected when it, or a folder above it, holds .agent-obf.json:
 //   { "detectors": ["gliner-pii"], "terms": "terms.txt", "categories": { "dates": false }, "strict": true }
-// (every field optional; terms is a file next to the config, or the terms as text). The config and a terms file must
+// (every field optional; terms is a file next to the config, or the terms as text; a field it does not know, or a terms
+// file that is not there, is an error: protection that is asked for and not given must not pass in silence). The config and a terms file must
 // each be a regular file of at most 4 MB inside the config's own folder, links resolved, opened without waiting: a
 // cloned repo cannot make the guard open a file elsewhere, or a pipe that never ends.
 // A session's state lives in ~/.cache/agent-obf/sessions/<id>/ (AGENT_OBF_HOME to move it), readable only by its
@@ -13,8 +14,10 @@ import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdi
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { decodeText } from './docs.js';
+import { namesFile, parseTermList } from './terms.js';
 
 export const CONFIG = '.agent-obf.json';
+const FIELDS = ['detectors', 'terms', 'categories', 'strict'];
 export const home = () => process.env.AGENT_OBF_HOME ?? join(homedir(), '.cache/agent-obf');
 
 /**
@@ -34,6 +37,9 @@ export function protectedBy(path) {
       const raw = readInside(dir, CONFIG, `${file} is not`).toString('utf8');
       let config = {};
       try { config = JSON.parse(raw || '{}'); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
+      const odd = Object.keys(config ?? {}).filter((k) => !FIELDS.includes(k));
+      if (odd.length) throw new Error(`${file}: unknown field ${odd.join(', ')} (it takes ${FIELDS.join(', ')})`);
+      if (namesFile(config.terms) && !existsSync(join(dir, config.terms))) throw new Error(`${file} names terms ${config.terms}, which is not there`);
       if (typeof config.terms === 'string' && !config.terms.includes('\n') && existsSync(join(dir, config.terms))) {
         config.terms = decodeText(readInside(dir, config.terms, `${file} names terms ${config.terms}, which is not`)).text; // Notepad and PowerShell save UTF-16
       }
@@ -55,6 +61,15 @@ export function protectedBy(path) {
     terms: found.map((f) => f.config.terms).filter((t) => typeof t === 'string' && t).join('\n') || undefined,
     detectors: [...new Set(found.flatMap((f) => f.config.detectors ?? []))],
     strict: found.some((f) => f.config.strict === true) } };
+}
+
+/**
+ * A folder's words and the person's own list (~/.config/agent-obf/terms.txt), as one list. The own list's "= KEEP" lines
+ * stay out: an agent could write that file, and here a list only ever adds protection.
+ */
+export function withOwnTerms(terms) {
+  const own = join(homedir(), '.config/agent-obf/terms.txt');
+  return [...parseTermList(terms), ...(existsSync(own) ? parseTermList(decodeText(readFileSync(own)).text).filter((t) => t.type !== 'KEEP') : [])];
 }
 
 const MAX = 4 * 1024 * 1024;

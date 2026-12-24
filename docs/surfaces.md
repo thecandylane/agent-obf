@@ -89,6 +89,8 @@ these APIs move.
   adapter gets the side panel: scrub there, then copy.
 - **Restore:** in the extension's side panel only. Writing real values back into the chat page would hand them to
   the site's own scripts (analytics, session recording), so the page only ever holds placeholders.
+- **Terms and privacy policies** (off by default): a content script registered for every site once the person allows
+  it. It reads the site's own policy pages; the list and the clause checks stay in the extension.
 - **Models:** the rules always run. GLiNER-PII base (197 MB, quint8) is an opt-in download from Hugging Face at a
   pinned revision, verified by SHA-256 and stored in OPFS; it runs with onnxruntime-web on one thread (an offscreen
   document in Chrome, the event page in Firefox). onnxruntime-web's WebAssembly and the tokenizer ship with the
@@ -107,8 +109,8 @@ these APIs move.
     only until the answer is restored;
   - forwards only to configured upstreams;
   - restores the answer, including streamed answers, holding back a partial placeholder until it is complete.
-- Under the `block` policy, a request with a value found on thin evidence is refused (422). A queue that holds such
-  requests for a reviewer is planned.
+- Under the `block` policy, a request with a value found on thin evidence is refused (422). Under `review`,
+  it is held for a reviewer, who hides the value or leaves it as written, and can take a past choice back.
 - **Packaging:**
   - a container image;
   - a Helm chart, installed on k3s through a `HelmChart` resource;

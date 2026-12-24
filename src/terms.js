@@ -112,6 +112,9 @@ export function termMatcher(list, fold, { anySep = false } = {}) {
 }
 
 /** The user's word list from text: one a line, `# comment`, and an optional type after `=` ("Teche Consulting = ORG"). */
+/** Does a config's one-line `terms` name a file ("terms.txt", "/etc/words"), not a word? A file that is not there must be said. */
+export const namesFile = (t) => typeof t === 'string' && !/[\n=]/.test(t) && (/^(?:~|\.{1,2})?[\\/]/.test(t.trim()) || /\.(?:txt|text|csv|tsv|md|list|lst|docx|xlsx)$/i.test(t.trim()));
+
 export function parseTermList(text) {
   const out = [];
   for (const raw of String(text ?? '').split(/\r\n?|\n/)) {

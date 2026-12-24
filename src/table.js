@@ -14,15 +14,16 @@
 import { fieldOf } from './patterns.js';
 import { scrub } from './engine.js';
 import { csvField } from './docs.js';
+import { parseTermList } from './terms.js';
 
 /** RFC 4180 CSV: quoted fields, doubled quotes, newlines inside quotes. */
-export function parseCsv(text) {
+export function parseCsv(text, sep = ',') {
   const rows = []; let row = [], f = '', q = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (q) { if (c === '"' && text[i + 1] === '"') { f += '"'; i++; } else if (c === '"') q = false; else f += c; }
     else if (c === '"') q = true;
-    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === sep) { row.push(f); f = ''; }
     else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
     else f += c;
   }
@@ -56,19 +57,29 @@ function ladder(name, values) {
  *   quasi, direct: column names; found from the headers (and, for direct, from the values) when not given
  *   keepIds: replace direct identifier columns with a stable R0001-style id instead of dropping them
  *   maxSuppress: the largest share of rows that may be removed to reach k (default 0.05)
+ *   terms: the user's own words (a word list's text), hidden in every column that goes out as written
+ * The file may be separated by commas, semicolons (Excel in much of Europe) or tabs; what comes back has commas. A column
+ * that is named and not there, or a file with one column, is an error: the k reported would not be about what was asked.
  */
-export function anonymizeTable(csv, { k = 5, quasi, direct, keepIds = false, maxSuppress = 0.05 } = {}) {
-  const [header, ...rows] = parseCsv(csv);
-  const col = (name) => header.findIndex((h) => norm(h).toLowerCase() === norm(name).toLowerCase());
-  const directCols = new Set((direct ?? []).map(col).filter((i) => i >= 0));
-  const quasiCols = new Set((quasi ?? []).map(col).filter((i) => i >= 0));
+export function anonymizeTable(csv, { k = 5, quasi, direct, keepIds = false, maxSuppress = 0.05, terms: words } = {}) {
+  const width = (sep) => parseCsv(csv.slice(0, 65536), sep)[0]?.length ?? 0;
+  const [header, ...rows] = parseCsv(csv, [';', '\t'].reduce((best, sep) => (width(sep) > width(best) ? sep : best), ','));
+  if (!(header?.length > 1)) throw new Error('found one column only: a table is separated by commas, semicolons or tabs');
+  const col = (name) => {
+    const i = header.findIndex((h) => norm(h).toLowerCase() === norm(name).toLowerCase());
+    if (i < 0) throw new Error(`no column is named "${name}"; the table has: ${header.join(', ')}`);
+    return i;
+  };
+  const terms = typeof words === 'string' ? parseTermList(words) : words;
+  const directCols = new Set((direct ?? []).map(col));
+  const quasiCols = new Set((quasi ?? []).map(col));
   header.forEach((h, i) => {
     // a ZIP code, an age or a job title narrows who it is without naming anyone: quasi, never dropped as direct
     if (direct == null && !(quasi == null && QUASI.test(norm(h)))) {
       const f = fieldOf(h);
       const sample = rows.slice(0, 50).map((r) => r[i] ?? '').filter(Boolean);
       // a column is direct when its header says so, or when most of its values are found as identifying on their own
-      const hits = sample.filter((v) => scrub(v).spans.some((s) => s.end - s.start >= v.trim().length * 0.6 && !['DATE', 'AGE', 'PLACE'].includes(s.type))).length;
+      const hits = sample.filter((v) => scrub(v, { terms }).spans.some((s) => s.end - s.start >= v.trim().length * 0.6 && !['DATE', 'AGE', 'PLACE'].includes(s.type))).length;
       if ((f && !['DATE', 'AGE'].includes(f.type) && f.category !== 'dates') || (sample.length && hits / sample.length > 0.5)) directCols.add(i);
     }
     if (quasi == null && !directCols.has(i) && QUASI.test(norm(h))) quasiCols.add(i);
@@ -77,8 +88,8 @@ export function anonymizeTable(csv, { k = 5, quasi, direct, keepIds = false, max
   // what is left goes out as written: a column with an identifier in any cell (a notes column that names someone
   // in a few rows) is scrubbed cell by cell instead, with typed markers and no key
   // ponytail: every kept cell goes through the engine once; sample it if huge tables get slow
-  const found = (v) => scrub(v).spans.some((s) => !['DATE', 'AGE', 'PLACE'].includes(s.type));
-  const redact = (v) => scrub(v).text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]');
+  const found = (v) => scrub(v, { terms }).spans.some((s) => !['DATE', 'AGE', 'PLACE'].includes(s.type));
+  const redact = (v) => scrub(v, { terms }).text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]');
   const scrubCols = new Set(header.map((h, i) => i).filter((i) => !directCols.has(i) && !quasiCols.has(i) && rows.some((r) => r[i] && found(r[i]))));
   const Q = [...quasiCols];
   const ladders = Object.fromEntries(Q.map((i) => [i, ladder(header[i], rows.map((r) => r[i] ?? ''))]));

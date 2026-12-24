@@ -20,12 +20,13 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;max-width:860px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
 .muted{color:var(--muted);font-size:13px} code,.ctx{font:13px/1.5 ui-monospace,Menlo,monospace} .ctx{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
-mark{background:var(--mark);color:inherit;padding:0 2px} button{font:inherit;padding:5px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--panel);cursor:pointer}
+mark{background:var(--mark);color:inherit;padding:0 2px} .row{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:4px 0} button.quiet{background:none;color:var(--accent);padding:1px 8px} button{font:inherit;padding:5px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--panel);cursor:pointer}
 label{margin-right:14px} .val{font-weight:600}
 </style></head><body><h1>Held for review</h1>
-<p class="muted">Each value below was found on thin evidence. Hide it, or leave it as written. Your choice joins the firm's word list, so the person who sent it can send it again, and the same value is not held next time.</p>
+<p class="muted">Each value below was found on thin evidence. Hide it, or leave it as written. Your choice joins the firm's word list, for everyone, so the person who sent it can send it again, and the same value is not held next time. You can take a choice back below.</p>
 <p id="auth" hidden><input id="token" type="password" placeholder="Review token" aria-label="Review token"> <button id="go">Open</button></p>
-<p id="status" role="status" class="muted"></p><div id="list"></div><script src="admin.js"></script></body></html>`;
+<p id="status" role="status" class="muted"></p><div id="list"></div>
+<details id="past" hidden><summary id="pastn"></summary><p class="muted">Take one back, and the next request with that value is held again.</p><div id="decided"></div></details><script src="admin.js"></script></body></html>`;
 
 const SCRIPT = `
 const $ = (id) => document.getElementById(id);
@@ -41,6 +42,17 @@ function context(text, id, at) {
   const p = el('p', null, 'ctx');
   if (!(at >= 0) || text.slice(at, at + id.length + 2) !== '[' + id + ']') { p.textContent = text; return p; }
   p.append(text.slice(0, at), el('mark', '[' + id + ']'), text.slice(at + id.length + 2)); return p;
+}
+// what was decided before, newest first; "Take back" forgets one
+async function past() {
+  const { decided, kept } = await call('api/decided'); $('decided').replaceChildren();
+  $('past').hidden = !decided.length; $('pastn').textContent = 'Past choices (' + decided.length + ')' + (kept ? '' : ', forgotten when the gateway stops: its config names no decisions file');
+  for (const d of decided) {
+    const row = el('p', null, 'row'), b = el('button', 'Take back', 'quiet');
+    row.append(el('span', d.value, 'val'), el('span', (d.choice === 'hide' ? 'hidden' : 'left as written') + ' · ' + (d.by || '') + (d.at ? ' · ' + new Date(d.at).toLocaleString() : ''), 'muted'), b);
+    b.onclick = async () => { try { await call('api/undo', { method: 'POST', body: JSON.stringify({ value: d.value }) }); await past(); $('status').textContent = 'Taken back.'; } catch (e) { $('status').textContent = e.message; } };
+    $('decided').append(row);
+  }
 }
 async function load() {
   $('status').textContent = 'Loading…';
@@ -63,6 +75,7 @@ async function load() {
       };
       card.append(b); $('list').append(card);
     }
+    await past();
   } catch (e) { $('status').textContent = e.message; }
 }
 $('go').onclick = () => { token = $('token').value; try { sessionStorage.setItem('agent-obf-token', token); } catch {} $('auth').hidden = true; load(); };
@@ -107,11 +120,12 @@ export function createAdmin(gateway, config = {}) {
     // a custom header a cross-site form cannot send (CSRF), on every API call
     if (req.headers['x-agent-obf'] !== 'review') return json(res, 403, { error: 'missing x-agent-obf header' });
     if (req.method === 'GET' && path === '/api/held') return json(res, 200, { held: gateway.held() });
+    if (req.method === 'GET' && path === '/api/decided') return json(res, 200, { decided: gateway.decided(), kept: gateway.decisionsKept });
     const m = path.match(/^\/api\/held\/([0-9a-f]{12})$/);
-    if (req.method === 'POST' && m) {
+    if (req.method === 'POST' && (m || path === '/api/undo')) {
       let body;
       try { const c = []; let n = 0; for await (const x of req) { if ((n += x.length) > 1 << 20) throw 0; c.push(x); } body = JSON.parse(Buffer.concat(c).toString('utf8')); } catch { return json(res, 400, { error: 'not JSON' }); }
-      try { gateway.review(m[1], body.values, reviewer); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); }
+      try { if (m) gateway.review(m[1], body?.values, reviewer); else gateway.undo(body?.value, reviewer); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); }
     }
     return json(res, 404, { error: 'not found' });
   };

@@ -432,6 +432,9 @@ const snapshot = (st, at) => {
  *     replaced, only listed in `residual` when it is still in the result
  *   keep: canonical keys or exact values the user chose to leave in
  *   session: the `session` a previous scrub returned, so placeholders stay the same across a session's documents
+ *   ids: a Map the caller keeps and passes again each time it scrubs with other settings (key → placeholder id, filled
+ *     here), so a placeholder that was handed out never comes to stand for another value. Unlike a session it hides
+ *     nothing by itself, so a value left in, or a word taken off the list, stays in the text
  *   spansOnly: only find the values; returns { spans } and leaves the session as it was
  *   strict: also hide every word that may be a name and is not an ordinary English word (names.js detectStrict):
  *     close to every name, at the cost of hiding more words that are not names
@@ -561,8 +564,10 @@ export function scrub(text, opts = {}) {
       text: text.slice(start, end), category, sources: [...sources] })) };
   }
 
+  for (const id of opts.ids?.values() ?? []) { const [, type, n] = /^(.+)_(\d+)$/.exec(id); st.counter[type] = Math.max(st.counter[type] ?? 0, +n); }
   const idFor = (s) => {
-    const e = st.ents.get(s.entity) ?? entity(st, s.entity, s.type, `${s.type}_${(st.counter[s.type] ?? 0) + 1}`);
+    const e = st.ents.get(s.entity) ?? entity(st, s.entity, s.type, opts.ids?.get(s.entity) ?? `${s.type}_${(st.counter[s.type] ?? 0) + 1}`);
+    opts.ids?.set(s.entity, e.id);
     const v = text.slice(s.start, s.end);
     value(st, e, v);
     if (WORDY.has(e.type)) { const parts = nameParts(v); for (const p of parts) if (plain(p, parts, e.type)) e.plain.add(p); }
@@ -798,17 +803,21 @@ function markdownTargets(t) {
 
 // `before`: the raw text just before this piece, when an answer is restored as it streams, so a link opened in an
 // earlier piece still counts.
+const ANY_FORM = /\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g;
 export function restore(answer, keyObj, { links = false, before = '' } = {}) {
   const map = keyObj?.map ?? keyObj ?? {};
   const ids = new Set(Object.keys(map));
   const text = String(answer);
   const inLink = inZones(links ? [] : linkZones(text, before));
-  return text.replace(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g, (m, type, n, at) => {
+  return text.replace(ANY_FORM, (m, type, n, at) => {
     const id = `${type.toUpperCase()}_${n}`;
     if (inLink(at) || !ids.has(id)) return m;
     return map[id];
   });
 }
+
+/** The ids an answer may use, as restore() reads them ([PERSON_1], Person 1): "Section 2" is one too, so ask the key. */
+export const placeholders = (text) => [...String(text).matchAll(ANY_FORM)].map((m) => `${m[1].toUpperCase()}_${m[2]}`);
 
 const THIN = new Set(['first-name', 'camel', 'said', 'model']);
 /**

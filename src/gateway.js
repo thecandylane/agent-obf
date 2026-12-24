@@ -8,11 +8,17 @@
 // config: { listen: '127.0.0.1:8787', upstreams: { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com' },
 //           policy: 'flag' | 'block' | 'review', terms, categories, strict: false, detectors: [...], audit: '/path/audit.jsonl' | null,
 //           decisions: '/path/decisions.json', holdMinutes: 30, allowAttachments: false, maxBody: 32 MB,
-//           scrubWorkers: min(4, cpus), scrubQueue: 64, scrubTimeoutMs: 60000 }
+//           restoreToolCalls: false, scrubWorkers: min(4, cpus), scrubQueue: 64, scrubTimeoutMs: 60000 }
+// and for the review page (gateway-admin.js): admin, adminToken, adminAuth, proxySecret. A field or a policy it does not
+// know stops the start: a misspelled "policy" or "upstreams" would send what the firm meant to hold, or send it elsewhere.
+//
+// An answer's text gets the real values back. Its tool calls keep the placeholders, since a tool can send what it is
+// given anywhere, and the model that chose the call read text nobody checked. With restoreToolCalls they are restored
+// too, links left out as in text; a streamed call then arrives in one piece.
 //
 // Under 'review', a request with a value found on thin evidence is held: the client gets 422 with a review id, a
 // reviewer decides each value on the admin page (hide it, or leave it as written), and the decision joins the firm's
-// word list, so the resent request, and every later one with that value, goes through. Held requests and their
+// word list, so the resent request, and every later one with that value, goes through, until a reviewer takes it back. Held requests and their
 // values live in memory only, for holdMinutes; decisions are written to the decisions file (as sensitive as the word
 // list it extends).
 import { createServer } from 'node:http';
@@ -486,9 +492,18 @@ export function streamRestorer(key, ctx = { raw: '' }) {
   };
 }
 
-function restoreResponse(api, json, key) {
-  if (api === 'openai') for (const c of json.choices ?? []) { if (typeof c.message?.content === 'string') c.message.content = restore(c.message.content, key); }
-  else {
+// every string in a tool call's input, keys too, each restored as text is: a placeholder inside a link stays one
+const restoreAll = (x, key) => typeof x === 'string' ? restore(x, key) : Array.isArray(x) ? x.map((v) => restoreAll(v, key))
+  : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [restore(k, key), restoreAll(v, key)])) : x;
+// arguments as JSON text; text that is not JSON (cut off by the token limit) stays as it came
+const restoreArgs = (s, key) => { try { return JSON.stringify(restoreAll(JSON.parse(s), key)); } catch { return s; } };
+
+function restoreResponse(api, json, key, tools) {
+  if (api === 'openai') for (const c of json.choices ?? []) {
+    if (typeof c.message?.content === 'string') c.message.content = restore(c.message.content, key);
+    if (tools) for (const f of [...(c.message?.tool_calls ?? []).map((t) => t.function), c.message?.function_call]) if (typeof f?.arguments === 'string') f.arguments = restoreArgs(f.arguments, key);
+  } else {
+    if (tools) for (const b of json.content ?? []) if (b.type === 'tool_use') b.input = restoreAll(b.input, key);
     // a client joins the text blocks, so each is restored after the ones before it
     let before = '';
     for (const b of json.content ?? []) if (b.type === 'text') { const t = b.text; b.text = restore(t, key, { before }); before += t; }
@@ -497,8 +512,10 @@ function restoreResponse(api, json, key) {
 }
 
 // Server-sent events, restored: text deltas go through a restorer per content index; everything else passes as is.
-async function pipeStream(api, upstream, res, key) {
+async function pipeStream(api, upstream, res, key, tools) {
   const restorers = new Map();
+  // with `tools`: each tool call's arguments so far. A piece of JSON cannot be restored, so a call is sent whole at its end
+  const calls = new Map();
   // Anthropic's blocks come one after another and are read as one text; OpenAI's choices are separate answers
   const shared = { raw: '' };
   // a client joins the blocks by index, so restoring in arrival order is only right while they arrive in order: blocks
@@ -523,11 +540,29 @@ async function pipeStream(api, upstream, res, key) {
     }
     let j; try { j = JSON.parse(data); } catch { return emit(block); }
     if (api === 'openai') {
-      for (const c of j.choices ?? []) if (typeof c.delta?.content === 'string') c.delta.content = r(c.index ?? 0).push(c.delta.content);
+      for (const c of j.choices ?? []) {
+        const i = c.index ?? 0;
+        if (typeof c.delta?.content === 'string') c.delta.content = r(i).push(c.delta.content);
+        if (!tools) continue;
+        for (const t of c.delta?.tool_calls ?? []) if (typeof t.function?.arguments === 'string') {
+          const at = `${i} ${t.index ?? 0}`;
+          calls.set(at, (calls.get(at) ?? '') + t.function.arguments); t.function.arguments = '';
+        }
+        if (c.finish_reason) for (const [at, s] of calls) if (at.startsWith(`${i} `)) {
+          calls.delete(at);
+          emit(`data: ${JSON.stringify({ ...j, choices: [{ index: i, delta: { tool_calls: [{ index: +at.split(' ')[1], function: { arguments: restoreArgs(s, key) } }] }, finish_reason: null }] })}`);
+        }
+      }
+    } else if (tools && j.type === 'content_block_delta' && j.delta?.type === 'input_json_delta') {
+      calls.set(j.index, (calls.get(j.index) ?? '') + j.delta.partial_json); j.delta.partial_json = '';
     } else if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') {
       if (stopped.has(j.index ?? 0)) j.delta.text = '';
       else { if ((j.index ?? 0) !== done) shared.lost = true; j.delta.text = r(j.index ?? 0).push(j.delta.text); }
     } else if (j.type === 'content_block_stop') {
+      if (calls.has(j.index)) {
+        emit(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: j.index, delta: { type: 'input_json_delta', partial_json: restoreArgs(calls.get(j.index), key) } })}`);
+        calls.delete(j.index);
+      }
       if (restorers.has(j.index)) {
         const t = restorers.get(j.index).flush(); restorers.delete(j.index);
         if (t) emit(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: j.index, delta: { type: 'text_delta', text: t } })}`);
@@ -550,7 +585,14 @@ async function pipeStream(api, upstream, res, key) {
   res.end();
 }
 
+const POLICIES = ['flag', 'block', 'review'];
+const FIELDS = ['listen', 'upstreams', 'policy', 'terms', 'categories', 'strict', 'detectors', 'find', 'audit', 'decisions', 'holdMinutes', 'allowAttachments',
+  'restoreToolCalls', 'maxBody', 'scrubWorkers', 'scrubQueue', 'scrubTimeoutMs', 'admin', 'adminToken', 'adminAuth', 'proxySecret'];
+
 export function createGateway(config = {}) {
+  const odd = [...Object.keys(config).filter((k) => !FIELDS.includes(k)), ...Object.keys(config.upstreams ?? {}).filter((k) => k !== 'openai' && k !== 'anthropic').map((k) => `upstreams.${k}`)];
+  if (odd.length) throw new Error(`the config has a field the gateway does not know: ${odd.join(', ')}`);
+  if (config.policy !== undefined && !POLICIES.includes(config.policy)) throw new Error(`the policy is one of ${POLICIES.join(', ')}, not ${JSON.stringify(config.policy)}`);
   const up = { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', ...config.upstreams };
   const decisions = config.decisions && existsSync(config.decisions) ? JSON.parse(readFileSync(config.decisions, 'utf8')) : { hide: [], keep: [] };
   // a value decided both ways (a file from before decisions replaced each other): the later one stands, hide on a tie
@@ -608,7 +650,7 @@ export function createGateway(config = {}) {
     }
     if (config.policy === 'block' && s.weak.length) {
       audit({ api, model: auditModel(s.model), outcome: 'held', counts: s.counts, weak: s.weak.length });
-      return fail(res, 422, `held under the firm's policy: ${s.weak.length} value(s) were found on thin evidence (${s.weak.join(', ')}). Add them to the word list or mark them as kept, then resend.`);
+      return fail(res, 422, `held under the firm's policy: ${s.weak.length} value(s) were found on thin evidence (${s.weak.join(', ')}). Whoever runs the gateway can add each to the firm's word list ("Name = PERSON" hides it, "Name = KEEP" leaves it in); then resend.`);
     }
     if (config.policy === 'review' && s.weak.length) {
       if (s.weak.length > MAX_HELD_VALUES) {
@@ -642,15 +684,16 @@ export function createGateway(config = {}) {
     audit({ api, model: auditModel(s.model), outcome: 'sent', status: upstream.status, counts: s.counts, weak: s.weak.length, gate: s.gate, stream: type.includes('event-stream'), ms: Date.now() - t0 });
     if (type.includes('event-stream')) {
       res.writeHead(upstream.status, { 'content-type': type, 'cache-control': 'no-cache' });
-      return pipeStream(api, upstream, res, s.key);
+      return pipeStream(api, upstream, res, s.key, config.restoreToolCalls === true);
     }
     const text = await upstream.text();
     let out = text;
-    try { out = JSON.stringify(restoreResponse(api, JSON.parse(text), s.key)); } catch {}
+    try { out = JSON.stringify(restoreResponse(api, JSON.parse(text), s.key, config.restoreToolCalls === true)); } catch {}
     res.writeHead(upstream.status, { 'content-type': type || 'application/json' });
     res.end(out);
   };
 
+  const saveDecisions = () => { if (config.decisions) { writeFileSync(config.decisions, JSON.stringify(decisions, null, 1) + '\n', { mode: 0o600 }); chmodSync(config.decisions, 0o600); } };
   /** A reviewer's decision on a held request: { values: { '<id>': 'hide' | 'keep' } }. Every value must be decided. */
   server.review = (id, values, reviewer) => {
     const h = held.get(id);
@@ -662,10 +705,21 @@ export function createGateway(config = {}) {
       decisions.keep = decisions.keep.filter((d) => d.value !== it.value);
       decisions[values[it.id] === 'hide' ? 'hide' : 'keep'].push({ value: it.value, type: it.type, by: reviewer, at: new Date().toISOString() });
     }
-    if (config.decisions) { writeFileSync(config.decisions, JSON.stringify(decisions, null, 1) + '\n', { mode: 0o600 }); chmodSync(config.decisions, 0o600); }
+    saveDecisions();
     held.delete(id);
     const n = Object.values(values);
     audit({ outcome: 'reviewed', review: id, reviewer, hide: n.filter((x) => x === 'hide').length, keep: n.filter((x) => x === 'keep').length });
+  };
+  /** Every decision that stands, newest first: { value, type, by, at, choice: 'hide' | 'keep' }. */
+  server.decided = () => ['hide', 'keep'].flatMap((choice) => decisions[choice].map((d) => ({ ...d, choice }))).sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+  server.decisionsKept = !!config.decisions; // or only until this process ends
+  /** Take the decision on a value back: the next request with it is held again. */
+  server.undo = (value, reviewer) => {
+    const had = server.decided().find((d) => d.value === value);
+    if (!had) throw new Error('no such choice (it may have been taken back already)');
+    for (const c of ['hide', 'keep']) decisions[c] = decisions[c].filter((d) => d.value !== value);
+    saveDecisions();
+    audit({ outcome: 'decision-undone', reviewer, was: had.choice });
   };
   server.on('close', pool.close);
   server.held = () => [...held].map(([id, { client, ...h }]) => ({ id, ...h })); // the client's hash stays here

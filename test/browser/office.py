@@ -38,11 +38,18 @@ with sync_playwright() as p:
     assert '504-555-0199' not in text and 'Guidry' not in text and '4471920385' not in text, 'a value only in the header or properties reached the copy'
     pg.locator('#answer').fill('Reply to Maria about [ACCOUNT_1].'); print('restored:', pg.locator('#restored').inner_text())
     assert pg.locator('#restored').inner_text() == 'Reply to Maria about 4471920385.'  # Maria was kept, so she has no placeholder
-    # #10 (fourth pentest): a value kept in one document is not kept in the next; a new check starts with all ticked
+    # an answer written from a copy made before Maria was left in still gets her name back, and no number moved
+    pg.locator('#answer').fill('[PERSON_1] and [ACCOUNT_1].'); assert pg.locator('#restored').inner_text() == 'Maria Thibodeaux and 4471920385.', pg.locator('#restored').inner_text()
+    # the same document checked again keeps the choice; Strict changed since the check: nothing is copied from the old list
     pg.locator('#check').click(); pg.wait_for_timeout(300)
-    assert pg.locator('#list li input').first.is_checked(), 'a kept value carried over to the next check'
-    # a document that changed since its check gets no copy from the old review
-    pg.locator('#list li input').first.uncheck(); pg.wait_for_timeout(200)
+    assert not pg.locator('#list li input').first.is_checked(), 'the choice was lost though the document is the same'
+    pg.locator('#strict').check(); pg.locator('#copytext').click(); pg.wait_for_timeout(300)
+    assert 'nothing was copied' in pg.locator('#status').inner_text(), pg.locator('#status').inner_text()
+    pg.locator('#strict').uncheck(); pg.evaluate('window.__doc.created = null'); pg.locator('#copydoc').click(); pg.wait_for_timeout(300)
+    assert pg.evaluate('window.__doc.created') is None and 'no copy was made' in pg.locator('#status').inner_text(), pg.locator('#status').inner_text()
+    # #10 (fourth pentest): a value kept in one document is not kept in the next, and a document that changed since its
+    # check gets no copy from the old review
+    assert not pg.locator('#list li input').first.is_checked()
     other, src = io.BytesIO(), zipfile.ZipFile(docx)
     with zipfile.ZipFile(other, 'w') as z:
         for n in src.namelist(): z.writestr(n, src.read(n).replace(b'Lafourche impact memo', b'Memo for Remy Boudreaux') if n == 'word/document.xml' else src.read(n))
@@ -58,7 +65,7 @@ with sync_playwright() as p:
     assert 'No word list is set' in pg.locator('#status').inner_text(), pg.locator('#status').inner_text()
     pg.locator('summary').click(); pg.locator('#terms').fill('Lafourche = ORG')
     pg.locator('#copydoc').click(); pg.wait_for_timeout(500)
-    assert pg.evaluate('window.__doc.created') is None and 'word list changed' in pg.locator('#status').inner_text(), 'a copy was made from a check without the new word list'
+    assert pg.evaluate('window.__doc.created') is None and 'no copy was made' in pg.locator('#status').inner_text(), 'a copy was made from a check without the new word list'
     assert 'Lafourche' in pg.locator('#list').inner_text() and 'No word list' not in pg.locator('#status').inner_text()
     pg.locator('#copydoc').click()
     for _ in range(50):

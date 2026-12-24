@@ -135,6 +135,7 @@ textarea { width: 100%; box-sizing: border-box; min-height: 230px; resize: verti
     <div class="row"><button id="go" class="btn primary">Review</button><small id="loadnote"></small></div>
   </section>
   <p id="intro" class="intro" hidden>Copy what gets sent into your AI, then paste its answer at the bottom.</p>
+  <p id="filenote" class="note"></p>
   <div id="work" class="grid" hidden>
     <article class="sheet" aria-label="The document"><div id="doc" class="doc"></div></article>
     <aside class="rail">
@@ -190,6 +191,9 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   let TEXT = '', NAME = '', BYTES = null; // BYTES: the original .docx, for an edited copy
   let full = null; // every finding, nothing kept
   let sent = null; // what gets sent, with the kept ones left in
+  // Every placeholder this page handed out, for any document and any choice of what to hide: none is used twice, so an
+  // answer written from an older copy still gets the right values back.
+  const ids = new Map(), key = { version: 1, map: {} };
 
   const weakOf = (s) => { const own = s.sources.filter((x) => x !== 'alias'); return own.length === 1 && WEAK.has(own[0]); };
   const entityKeyOf = (r, id) => r.entities.find((e) => e.id === id)?.key;
@@ -251,8 +255,9 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
 
   function run() {
     const { found, categories, strict, keep } = GIVEN, terms = allTerms();
-    full = AgentObf.scrub(TEXT, { terms, found, categories, strict, keep });
-    sent = AgentObf.scrub(TEXT, { terms, found, categories, strict, keep: [...keep, ...st.keep] });
+    full = AgentObf.scrub(TEXT, { terms, found, categories, strict, keep, ids });
+    sent = AgentObf.scrub(TEXT, { terms, found, categories, strict, keep: [...keep, ...st.keep], ids });
+    Object.assign(key.map, sent.key.map);
     // not what the person already chose to leave, here or among the hidden values
     const kept = full.entities.filter((e) => st.keep.has(e.key)).flatMap((e) => e.values);
     checks = sent.residual.filter((r) => !st.left.has(r.text) && !kept.some((v) => v.includes(r.text) || r.text.includes(v)))
@@ -355,16 +360,17 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     }));
 
     const waiting = review.length + checks.length;
+    const leftIn = st.left.size + full.entities.filter((e) => st.keep.has(e.key)).length;
     const status = $('status'); status.replaceChildren(el('span', 'dot'));
     status.className = 'pill ' + (waiting ? 'warn' : 'ok');
-    status.append(waiting ? (st.policy === 'block' ? `${waiting} to review before sending` : [review.length && `${review.length} to review`, checks.length && `${checks.length} to check`].filter(Boolean).join(' \u00b7 ')) : 'Ready to send');
-    $('copy').disabled = st.policy === 'block' && waiting > 0;
+    status.append(waiting ? (st.policy === 'block' ? `${waiting} to review before sending` : [review.length && `${review.length} to review`, checks.length && `${checks.length} to check`].filter(Boolean).join(' \u00b7 ')) : `Ready to send${leftIn ? ` \u00b7 ${leftIn} left in` : ''}`);
+    $('copy').disabled = $('download').disabled = st.policy === 'block' && waiting > 0;
     restoreAnswer();
   }
 
   function restoreAnswer() {
     const out = $('restored'); out.replaceChildren();
-    const text = $('answer').value; const map = sent.key.map; const re = /\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g;
+    const text = $('answer').value; const map = key.map; const re = /\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g;
     // the engine's rule: in a link or image address the placeholder stays as written, or the app the answer goes on to
     // would fetch the real value
     const inLink = AgentObf.inZones(AgentObf.linkZones(text));
@@ -460,13 +466,16 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
   const locked = params.get('lock') === '1';
   $('policy').value = st.policy; $('policy').disabled = locked;
 
-  function load(text, name) {
+  function load(text, name, notes = []) {
     TEXT = String(text).replace(/\r\n?/g, '\n'); NAME = name || 'Pasted text'; BYTES = null;
     st.terms = []; st.keep.clear(); st.confirmed.clear(); st.left.clear();
     $('fname').textContent = NAME;
+    // what this check did not cover: no model, pictures or embedded files nobody read
+    $('filenote').textContent = [GIVEN.models?.length ? '' : 'Checked by the rules only, no model.', ...notes.filter((n) => /\bread\b/.test(n)).map((n) => `${n[0].toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     for (const id of ['work', 'desk']) $(id).hidden = false;
     $('intro').hidden = !!parent; // inside another app, that app passes the text on
     $('load').hidden = true;
+    if (TEXT === SAMPLE) { ids.clear(); key.map = {}; } // its made-up answer counts from 1
     $('answer').value = TEXT === SAMPLE ? ANSWER : '';
     run();
     leaveListed();
@@ -479,8 +488,8 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     try {
       const bytes = new Uint8Array(await f.arrayBuffer());
       const r = await AgentObf.extract(bytes, f.name);
-      $('loadnote').textContent = (r.notes ?? []).join(' ');
-      load(r.text, f.name);
+      $('loadnote').textContent = '';
+      load(r.text, f.name, r.notes);
       BYTES = r.kind === 'docx' ? bytes : null;
     } catch (e) { $('loadnote').textContent = `Could not read ${f.name}: ${e.message}`; }
   }
@@ -495,12 +504,13 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   // a file is often named after the person or client in it: downloads get the name scrubbed like the text
-  const base = () => AgentObf.scrub(NAME.replace(/\.[^.]+$/, ''), { terms: allTerms(), session: sent.session }).text || 'document';
+  const base = () => { const r = AgentObf.scrub(NAME.replace(/\.[^.]+$/, ''), { terms: allTerms(), session: sent.session, ids }); Object.assign(key.map, r.key.map); return r.text || 'document'; };
   $('download').onclick = async () => {
+    const name = base();
     saveKey(); // whenever the text leaves the page
-    if (!BYTES) return save(`${base()} (scrubbed).txt`, 'text/plain', sent.text);
+    if (!BYTES) return save(`${name} (scrubbed).txt`, 'text/plain', sent.text);
     // the same Word file, values replaced in place; it is read back and refused if anything survived
-    try { save(`${base()} (scrubbed).docx`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await AgentObf.scrubDocx(BYTES, sent)); }
+    try { save(`${name} (scrubbed).docx`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await AgentObf.scrubDocx(BYTES, sent)); }
     catch (e) { $('status').textContent = `No copy written: ${e.message}`; }
   };
   // the audit record: what was replaced, why, and under which policy; it holds no values, so it can be filed anywhere
@@ -551,9 +561,9 @@ Before [ORG_1] sends the final draft, Person 2 should confirm the routing number
     };
     $('open').hidden = $('load').hidden = true; // one document a run: its key and word list are the command's
     GIVEN = await (await fetch('doc')).json();
-    load(GIVEN.text, GIVEN.name);
+    load(GIVEN.text, GIVEN.name, GIVEN.notes);
     if (GIVEN.docx) BYTES = new Uint8Array(await (await fetch('file')).arrayBuffer());
-    saveKey = () => put('key', sent.key, 'The key was');
+    saveKey = () => put('key', key, 'The key was');
     // one save at a time, each the whole list, so quick clicks can't land out of order
     let saving = Promise.resolve();
     saveWords = () => { saving = saving.then(async () => {

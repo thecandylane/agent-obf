@@ -25,6 +25,14 @@ try:
         pg.locator('input[value=hide]').first.check(); pg.click('text=Decide')
         pg.locator('#status', has_text='Nothing is held.').wait_for()
         print('status:', pg.locator('#status').inner_text())
+        # the choice is listed, and can be taken back
+        pg.locator('#pastn', has_text='Past choices (1), forgotten when the gateway stops').click()
+        assert 'hidden' in pg.locator('#decided .row').inner_text(), pg.locator('#decided').inner_text()
+        pg.click('text=Take back'); pg.locator('#status', has_text='Taken back.').wait_for()
+        assert pg.locator('#past').is_hidden()
+        try: urllib.request.urlopen(req); raise SystemExit('the value was not held again')
+        except urllib.error.HTTPError as e: assert e.code == 422, e.code
+        print('taken back: held again')
         assert not errs and not dialogs, (errs, dialogs); b.close()
 finally:
     srv.terminate()
