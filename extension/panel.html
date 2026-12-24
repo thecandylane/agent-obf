@@ -15,17 +15,49 @@ textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: 13px/1.5
 .pill { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: 12px; background: var(--chip-bg); color: var(--chip-ink); }
 .pill.warn { background: var(--warn-bg); color: var(--warn-ink); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 320px; overflow: auto; }
+.list li { display: flex; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.list li:first-child { border-top: 0; }
+.list .v { flex: 1; min-width: 0; overflow-wrap: anywhere; } .list .v small { display: block; }
+.list li.in .v b { text-decoration: underline dotted; }
+.list button { padding: 2px 8px; font-size: 12px; white-space: nowrap; }
+small { color: var(--muted); font-size: 12px; } b { font-weight: 600; }
+input[type=text], select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); min-width: 0; }
+details { margin: 4px 0; } summary { cursor: pointer; } details p { margin: 4px 0; }
+a { color: var(--accent); }
 </style></head>
 <body>
 <div class="card"><h1>agent-obf</h1><p id="state">…</p>
   <div class="row"><label><input type="checkbox" id="enabled"> Scrub what I paste on this site</label><button id="forget">Forget this tab's key</button></div>
   <div class="row"><label><input type="checkbox" id="strict"> Strict: hide every word that may be a name (also hides more words that are not)</label></div>
   <p id="access" hidden>This browser has not let agent-obf work on the chat sites, so pastes there are not scrubbed. <button class="primary" id="grant">Allow it</button></p></div>
+<div class="card" id="heldcard" hidden><h1>A paste is waiting for you</h1>
+  <p>These were found on thin evidence. Untick what is not private; the rest is hidden.</p>
+  <ul class="list" id="held"></ul>
+  <div class="row"><button class="primary" id="release">Paste it now</button><button id="discard">Throw it away</button></div></div>
+<div class="card"><h1>Hidden in this tab</h1>
+  <p id="hempty">Nothing yet. Paste into the chat, or write there and press “Check the message box”.</p>
+  <ul class="list" id="hidden"></ul>
+  <div id="maybe" hidden><p>Left in, but may be private:</p><ul class="list" id="left"></ul></div>
+  <div class="row"><button class="primary" id="box">Check the message box</button></div>
+  <form class="row" id="hideform" style="margin-top:8px"><input type="text" id="word" aria-label="A word to hide" placeholder="Hide another word" style="flex:1"><select id="kind" aria-label="What it is"><option value="ORG">Company</option><option value="PERSON">Person</option><option value="PLACE">Place</option><option value="ADDRESS">Address</option><option value="ID">Number or code</option><option value="PRIVATE">Other</option></select><button>Hide</button></form>
+  <label><input type="checkbox" id="always"> Remember what I hide or leave in (on my word list, for every chat)</label>
+  <p id="did" role="status"></p></div>
 <div class="card"><h1>The answer, with the real values</h1>
   <p>Shown only here. The chat site keeps the placeholders.</p>
   <div class="row"><button class="primary" id="latest">Restore the latest answer</button><small id="from"></small></div>
   <textarea id="answer" aria-label="Answer text" placeholder="…or paste an answer here" spellcheck="false"></textarea>
   <div id="out" class="out" aria-live="polite"></div><p id="invented" hidden></p></div>
+<div class="card"><h1>My word list</h1>
+  <p>One a line. <code>Teche Consulting = ORG</code> always hides it, <code>Teche Consulting = KEEP</code> always leaves it in. <span id="firmwords"></span></p>
+  <textarea id="own" aria-label="My word list" spellcheck="false"></textarea>
+  <div class="row"><button id="ownsave" disabled>Save</button><small id="ownstate" role="status"></small></div></div>
+<div class="card"><h1>Terms and privacy policies</h1>
+  <p>Reads the terms and privacy policy of the sites you visit, marks clauses worth a look, and tells you when one changes. A text check in this browser, not legal advice. It keeps a list of those sites here, never sent anywhere, and nothing from private windows.</p>
+  <label><input type="checkbox" id="agree"> Watch the sites I visit</label>
+  <p id="pstate" role="status"></p>
+  <ul class="list" id="policies"></ul>
+  <div class="row" id="pacts" hidden><button id="pseen">Mark all as seen</button><button id="pforget">Forget all</button></div></div>
 <div class="card"><h1>Find more with a local model</h1>
   <p id="mstate">The rules miss lowercase names, nicknames and companies with no Inc or LLC. A local model finds most of them. It is downloaded once (197 MB) from Hugging Face, checked against its fingerprint, and runs only in this browser: what you paste is never sent anywhere.</p>
   <div class="row"><button class="primary" id="mget">Download the model</button><label><input type="checkbox" id="muse" disabled> Use it on what I paste</label></div>

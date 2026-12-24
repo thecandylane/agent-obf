@@ -18,10 +18,10 @@ const test = process.argv.includes('--test');
 const out = `${root}dist/extension${firefox ? '-firefox' : ''}`;
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-const define = { FIREFOX: String(firefox), ...(firefox ? { chrome: 'browser' } : {}), ...(test ? { MODEL_URL: JSON.stringify('http://127.0.0.1:4192/model.onnx') } : {}) };
+const define = { FIREFOX: String(firefox), AGREE_SITES: JSON.stringify([test ? 'http://127.0.0.1/*' : 'https://*/*']), ...(firefox ? { chrome: 'browser' } : {}), ...(test ? { MODEL_URL: JSON.stringify('http://127.0.0.1:4192/model.onnx') } : {}) };
 // onnxruntime-node is gliner.js's Node default; the browser passes onnxruntime-web in its place
 const common = { outdir: out, bundle: true, minify: true, loader: { '.json': 'json' }, define, logLevel: 'error', platform: 'browser', external: ['onnxruntime-node'] };
-const entries = { background: `${root}extension/background.js`, content: `${root}extension/content.js`, panel: `${root}extension/panel.js` };
+const entries = { background: `${root}extension/background.js`, content: `${root}extension/content.js`, agree: `${root}extension/agree.js`, panel: `${root}extension/panel.js` };
 if (firefox) await build({ ...common, entryPoints: entries, format: 'iife', target: 'firefox140' });
 else {
   await build({ ...common, entryPoints: entries, format: 'esm', target: 'chrome116' });
@@ -63,6 +63,6 @@ if (firefox) {
   manifest.background.type = 'module';
   manifest.permissions.push('offscreen');
 }
-if (test) manifest.content_scripts[0].matches.push('http://127.0.0.1/*');
+if (test) { manifest.content_scripts[0].matches.push('http://127.0.0.1/*'); manifest.host_permissions = ['http://127.0.0.1/*']; }
 writeFileSync(`${out}/manifest.json`, JSON.stringify(manifest, null, 2));
 console.log(`${out.replace(root, '')} built${test ? ' (test build)' : ''}`);

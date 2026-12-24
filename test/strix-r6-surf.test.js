@@ -1,50 +1,17 @@
 // Sixth Strix run (range/strix_runs/gw-8787_b197): the extension's firm policy and the edited Word copy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { scrub } from '../src/node.js';
+import { background } from './fake-browser.js';
 import { extract, unzip } from '../src/docs.js';
 import { scrubDocx, zip } from '../src/docx-write.js';
 
-const root = new URL('../', import.meta.url);
-
-// extension/background.js as it ships, with a stand-in chrome whose managed storage answers as `managed` says
-async function background(managed) {
-  const dir = mkdtempSync(join(tmpdir(), 'agent-obf-bg-'));
-  writeFileSync(join(dir, 'names.mjs'), `export default ${readFileSync(new URL('data/names.json', root), 'utf8')};`);
-  const src = readFileSync(new URL('extension/background.js', root), 'utf8')
-    .replace("'../data/names.json'", `'${pathToFileURL(join(dir, 'names.mjs'))}'`).replace(/'\.\.\//g, `'${root}`);
-  writeFileSync(join(dir, 'background.mjs'), src);
-  const store = (m) => ({
-    get: async (k) => (k == null ? Object.fromEntries(m) : Object.fromEntries([].concat(k).filter((x) => m.has(x)).map((x) => [x, m.get(x)]))),
-    set: async (o) => { for (const [k, v] of Object.entries(o)) m.set(k, v); },
-    remove: async (k) => { for (const x of [].concat(k)) m.delete(x); },
-  });
-  const listeners = [], rejected = [];
-  const onRejection = (e) => rejected.push(String(e));
-  process.on('unhandledRejection', onRejection);
-  globalThis.FIREFOX = false;
-  globalThis.chrome = {
-    runtime: { id: 'ext', getURL: (p) => `chrome-extension://ext/${p}`, getManifest: () => ({ version: '0' }), onMessage: { addListener: (f) => listeners.push(f) } },
-    storage: { session: store(new Map()), local: store(new Map()), managed: { get: managed }, onChanged: { addListener() {} } },
-    tabs: { onRemoved: { addListener() {} } },
-  };
-  await import(pathToFileURL(join(dir, 'background.mjs')));
-  await new Promise((r) => setTimeout(r, 20));
-  process.off('unhandledRejection', onRejection);
-  rmSync(dir, { recursive: true, force: true });
-  const sender = { id: 'ext', url: 'https://chatgpt.com/c/1', tab: { id: 7 } };
-  return { rejected, ask: (msg) => new Promise((res) => listeners[0](msg, sender, res)) };
-}
 
 const FIRM = { locked: true, policy: 'block', terms: 'Cocodrie Holdings = ORG' };
 const later = (ms, v) => () => new Promise((r) => setTimeout(r, ms, v));
 
 test('r6 #1 a firm policy that answers late is never replaced by the loose defaults', async () => {
-  const { ask, rejected } = await background(later(900, FIRM));
+  const { ask, rejected } = await background({ managed: later(900, FIRM) });
   assert.deepEqual(rejected, [], 'the startup settings() call failed');
   // the panel, asked before the policy answers: unknown, so locked and strict
   const status = await ask({ type: 'status' });
@@ -57,14 +24,14 @@ test('r6 #1 a firm policy that answers late is never replaced by the loose defau
 });
 
 test('r6 #1 a policy read that never answers keeps the panel locked and strict', async () => {
-  const { ask } = await background(() => new Promise(() => {}));
+  const { ask } = await background({ managed: () => new Promise(() => {}) });
   const s = await ask({ type: 'status' });
   assert.deepEqual([s.unknown, s.locked, s.enabled, s.policy, s.feedback], [true, true, true, 'block', false]);
 });
 
 test('r6 #1 a browser no admin manages keeps working: empty or refused managed storage', async () => {
   for (const managed of [later(5, {}), () => Promise.reject(new Error('Managed storage manifest not found'))]) {
-    const { ask } = await background(managed);
+    const { ask } = await background({ managed });
     const s = await ask({ type: 'status' });
     assert.equal(s.locked, false); assert.equal(s.policy, 'flag');
     assert.equal((await ask({ type: 'scrub', text: 'Call 337-555-0142.' })).text, 'Call [PHONE_1].');

@@ -1,7 +1,7 @@
 // Runs on the chat sites, in every frame (an editor in a frame, or in one the page writes itself). It catches a paste
 // or a drop into the message box before the page sees it, asks the extension to scrub it, and types the scrubbed text
-// in instead. It never holds the key and never writes a real value into the
-// page: restored answers appear only in the extension's own panel, where the site's scripts can't read them.
+// in instead. It never holds the key, and the only real value it writes into the page is one the person chose in the
+// panel to leave in: restored answers appear only in the extension's own panel, where the site's scripts can't read them.
 // Every field the browser pastes text into. A paste whose target is none of these (a closed shadow root's host, a
 // custom editor) is still stopped and scrubbed: the guard fails closed, and the text is typed where the focus is.
 const NOT_TEXT = /^(?:button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/;
@@ -20,11 +20,13 @@ function toast(text, kind) {
   setTimeout(() => host.remove(), 4200);
 }
 
+/** Types the text in where the paste happened; says whether it got there. */
 function insert(target, text, range) {
   // no field the guard knows (a closed shadow root, an email or number input): type through the focused editor
   if (!target || (!target.isContentEditable && typeof target.selectionStart !== 'number')) {
-    if (!document.execCommand('insertText', false, text)) toast('agent-obf scrubbed this paste but could not type it into this field. Open the agent-obf panel.', 'warn');
-    return;
+    if (document.execCommand('insertText', false, text)) return true;
+    toast('agent-obf scrubbed this paste but could not type it into this field.', 'warn');
+    return false;
   }
   target.focus();
   if (target.isContentEditable) {
@@ -43,6 +45,7 @@ function insert(target, text, range) {
     target.setRangeText(text, a, b, 'end');
     target.dispatchEvent(new Event('input', { bubbles: true }));
   }
+  return true;
 }
 
 // the HTML flavour's text; with none, its attribute values (alt, title, a link, a style's url()), which hold values too
@@ -62,6 +65,11 @@ function dropAt(e, target) {
   const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
 }
 
+// files are not read here: say so, unless the person turned agent-obf off
+const fileNote = () => chrome.runtime.sendMessage({ type: 'status' }).then((s) => { if (s?.enabled) toast('agent-obf checks text only. This file goes to the site as it is, with every name in it.', 'warn'); }, () => {});
+let lastBox = null; // the field the last paste went to
+let held = null; // where a paste the policy holds was going: { target, range }
+
 // Text arrives from outside two ways: the clipboard (paste) and a drag (drop). Both are stopped here, whatever they
 // land on, and only the extension's answer is typed in, so the page never sees the original.
 function guard(e, data) {
@@ -71,18 +79,22 @@ function guard(e, data) {
   const html = data?.getData('text/html');
   // a blank plain flavour (one space) must not hide text the HTML flavour would paste
   const plain = data?.getData('text/plain') ?? '';
-  if (!plain.trim() && !html) return; // nothing but a file (an image copied as a file): the browser pastes it as before
+  if (!plain.trim() && !html) { // nothing but a file (an image copied as a file): the browser pastes it as before
+    if (data?.files?.length) fileNote();
+    return;
+  }
   // the page never sees the original, and never the HTML: stop the event here, then type in what the extension returns
   e.preventDefault();
   e.stopImmediatePropagation();
   const text = plain.trim() ? plain : fromHtml(html);
   if (!text.trim()) { toast('agent-obf pastes text only, and this paste had none.', 'warn'); return; }
   if (e.type === 'drop') dropAt(e, target);
+  lastBox = target;
   const sel = getSelection();
   const range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
   chrome.runtime.sendMessage({ type: 'scrub', text }).then((r) => {
     if (r?.off) { insert(target, text, range); return; }
-    if (r?.held) { toast(`agent-obf held this paste: ${r.weak} value(s) need a look under your firm's policy. Open the agent-obf panel.`, 'warn'); return; }
+    if (r?.held) { held = { target, range }; toast(`agent-obf held this paste: ${r.weak} value(s) need a look under your firm's policy. Open the agent-obf panel.`, 'warn'); return; }
     if (!r || typeof r.text !== 'string') { toast('agent-obf could not scrub this paste, so nothing was pasted.', 'warn'); return; }
     insert(target, r.text, range);
     const n = Object.values(r.counts ?? {}).reduce((a, b) => a + b, 0);
@@ -93,10 +105,69 @@ function guard(e, data) {
 }
 addEventListener('paste', (e) => guard(e, e.clipboardData), true);
 addEventListener('drop', (e) => guard(e, e.dataTransfer), true); // a drop is a paste by another name
+addEventListener('change', (e) => { const f = e.composedPath()[0]; if (e.isTrusted && f?.type === 'file' && f.files?.length) fileNote(); }, true);
+
+// --- the message box, read and changed only when the panel asks ---
+const BREAK = /^(?:P|DIV|LI|UL|OL|PRE|BLOCKQUOTE|H[1-6]|TABLE|TR|BR)$/;
+/** A field's text, and where each text node starts in it; a new block or a <br> is a line break. */
+function read(el) {
+  if (typeof el.value === 'string') return { text: el.value, nodes: [] };
+  let text = ''; const nodes = [];
+  const walk = (n) => {
+    if (n.nodeType === 3) { nodes.push([text.length, n]); text += n.data; return; }
+    if (n !== el && BREAK.test(n.nodeName) && text && !text.endsWith('\n')) text += '\n';
+    for (const c of n.childNodes) walk(c);
+  };
+  walk(el);
+  return { text, nodes };
+}
+const outermost = (el) => { while (el?.isContentEditable && el.parentElement?.isContentEditable) el = el.parentElement; return el; };
+const isBox = (el) => el?.isConnected && (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && /^(?:text|search)$/.test(el.type)));
+/** The message box: where the last paste went, else where the caret is, else the first field with text in it. */
+function box() {
+  let at = document.activeElement;
+  while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+  return [lastBox, at, ...document.querySelectorAll('[contenteditable], textarea')].map(outermost).find((el) => isBox(el) && read(el).text.trim());
+}
+const tick = () => new Promise((r) => setTimeout(r, 20));
+/** Changes pieces of the box ({ start, end, from, to }), the last first so the others stay where they are; how many it did. */
+async function edit(el, edits) {
+  let done = 0;
+  el.focus();
+  for (const { start, end, from, to } of edits.sort((a, b) => b.start - a.start)) {
+    const { text, nodes } = read(el);
+    if (text.slice(start, end) !== from) continue; // the person typed meanwhile
+    if (typeof el.value === 'string') {
+      el.setRangeText(to, start, end, 'end');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      const first = nodes.findLast(([at]) => at <= start), last = nodes.findLast(([at]) => at < end);
+      const r = document.createRange();
+      r.setStart(first[1], start - first[0]); r.setEnd(last[1], end - last[0]);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      await tick(); // the editor hears of the new selection first
+      document.execCommand('insertText', false, to);
+      await tick();
+    }
+    if (read(el).text.startsWith(to, start)) done++;
+  }
+  return done;
+}
+const BOX = {
+  'box-read': async () => ({ text: (box() && read(box()).text) ?? '' }),
+  'box-edit': async ({ edits }) => ({ done: box() ? await edit(box(), edits) : 0 }),
+  'box-type': async ({ text }) => {
+    const h = held; held = null;
+    if (!h || (h.target && !h.target.isConnected)) return { ok: false };
+    return { ok: insert(h.target, text, h.range) };
+  },
+};
 
 // the panel asks for the latest answer's text (placeholders and all); nothing real is written back
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || msg.type !== 'latest-answer') return;
+  if (sender.id !== chrome.runtime.id) return;
+  if (Object.hasOwn(BOX, msg.type)) { BOX[msg.type](msg).then(reply, () => reply(null)); return true; }
+  if (msg.type !== 'latest-answer') return;
   const sel = String(getSelection() ?? '').trim();
   const answers = document.querySelectorAll('[data-message-author-role="assistant"], .font-claude-response, .font-claude-message, message-content, [data-testid="assistant-message"]');
   reply({ text: sel || (answers.length ? answers[answers.length - 1].innerText : '') , from: sel ? 'selection' : answers.length ? 'answer' : 'none' });

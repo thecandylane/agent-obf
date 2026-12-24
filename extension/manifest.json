@@ -4,7 +4,8 @@
   "version": "0.2.0",
   "description": "Replaces names, companies and account numbers you paste into AI chats, and shows the answer with real values in its own panel.",
   "minimum_chrome_version": "116",
-  "permissions": ["storage", "sidePanel"],
+  "permissions": ["storage", "sidePanel", "scripting"],
+  "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [{
     "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*", "https://copilot.microsoft.com/*", "https://chat.mistral.ai/*"],

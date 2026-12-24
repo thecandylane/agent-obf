@@ -40,7 +40,9 @@ const HELP = `agent-obf: replace what identifies people and organizations with p
 
   --terms   your own words to replace, one a line, "Teche Consulting = ORG" to name the type
             (default: ~/.config/agent-obf/terms.txt when it exists)
-  --detectors  local model detectors to run as well, comma-separated: ${Object.keys(MODELS).join(', ')}
+            "Teche Consulting = KEEP" leaves a word in, everywhere, unless another line hides it
+  --detectors  local model detectors that read the text as well (scrub, check, review), comma-separated:
+            ${Object.keys(MODELS).join(', ')}. Default: gliner-pii and privacy-filter, those you have pulled; "none" for the rules alone
             (each runs in its own thread; weights come from \`agent-obf models pull\`, never from the network)
   --model   also ask a local LLM (Ollama) what else identifies someone, e.g. qwen3:8b
   --ollama  Ollama's URL (default http://127.0.0.1:11434); only point it at a machine you trust
@@ -275,10 +277,11 @@ if (opts.stream) {
 const reviewing = cmd === 'review';
 if (reviewing) {
   if (src === '-') die('review needs a file');
-  // the models already here, unless --detectors names others
-  opts.detectors ??= ['gliner-pii', 'privacy-filter'].filter((m) => hasModel(m)).join(',');
-  if (!opts.detectors) process.stderr.write('no local model is here, so the rules work alone and will list little to check (agent-obf models pull gliner-pii)\n');
 }
+// the models already here, unless --detectors names others (or none)
+opts.detectors ??= ['gliner-pii', 'privacy-filter'].filter((m) => hasModel(m)).join(',');
+if (opts.detectors === 'none') opts.detectors = '';
+if (reviewing && !opts.detectors) process.stderr.write('no local model reads this, so the rules work alone and will list little to check (agent-obf models pull gliner-pii)\n');
 const { text, notes = [], pdf, kind } = await input(src);
 const termsFile = opts.terms ?? join(homedir(), '.config/agent-obf/terms.txt');
 const terms = existsSync(termsFile) ? decodeText(readFileSync(termsFile)).text : opts.terms && !reviewing ? die(`no such file: ${opts.terms}`) : '';
@@ -303,11 +306,11 @@ if (opts.model) {
   }
 }
 if (opts.detectors) {
-  if (reviewing) process.stderr.write(`reading it with ${opts.detectors.replaceAll(',', ' and ')}…\n`);
+  process.stderr.write(`reading it with ${opts.detectors.replaceAll(',', ' and ')}…\n`);
   // a running daemon (agent-obf daemon) answers at once; otherwise the models load here for this run
   const { findWith } = await import('../src/detect/daemon.js');
-  const more = await findWith(opts.detectors.split(',').filter(Boolean), text).catch((e) => die(`a model detector failed, nothing was written: ${e.message}`));
-  if (more.failed.length) die(`a model detector failed, nothing was written: ${more.failed.join('; ')}`);
+  const more = await findWith(opts.detectors.split(',').filter(Boolean), text).catch((e) => die(`a model detector failed, nothing was written: ${e.message} (--detectors none: the rules alone)`));
+  if (more.failed.length) die(`a model detector failed, nothing was written: ${more.failed.join('; ')} (--detectors none: the rules alone)`);
   found = [...found, ...more];
 }
 if (reviewing) {

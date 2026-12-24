@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { background } from './fake-browser.js';
 import { scrub } from '../src/node.js';
 import { extract, unzip } from '../src/docs.js';
 import { scrubDocx, zip } from '../src/docx-write.js';
@@ -77,26 +77,13 @@ test('r7 feedback from the Firefox extension is declared optional data and sent 
   const declared = Function(`return ${build.match(/data_collection_permissions: (\{[^}]*\})/)[1]}`)();
   assert.deepEqual(declared, { required: ['none'], optional: ['technicalAndInteraction', 'personallyIdentifyingInfo'] });
 
-  const root = new URL('../', import.meta.url);
-  const dir = mkdtempSync(join(tmpdir(), 'agent-obf-ff-'));
-  writeFileSync(join(dir, 'names.mjs'), `export default ${readFileSync(new URL('data/names.json', root), 'utf8')};`);
-  writeFileSync(join(dir, 'background.mjs'), readFileSync(new URL('extension/background.js', root), 'utf8')
-    .replace("'../data/names.json'", `'${pathToFileURL(join(dir, 'names.mjs'))}'`).replace(/'\.\.\//g, `'${root}`));
-  const store = () => ({ get: async () => ({}), set: async () => {}, remove: async () => {} });
-  const listeners = [], posted = [];
+  const posted = [];
   let granted = [];
-  globalThis.FIREFOX = true;
-  globalThis.chrome = {
-    runtime: { id: 'ext', getURL: (p) => `moz-extension://ext/${p}`, getManifest: () => ({ version: '0' }), onMessage: { addListener: (f) => listeners.push(f) } },
-    storage: { session: store(), local: store(), managed: { get: async () => ({}) }, onChanged: { addListener() {} } },
-    permissions: { getAll: async () => ({ permissions: [], origins: [], data_collection: granted }) },
-  };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => { posted.push(JSON.parse(init.body)); return new Response('{}'); };
   try {
-    await import(pathToFileURL(join(dir, 'background.mjs')));
-    const panel = { id: 'ext', url: 'moz-extension://ext/panel.html' };
-    const send = (msg) => new Promise((res) => listeners[0]({ type: 'feedback-send', tabId: 1, kind: 'bug', message: 'Pasting into the Teche Partners memo broke.', ...msg }, panel, res));
+    const { panel } = await background({ firefox: true, permissions: { getAll: async () => ({ permissions: [], origins: [], data_collection: granted }) } });
+    const send = (msg) => panel({ type: 'feedback-send', kind: 'bug', message: 'Pasting into the Teche Partners memo broke.', ...msg });
     assert.match((await send({})).error, /not been allowed/);
     granted = ['technicalAndInteraction'];
     assert.match((await send({ contact: 'maria@egret-energy.example' })).error, /not been allowed/, 'an email went without personal-data consent');
