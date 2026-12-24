@@ -307,7 +307,7 @@ for (const [type, category, kind, label] of FIELDS) {
   if (kind === 'token' || kind === 'digits') DETECTORS.push([type, category, R(String.raw`${B}(?:${prose})\b[^\n.]{0,${kind === 'digits' ? 90 : 40}}?\b(?:is|was|are|were|reads|:|=)\s+[*"'\x60]?(?<v>${FIELD_VALUE[kind]})`, flags),
     kind === 'token' ? (m) => valueLike(m) || !COMMON.has(m.groups.v.toLowerCase()) : undefined]);
   if (kind !== 'line') DETECTORS.push([type, category, R(String.raw`${B}(?:${prose})(?:\s+(?:is|was|of|for|this|that|the|card|account|number|no\.?|code|value|#|id|used|being|to|=|:)){0,6}(?:[\s:=,*"'\x60]|\bto\b|\bas\b){1,6}(?<v>${FIELD_VALUE[kind]})`, flags),
-    named ? (m) => realName(m.groups.v) : kind === 'token' ? (m) => valueLike(m) || !COMMON.has(m.groups.v.toLowerCase()) : undefined]);
+    named ? (m) => realName(m.groups.v) : kind === 'token' ? (m) => (valueLike(m) || !COMMON.has(m.groups.v.toLowerCase())) && !(/^(?:handle|alias|login)\s+\p{Ll}+$/u.test(m[0]) && WORD_LIST().has(m.groups.v)) : undefined]); // third parties handle customer data
 }
 
 /** Every pattern match in a fold: { start, end, type, category, source } with original offsets. */

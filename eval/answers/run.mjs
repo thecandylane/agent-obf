@@ -24,8 +24,8 @@ import { difference, group, norm, numbered, right } from './grade.js';
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); if (i === -1) return undefined; const v = args[i + 1]; return v && !v.startsWith('--') ? v : ''; };
-const round = +(opt('--round') || 2);
-const here = fileURLToPath(new URL('.', import.meta.url)), saved = `${here}${round}/`, fresh = `${here}out/${round}/`;
+const at = opt('--round') || '2', round = parseInt(at, 10); // 2b: round 2's questions again, after the fixes
+const here = fileURLToPath(new URL('.', import.meta.url)), saved = `${here}${at}/`, fresh = `${here}out/${at}/`;
 const SYSTEM = 'You answer questions about a document. Use only the document.';
 const omp = (model) => ['omp', '-p', '--model', model, '--no-tools', '--no-session', '--no-skills', '--no-rules', '--no-context-files', '--no-extensions', '--no-lsp', '--no-title', '--max-cost', '0.25', '--system-prompt', SYSTEM];
 const AIS = { // name: [what the table calls it, the command]
@@ -90,7 +90,7 @@ if (args.includes('--questions')) {
 }
 
 const asked = opt('--run') ? opt('--run').split(',') : WRITERS;
-const questions = lines(`${saved}questions.jsonl`).filter((x) => x.questions.length);
+const questions = lines(`${here}${round}/questions.jsonl`).filter((x) => x.questions.length);
 if (args.includes('--run')) {
   mkdirSync(fresh, { recursive: true });
   const found = new Map(lines(`${here}../compare/out/models.jsonl`).map((x) => [x.key, x.found]));

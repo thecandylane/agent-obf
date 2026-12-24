@@ -173,7 +173,7 @@ export const key = (s) => fold(s).folded.toLowerCase().replace(/[^a-z0-9]+/g, ''
 // BMP is two UTF-16 units read as one digit, so the maps are rebuilt with the text (spans from a shifted text missed
 // the end of the number).
 const ASCII_DIGIT_LIKE = { O: '0', o: '0', I: '1', l: '1', '|': '1', B: '8' };
-const UNIT = `[0-9OoIlB|${[...LOOKS_LIKE_DIGIT.keys()].map((c) => String.fromCodePoint(c).replace(/[\\\]^-]/g, '\\$&')).join('')}]`;
+const UNIT = `(?:(?<=[0-9OoIlB])\\|(?=[0-9OoIlB])|[0-9OoIlB${[...LOOKS_LIKE_DIGIT.keys()].map((c) => String.fromCodePoint(c).replace(/[\\\]^-]/g, '\\$&')).join('')}])`; // a | only between digits: "555-0281 | 2 days" is a table
 const NUMBERISH = new RegExp(`(?<![\\p{L}\\p{N}])${UNIT}(?:[\\s.()\\/_-]{0,2}${UNIT}){5,}(?![\\p{L}\\p{N}])`, 'gu');
 export function digitFold(f) {
   const from = [], to = [];

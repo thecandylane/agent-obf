@@ -16,6 +16,7 @@ export function setNameLists(data) {
 
 const words = (s) => new Set(s.split(/\s+/).filter(Boolean));
 const HONORIFIC = words('mr mrs ms miss mx dr prof professor rev reverend fr father sr sister hon judge justice sen senator rep representative gov governor mayor capt captain lt sgt officer det detective atty attorney coach chief president ceo cfo coo cto director');
+const TITLE_ABBREV = /^(?:mr|mrs|ms|mx|dr|prof|rev|fr|sr|hon|sen|rep|gov|capt|lt|sgt|det|atty)$/;
 // First names that are also everyday words, months, days or places: never a person on their own
 const AMBIGUOUS = words(`will may june april august march mark bill grant rose hope faith joy dawn art max gene ray frank sue pat sandy rich
   guy earl lane chase page summer autumn winter sky royal king prince princess major general miles hunter price young ivory amber ruby
@@ -48,7 +49,7 @@ const PRODUCTS = words(`javascript typescript powerpoint onedrive sharepoint lin
 const CONNECT = words('& and of the for de du la le von van der den da di y');
 const JOB = /^(?:officer|analyst|manager|director|engineer|specialist|coordinator|administrator|assistant|associate|representative|supervisor|technician|architect|counsel)s?$/;
 // Capitalized words that start a place or a phrase, never a person's first word
-const NOT_FIRST = words(`new san los las north south east west united saint st fort port lake mount mt great the a an in on of for to dear hi hello
+const NOT_FIRST = words(`one two three four five six seven eight nine ten twenty thirty forty fifty sixty seventy eighty ninety hundred new san los las north south east west united saint st fort port lake mount mt great the a an in on of for to dear hi hello
   from by with at as if or and but our your my his her their this that these those all any each every no not please thank thanks
   january february march april may june july august september october november december monday tuesday wednesday thursday friday
   saturday sunday section table figure exhibit appendix chapter article schedule part item note page total annual quarterly
@@ -128,6 +129,8 @@ export function detectNames(f, on, spanOf) {
     // Dr. Jane Doe, Mr Smith
     if (HONORIFIC.has(lc.replace(/\.$/, '')) && isCap(t)) {
       let j = i + 1;
+      // the Office of the CFO. Steps 1 to 4
+      if (/^\./.test(f.folded.slice(toks[i].b - (/\.$/.test(t) ? 1 : 0))) && !TITLE_ABBREV.test(lc.replace(/\.$/, ''))) continue;
       while (j < toks.length && j - i <= 3 && joined(j - 1, j, /^\.?[ \t]+$/) && isCap(toks[j].t) && !NOT_FIRST.has(bare(toks[j].t))) j++;
       if (j > i + 1 && !JOB.test(bare(toks[j - 1].t))) push('PERSON', i + 1, j - 1, 'honorific'); // Chief Hopper, not Chief Financial Officer
       continue;

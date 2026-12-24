@@ -34,3 +34,25 @@ test('a job, a role, a size and the line after an IP address are not names or ad
   assert.match(scrub('IP address: 192.168.1.100\nAffected user\'s street address: 310 Marshall Lane').text, /\nAffected user's street address: \[ADDRESS_1\]$/);
   assert.equal(scrub('Our San Antonio office').text, 'Our San Antonio office');
 });
+
+test('a table keeps its cells: the | after a number is not a 1', () => {
+  const r = scrub('| a@egret.example, +1-404-555-0231 | 1 business day |\n| +1-404-555-0281 | 2 business days |');
+  assert.equal(r.text, '| [EMAIL_1], [PHONE_1] | 1 business day |\n| [PHONE_2] | 2 business days |');
+  assert.ok(!/4155550|23/.test(scrub('call 4l5-555-0|23 now').text), 'inside a number it still reads as a 1');
+});
+
+test('a value with a comma that a model found goes whole', () => {
+  const r = scrub('residing at 905 Smith Key, New Olivia, and QuickCash Ltd., a company', { found: [{ text: '905 Smith Key, New Olivia', type: 'ADDRESS', score: 0.9 }] });
+  assert.match(r.text, /^residing at \[ADDRESS_1\], and \[ORG_1\]\.?, a company$/);
+});
+
+test('one address or site written two ways is one placeholder', () => {
+  const r = scrub('The office is at 555 Eglinton Avenue West, Toronto, Ontario. Visit https://cocodrie-travel.com for tips.');
+  const q = scrub('Who works at 555 Eglinton Avenue West? What does cocodrie-travel.com provide?', { session: r.session });
+  assert.equal(q.text, 'Who works at [ADDRESS_1]? What does [URL_1] provide?');
+});
+
+test('labels, verbs, amounts and the end of a sentence are not names', () => {
+  assert.match(scrub('reach us at email max@egret.example', { found: [{ text: 'email', type: 'EMAIL', score: 0.9 }] }).text, /at email \[EMAIL_1\]/);
+  for (const t of ['Third parties handle customer data. Customer Rights.', 'a loan of Ten Million Dollars', 'Ask the Office of the CFO. Steps 1 to 4 follow.']) assert.equal(scrub(t).text, t);
+});

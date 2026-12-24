@@ -30,6 +30,8 @@ const ROLE = /^(?:C[A-Z]O|[A-Z]{0,2}VP|CPA|ESQ|PHD|MBA)$/;
 // Acronyms a model takes for a person's name (Pay by ACH), and a bare number (the 14 of "14 March"). Only these: any other short capitals may be a company's
 // (RJ for Raymond James), and a model's find is never dropped for being short.
 const NOT_NAME = new Set('ACH APR ATM EIN EOD ETA FAQ FYI IRS ITIN KPI LLC LLP NDA PDF PIN ROI SOW SSN USD VAT'.split(' '));
+// a label a model takes for the value: the word "email" in front of an address
+const labelAsValue = (x) => /^(?:e-?mail|phone|telephone|mobile|cell|fax|web ?site|url|address|account|card|routing|number|ssn|password|user ?name)s?(?: (?:address|number|id))?$/i.test(x.text.trim());
 const acronymAsName = (x) => typeOf(x.type) === 'PERSON' && (!/\p{L}/u.test(x.text) || NOT_NAME.has(x.text.trim()) || ROLE.test(x.text.trim()));
 // an unsure find worth a person's look: capitalized words that are not all headings and roles (Agreement, The Agent), or
 // one word in lower case that is no English word
@@ -58,6 +60,8 @@ const anyCase = (part, value) => !isOrdinaryWord(part) && wordCount(value) >= 2;
 function canonical(type, value) {
   if (type === 'ORG') return `w:${key(value.replace(/['’]s\b/gi, '').replace(LEGAL_FORM, ''))}`;
   if (type === 'SECRET') return `SECRET:${value.trim()}`; // case matters: two tokens that differ only in case are two secrets
+  const host = /^(?:https?:\/\/)?(?:www\.)?([^\/\s]+?)\/?$/i.exec(value.trim())?.[1];
+  if ((type === 'URL' || type === 'DOMAIN') && host) return `HOST:${host.toLowerCase()}`; // https://egret.example and egret.example
   if (type === 'EMAIL' || type === 'URL' || type === 'DOMAIN') return `${type}:${value.trim().toLowerCase()}`;
   if (NUMERIC.has(type)) return `#${key(value)}`; // the same number is one entity whatever it was taken for
   return `w:${key(value.replace(/['’]s\b/gi, ''))}`; // words: Teche Consulting, TECHE CONSULTING, teche-consulting and Teche Consulting's are one
@@ -120,13 +124,16 @@ function partOwners(items) {
  * same [PERSON_1] as "Dr. Maria Thibodeaux", and "Teche" the same [ORG_1] as "Teche Consulting Group" when no
  * other entity has the word.
  */
-function linkMentions(spans, text) {
+function linkMentions(spans, text, st, plain) {
   linkNicknames(spans, text);
+  linkAddresses(spans, text, st);
   const wordy = spans.filter((s) => WORDY.has(s.type)).map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) }));
   const owner = partOwners(wordy);
   // an initial says which first name: "B. Bodén" is not "Gunnar Bodén" (his brother, say), "G. Bodén" may be
   const initialOf = (x) => /^(?:\p{Lu}\p{Ll}{1,3}\.?\s+)?(\p{Lu})\.\s*\p{Lu}/u.exec(text.slice(x.start, x.end))?.[1].toLowerCase();
   for (const { s, parts } of wordy) {
+    // "Revenue Management" is not "Corporate Revenue Analytics" in a text about revenue
+    if (s.type === 'ORG' && parts.every((p) => plain(p, [0, 1], 'ORG'))) continue;
     const owners = new Set(parts.map((p) => owner.get(p)));
     if (parts.length && owners.size === 1) {
       const o = [...owners][0];
@@ -135,6 +142,18 @@ function linkMentions(spans, text) {
       if (o && o !== s) Object.assign(s, { entity: o.entity, type: o.type });
     }
   }
+}
+
+/** The start of one address given in full, here or earlier in the session, is that address: 555 Eglinton Avenue. */
+function linkAddresses(spans, text, st) {
+  const full = new Map(); // a start of an address → its entity, null when two have it
+  const wordsOf = (v) => v.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const add = (entity, v) => { const ws = wordsOf(v); if (/^\d/.test(ws[0] ?? '')) for (let n = 3; n < ws.length; n++) { const k = ws.slice(0, n).join(' '); full.set(k, full.has(k) && full.get(k) !== entity ? null : entity); } };
+  const here = spans.filter((s) => s.type === 'ADDRESS');
+  if (!here.length) return;
+  for (const e of st.ents.values()) if (e.type === 'ADDRESS') for (const v of e.values.keys()) add(e.key, v);
+  for (const s of here) add(s.entity, text.slice(s.start, s.end));
+  for (const s of here) s.entity = (!st.ents.has(s.entity) && full.get(wordsOf(text.slice(s.start, s.end)).join(' '))) || s.entity;
 }
 
 let NICK = null;
@@ -208,6 +227,9 @@ const plainWords = (text) => {
   const lower = new Set(text.match(/(?<![\p{L}\p{N}@._/-])\p{Ll}[\p{Ll}'’]{2,}(?![.-]?[\p{L}\p{N}@_/])/gu)); // not the cam of cam.dubois@
   return (p, parts, type) => parts.length > 1 && (lower.has(p) || lower.has(`${p}s`)) && isOrdinaryWord(p) && !(type === 'PERSON' && isNamePart(p));
 };
+
+// Rights, after Customer: one ordinary word that is nobody's name
+const plainAlone = (v) => { const w = v.trim().replace(/[.,;:]$/, '').toLowerCase(); return /^\p{L}+$/u.test(w) && isOrdinaryWord(w) && !isNamePart(w); };
 
 function aliasesOf(spans, text, plain) {
   const list = [];
@@ -470,7 +492,7 @@ export function scrub(text, opts = {}) {
   // where those letters read as digits; only number-shaped findings are taken from it
   const fd = digitFold(f);
   let spans = [
-    ...detectPatterns(f, on, span),
+    ...detectPatterns(f, on, span).filter((s) => !(s.type === 'PERSON' && plainAlone(text.slice(s.start, s.end)))),
     ...(fd.folded === f.folded ? [] : detectPatterns(fd, on, span).filter((s) => NUMERIC.has(s.type) || s.type === 'SECRET')),
     ...detectNames(f, on, span),
     ...detectHandles(f, on, span),
@@ -480,8 +502,8 @@ export function scrub(text, opts = {}) {
     ...(on.names ? termMatcher(transcriptSpeakers(text).map((word) => ({ word, type: 'PERSON', source: 'speaker', category: 'names' })), fold)(f, span) : []),
     // a session's earlier documents: the same person or company keeps the same placeholder in every file
     ...st.names(f, span),
-    ...termMatcher((opts.found ?? []).filter((x) => x?.text && !x.maybe && x.text.trim().length >= 2 && !acronymAsName(x) && !isRole(x.text))
-      .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model' })), fold)(f, span),
+    ...termMatcher((opts.found ?? []).filter((x) => x?.text && !x.maybe && x.text.trim().length >= 2 && !acronymAsName(x) && !labelAsValue(x) && !isRole(x.text))
+      .map((x) => ({ word: x.text.trim(), type: typeOf(x.type), source: 'model', category: 'model', anySep: /[^\p{L}\p{N}\s._'’&/-]/u.test(x.text.trim()) })), fold)(f, span), // anySep: "905 Smith Key, New Olivia" has a comma
     ...encodedSpans(text, opts),
     // escapes nested deeper than deepFold reads: not read, hidden
     ...f.deeper.map(([start, end]) => ({ start, end, type: 'SECRET', category: 'secrets', source: 'encoded' })),
@@ -505,7 +527,7 @@ export function scrub(text, opts = {}) {
   }
   for (const s of widen(spans, text)) if (s.code && WORDY.has(s.type)) { s.type = 'ID'; s.entity = canonical('ID', text.slice(s.start, s.end)); }
   spans = merge(spans);
-  linkMentions(spans, text);
+  linkMentions(spans, text, st, plain);
   spans = spans.filter((s) => !keep.has(s.entity) && !keep.has(text.slice(s.start, s.end)));
 
   // spans only (a check that reads where values are and keeps nothing): the session is left as it was

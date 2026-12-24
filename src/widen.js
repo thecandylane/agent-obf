@@ -16,6 +16,8 @@ const TOKEN = /[\p{L}\p{N}_-]/u;
 
 function addressEnd(text, start, end) {
   if (!/\p{N}/u.test(text.slice(start, end))) return end;
+  // 555 Eglinton Avenue West
+  end += /^[ \t]+(?:North|South|East|West|(?:North|South)(?:east|west))(?![\p{L}\p{N}]|[ \t]+(?:Carolina|Dakota|Virginia))/u.exec(text.slice(end, end + 24))?.[0].length ?? 0;
   let at = end, sure = end, town = -1, coded = false;
   for (let i = 0; i < 6; i++) {
     PART.lastIndex = at;
