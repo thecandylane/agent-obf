@@ -287,14 +287,16 @@ function aliasesOf(spans, text, plain) {
 const findWords = (f, list, opts) => words(list, opts).find(f);
 /** The same, less the plain words of a name that stand alone: no other word of it, or of another name, right before or after. */
 function findAliases(f, list, spans) {
-  const alone = new Set(list.filter((x) => x.plain).map((x) => `${x.entity}\n${x.word}`));
-  for (const x of list) if (!x.plain) alone.delete(`${x.entity}\n${x.word}`); // the whole of another form of the name
+  // word → its entities, not one joined key: an entity can be a whole long value (see words() above)
+  const alone = new Map();
+  for (const x of list) if (x.plain) { if (!alone.has(x.word)) alone.set(x.word, new Set()); alone.get(x.word).add(x.entity); }
+  for (const x of list) if (!x.plain) alone.get(x.word)?.delete(x.entity); // the whole of another form of the name
   const hits = findWords(f, list).sort((a, b) => a.start - b.start);
   const names = spans.filter((s) => s.type === 'ORG' || s.type === 'PERSON');
   const starts = new Set(names.map((s) => s.start)), ends = new Set(names.map((s) => s.end));
   const beside = (h) => ends.has(h.start - 1) && f.text[h.start - 1] === ' ' || starts.has(h.end + 1) && f.text[h.end] === ' ';
   const near = (a, b) => a && b && a.entity === b.entity && a.word !== b.word && /^[ \t]*(?:[&,–-]|and)?[ \t]*$/.test(f.text.slice(a.end, b.start));
-  return hits.filter((h, i) => !alone.has(`${h.entity}\n${h.word}`) || near(hits[i - 1], h) || near(h, hits[i + 1]) || beside(h));
+  return hits.filter((h, i) => !alone.get(h.word)?.has(h.entity) || near(hits[i - 1], h) || near(h, hits[i + 1]) || beside(h));
 }
 // the same as a matcher that can grow: add(more) puts more words in, find(f) finds every word added so far
 function words(list, opts) {
