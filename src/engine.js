@@ -67,6 +67,16 @@ function canonical(type, value) {
   return `w:${key(value.replace(/['’]s\b/gi, ''))}`; // words: Teche Consulting, TECHE CONSULTING, teche-consulting and Teche Consulting's are one
 }
 
+/** Every canonical key a value may have, whatever it is taken for: how "Heartland Freight = KEEP" finds its entity. */
+export const keepKeys = (v) => new Set(['ORG', 'PERSON', 'URL', 'EMAIL', 'DOMAIN', 'ACCOUNT', 'SECRET'].map((t) => canonical(t, v)));
+
+/**
+ * What to write in a word list ("... = KEEP") so that an entity (of result.entities) is left in: its fullest value that
+ * stands for it by itself. Null when none does ("Maria", of a Maria Thibodeaux: another Maria would be left in too).
+ */
+export const keepWord = (e) => e.values.map((v) => v.replace(/['’]s$/, '').replace(/(?<=\w{2})\.$/, '').trim())
+  .filter((v) => keepKeys(v).has(e.key)).sort((a, b) => b.length - a.length)[0] ?? null;
+
 /** Overlapping or touching spans become one, named after the stronger type. */
 function merge(spans) {
   const sorted = spans.filter((s) => s.end > s.start).sort((a, b) => a.start - b.start || b.end - a.end);
@@ -371,13 +381,15 @@ function sessionParts(f, st, plain) {
   return out;
 }
 // what the leak gate looks for: every value but those kept, its name parts and forms, and its digits
-function gateOf(st, keep, keepRef) {
-  if (st.gate && st.gate.keepRef === keepRef) return st.gate;
-  const g = st.gate = { keepRef, keep, words: words([], { anySep: true }), byDigits: new Map(), lengths: [], ids: new Set() };
+function gateOf(st, keep) {
+  const kept = JSON.stringify([...keep]);
+  if (st.gate?.kept === kept) return st.gate;
+  const g = st.gate = { kept, keep: new Set(keep), words: words([], { anySep: true }), byDigits: new Map(), lengths: [], ids: new Set() };
   for (const e of st.ents.values()) { g.ids.add(e.id); for (const v of e.values.keys()) gateAdd(g, e, v); }
   return g;
 }
 function gateAdd(g, e, v) {
+  if (g.keep.has(e.key)) return; // left in from now on, whatever an earlier text of the session hid
   if (!g.keep.has(v) && ABBREV.test(v)) g.words.add([{ word: shapeOf(v), type: e.type, entity: e.key, shape: true }]);
   else if (!g.keep.has(v)) {
     // a word only counts where it is written capitalized, unless the user listed it or it is a username. A value of
@@ -414,7 +426,8 @@ const snapshot = (st, at) => {
 /**
  * Scrub a text. Options:
  *   categories: { names: true, dates: false, ... } over CATEGORIES' defaults
- *   terms: the user's own words, as text (one a line, "= TYPE" optional) or [{ word, type }]
+ *   terms: the user's own words, as text (one a line, "= TYPE" optional) or [{ word, type }]. The type KEEP leaves a
+ *     word in, wherever it is found, unless another of the words hides it
  *   found: more values to replace, [{ text, type }] (a local model's findings, llm.js); one marked `maybe` is not
  *     replaced, only listed in `residual` when it is still in the result
  *   keep: canonical keys or exact values the user chose to leave in
@@ -422,7 +435,7 @@ const snapshot = (st, at) => {
  *   spansOnly: only find the values; returns { spans } and leaves the session as it was
  *   strict: also hide every word that may be a name and is not an ordinary English word (names.js detectStrict):
  *     close to every name, at the cost of hiding more words that are not names
- * Returns { text, spans, entities, key, gate, residual, counts, session }.
+ * Returns { text, spans, entities, key, gate, residual, left, counts, session }.
  */
 // Encoded text a model can read back: HTML entities, percent-encoding, \u escapes and base64. Each run is decoded and
 // checked like any text; if the decoded form holds a value, the whole encoded run is replaced.
@@ -490,7 +503,8 @@ export function scrub(text, opts = {}) {
   const on = Object.fromEntries(Object.entries(CATEGORIES).map(([k, v]) => [k, opts.categories?.[k] ?? v.on]));
   const keep = new Set(opts.keep ?? []);
   const st = stateOf(opts.session);
-  const terms = Array.isArray(opts.terms) ? opts.terms : parseTermList(opts.terms);
+  const listed = Array.isArray(opts.terms) ? opts.terms : parseTermList(opts.terms);
+  const terms = listed.filter((t) => t.type !== 'KEEP');
   const f = deepFold(text, { markup: true });
 
   // numbers written with letters drawn like digits (ЗЗ7-555-0142, l23-45-6789): the number rules run again on a copy
@@ -533,7 +547,13 @@ export function scrub(text, opts = {}) {
   for (const s of widen(spans, text)) if (s.code && WORDY.has(s.type)) { s.type = 'ID'; s.entity = canonical('ID', text.slice(s.start, s.end)); }
   spans = merge(spans);
   linkMentions(spans, text, st, plain);
-  spans = spans.filter((s) => !keep.has(s.entity) && !keep.has(text.slice(s.start, s.end)));
+  // the list's KEEP words, but for a value that another word of the list hides
+  if (terms.length < listed.length) {
+    const hide = new Set([...terms.flatMap((t) => [...keepKeys(t.word)]), ...spans.filter((s) => s.sources.has('term')).map((s) => s.entity)]);
+    for (const t of listed) if (t.type === 'KEEP') for (const k of keepKeys(t.word)) if (!hide.has(k)) keep.add(k);
+  }
+  const left = new Set();
+  spans = spans.filter((s) => { const t = text.slice(s.start, s.end), stays = keep.has(s.entity) || keep.has(t); if (stays) left.add(t); return !stays; });
 
   // spans only (a check that reads where values are and keeps nothing): the session is left as it was
   if (opts.spansOnly) {
@@ -560,7 +580,7 @@ export function scrub(text, opts = {}) {
 
   // the leak gate: look for every value again in the output, through the same folding, and replace what survived
   const gate = [];
-  const g = gateOf(st, keep, opts.keep);
+  const g = gateOf(st, keep);
   for (let round = 0; round < 3; round++) {
     const fixed = leakPass(out, st, g, aliases);
     if (!fixed.hits.length) break;
@@ -569,19 +589,20 @@ export function scrub(text, opts = {}) {
   }
 
   // what still looks identifying in the result, for the person to look at (it may be something they chose to keep)
+  const kept = (type, t) => keep.has(t) || keep.has(canonical(typeOf(type), t));
   const blank = out.replace(PLACEHOLDER, (m) => ' '.repeat(m.length));
   const fb = fold(blank, { markup: true });
   const residual = merge([...detectPatterns(fb, on, span), ...detectNames(fb, on, span)])
     .map((s) => ({ type: s.type, text: blank.slice(s.start, s.end) }))
-    .filter((r) => r.text.trim() && !keep.has(r.text));
+    .filter((r) => r.text.trim() && !kept(r.type, r.text));
   // and what a model took for a name without being sure
-  const listed = new Set(residual.map((r) => r.text.toLowerCase()));
+  const named = new Set(residual.map((r) => r.text.toLowerCase()));
   for (const x of opts.found ?? []) {
     if (!x?.maybe) continue;
     // whole, or the part of it that is still there ("737 Supply Chain, [ORG_1]")
     for (const t of blank.includes(x.text.trim()) ? [x.text.trim()] : x.text.split(/\s*[,;:()\u2013\u2014]\s*/)) {
-      if (!mayBeName(x.type, t) || listed.has(t.toLowerCase()) || keep.has(t) || !blank.includes(t)) continue;
-      listed.add(t.toLowerCase());
+      if (!mayBeName(x.type, t) || named.has(t.toLowerCase()) || kept(x.type, t) || !blank.includes(t)) continue;
+      named.add(t.toLowerCase());
       residual.push({ type: typeOf(x.type), text: t });
     }
   }
@@ -606,6 +627,7 @@ export function scrub(text, opts = {}) {
     },
     gate,
     residual,
+    left: [...left], // values found and left in because `keep` or a KEEP word says so
     counts,
     // pass this back as opts.session for the next document of the same session
     session,
@@ -626,7 +648,7 @@ function leakPass(out, st, g, aliases) {
   const f = deepFold(out, { markup: true });
   let hits = g.words.find(f, (h) => st.ents.get(h.entity)?.plain.has(h.word));
   // an alias whose word is already a value's is that value's, as one list of words would have it
-  const more = aliases.filter((a) => !a.plain && st.ents.has(a.entity) && !g.words.has(a.word));
+  const more = aliases.filter((a) => !a.plain && !g.keep.has(a.entity) && st.ents.has(a.entity) && !g.words.has(a.word));
   if (more.length) hits = hits.concat(findWords(f, more, { anySep: true }));
   // numbers: the same digits with any spacing or punctuation between them. One scan of the text's digit runs, then
   // a substring search per value in each run, so the work stays linear in the text (a regex per value was not).

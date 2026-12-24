@@ -1,7 +1,7 @@
 // What must never get through, and what must never be taken. Every value here is made up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scrub, restore, fold } from '../src/node.js';
+import { scrub, restore, fold, keepWord } from '../src/node.js';
 
 const MEMO = `MEMO — Teche Consulting Group (TCG)
 Prepared by: Dr. Maria Thibodeaux
@@ -107,6 +107,21 @@ test('JSON keys and XML tags name their values', () => {
 test('the leak gate: no value of any entity survives anywhere in the output', () => {
   const r = scrub(MEMO + '\nP.S. thibodeaux and JOHN SMITH and 1234-5678-90 too.', { terms: 'Egret = ORG' });
   for (const e of r.entities) for (const v of e.values) assert.equal(survives(r.text, v) && v.length > 3, false, `${e.id} ${v}\n${r.text}`);
+});
+
+test('a word list line "= KEEP" leaves a value in, unless another line hides it', () => {
+  const text = 'Heartland Freight Inc. wrote to Maria Thibodeaux. Maria said Heartland is late. Mail maria@heartlandfreight.example.';
+  const first = scrub(text), r = scrub(text, { terms: 'Heartland Freight = KEEP' });
+  assert.equal(r.text, 'Heartland Freight Inc. wrote to [PERSON_1]. [PERSON_1] said Heartland is late. Mail [EMAIL_1].');
+  assert.deepEqual(r.left, ['Heartland Freight Inc', 'Heartland']);
+  assert.deepEqual(r.residual, []);
+  // hidden earlier in the session, left in from now on: the leak gate leaves it too
+  for (const o of [{ terms: 'Heartland Freight = KEEP' }, { keep: [first.entities[0].key] }]) assert.match(scrub(text, { ...o, session: first.session }).text, /^Heartland Freight Inc\. .* Heartland is late/);
+  assert.match(scrub(text, { session: first.session }).text, /^\[ORG_1\]/, 'and hidden again without it');
+  for (const firm of ['Heartland Freight = ORG', 'heartland = ORG']) assert.doesNotMatch(scrub(text, { terms: `Heartland Freight = KEEP\n${firm}` }).text, /heartland/i, firm);
+  // what to save for an entity: its full name, never a part another person may share
+  assert.deepEqual(first.entities.map(keepWord), ['Heartland Freight Inc', 'Maria Thibodeaux', 'maria@heartlandfreight.example']);
+  assert.equal(keepWord({ key: 'w:mariathibodeaux', values: ['Maria'] }), null);
 });
 
 test('keep: a value the user chose to leave in stays, and nothing else does', () => {

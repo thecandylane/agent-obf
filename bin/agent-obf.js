@@ -330,7 +330,7 @@ if (reviewing) {
     const [c, ...a] = process.platform === 'darwin' ? ['open', lead] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', lead] : ['xdg-open', lead];
     spawn(c, a, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
   }
-  process.stderr.write([...notes.map((n) => `note: ${n}`), `reviewing ${basename(src)} at ${url}`, `words you hide are saved in ${termsFile}`,
+  process.stderr.write([...notes.map((n) => `note: ${n}`), `reviewing ${basename(src)} at ${url}`, `words you hide or leave in are saved in ${termsFile}`,
     `the key is written to ${keyFile} when you copy or download`, 'press Ctrl-C here when you are done'].join('\n') + '\n');
   await new Promise(() => {}); // the server runs until then
 }
@@ -340,6 +340,7 @@ const summary = Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()
 const lines = [`replaced: ${summary}`];
 if (r.gate.length) lines.push(`the leak check found ${r.gate.length} more mention(s) and replaced them`);
 if (r.residual.length) lines.push(`still looks identifying (left in; check it): ${r.residual.slice(0, 25).map((x) => JSON.stringify(x.text)).join(', ')}${r.residual.length > 25 ? ` and ${r.residual.length - 25} more` : ''}`);
+if (r.left.length) lines.push(`left in, as you chose (--keep, or "= KEEP" in ${termsFile}): ${r.left.slice(0, 25).map((x) => JSON.stringify(x)).join(', ')}${r.left.length > 25 ? ` and ${r.left.length - 25} more` : ''}`);
 for (const n of notes) lines.push(`note: ${n}`);
 
 if (opts.redact) {

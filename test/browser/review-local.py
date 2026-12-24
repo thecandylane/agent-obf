@@ -57,10 +57,18 @@ try:
         until(pg, lambda: 'northwynd = ORG' in words(), 'the second word was not saved')
         pg.locator('#check li').filter(has=pg.locator('.orig', has_text='Group Seven')).get_by_role('button', name='Leave it in').click()
         assert pg.locator('#check .orig').all_inner_texts() == ['Fresh Clean'] and 'Group Seven' in pg.locator('#doc').inner_text()
+        until(pg, lambda: words().endswith('Group Seven = KEEP\n'), 'the word left in was not saved')
         # taken back: out of the list again, and up for checking again
         pg.locator('#words li', has_text='northwynd').get_by_role('button', name='Remove').click()
-        until(pg, lambda: words() == 'Teche Consulting = ORG\nSimple Truth = ORG\n', 'the word stayed in the list')
+        until(pg, lambda: words() == 'Teche Consulting = ORG\nSimple Truth = ORG\nGroup Seven = KEEP\n', 'the word stayed in the list')
         assert 'northwynd' in pg.locator('#check').inner_text()
+        # a value the rules hid: unticked, it is left in and remembered; ticked again, its line goes
+        egret = lambda: pg.locator('#hidden li', has_text='Egret Energy').locator('input')
+        egret().uncheck(); until(pg, lambda: 'Egret Energy LLC = KEEP' in words(), 'the unhidden value was not saved')
+        assert 'Egret Energy LLC' in pg.locator('#doc').inner_text() and 'sent as written' in pg.locator('#hidden').inner_text()
+        pg.locator('#doc .kept', has_text='Egret Energy LLC').click(); until(pg, lambda: 'Egret' not in words(), 'the line stayed after hiding again')
+        assert 'Egret' not in pg.locator('#doc').inner_text()
+        egret().uncheck(); until(pg, lambda: 'Egret Energy LLC = KEEP' in words(), 'not saved the second time')
         print('list file:', words().split('\n')[:-1], '|', pg.locator('#words-note').inner_text()[:80])
         pg.locator('#copy').click(); until(pg, lambda: os.path.exists(home + '/key.json'), 'no key was written')
         sent = pg.evaluate('navigator.clipboard.readText()'); key = json.load(open(home + '/key.json'))
@@ -75,7 +83,19 @@ try:
         # the next document of this client: the word is hidden from the start
         proc.kill(); proc, url = start(); pg.goto(url); pg.wait_for_selector('#check li')
         assert 'Simple Truth' not in pg.locator('#doc').inner_text() and 'Simple Truth' not in pg.locator('#check').inner_text()
-        print('next document: Simple Truth hidden already')
+        # and what was left in stays in, in sight, and can be hidden again
+        assert 'Egret Energy LLC' in pg.locator('#doc').inner_text() and pg.locator('#check .orig').all_inner_texts() == ['Fresh Clean', 'northwynd'], pg.locator('#check').inner_text()
+        note = pg.locator('#words-note').inner_text(); assert 'Left in by kroger.txt: Egret Energy LLC, Group Seven.' in note, note
+        pg.locator('#words li', has_text='Group Seven').get_by_role('button', name='Undo').click()
+        until(pg, lambda: 'Group Seven' not in words(), 'the line stayed after undo')
+        assert 'Group Seven' in pg.locator('#check').inner_text()
+        pg.locator('#hidden li', has_text='Egret Energy').locator('input').check()
+        until(pg, lambda: words() == 'Teche Consulting = ORG\nSimple Truth = ORG\n', 'the line stayed after hiding again')
+        # a word of the list itself: left in here, and the list keeps hiding it
+        pg.locator('#hidden li', has_text='Simple Truth').locator('input').uncheck()
+        assert 'here only' in pg.locator('#hidden li', has_text='Simple Truth').inner_text(); pg.wait_for_timeout(200)
+        assert 'Simple Truth' in pg.locator('#doc').inner_text() and words() == 'Teche Consulting = ORG\nSimple Truth = ORG\n', words()
+        print('next document: Simple Truth hidden already, what was left in stays in and can be hidden again')
         pg.set_viewport_size({'width': 400, 'height': 900}); assert not pg.evaluate('document.documentElement.scrollWidth > innerWidth')
         b.close()
 finally: proc.kill()

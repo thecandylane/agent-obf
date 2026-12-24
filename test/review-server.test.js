@@ -16,7 +16,7 @@ const ask = (url, { method = 'GET', headers = {}, body } = {}) => new Promise((o
 
 test('only this address with its token is answered, and only from its own page', async (t) => {
   const saved = [], keys = [];
-  const { url, close } = await serveReview({ doc: { name: 'memo.txt', text: 'Simple Truth', found: [], terms: [] }, saveWords: (w) => { saved.push(w); return []; }, saveKey: (k) => keys.push(k) });
+  const { url, close } = await serveReview({ doc: { name: 'memo.txt', text: 'Simple Truth', found: [], terms: [] }, saveWords: (...w) => { saved.push(w); return []; }, saveKey: (k) => keys.push(k) });
   t.after(close);
   const u = new URL(url);
   assert.equal(u.hostname, '127.0.0.1');
@@ -34,10 +34,10 @@ test('only this address with its token is answered, and only from its own page',
   for (const p of ['src/../package.json', 'src/%2e%2e/package.json', 'package.json', 'file', 'src/detect/registry.js']) assert.equal((await ask(url + p)).status, 404, p);
   // saving
   const put = (path, body, headers = {}) => ask(url + path, { method: 'PUT', body: typeof body === 'string' ? body : JSON.stringify(body), headers });
-  assert.equal((await put('words', [], { origin: 'https://evil.example' })).status, 403);
-  assert.equal((await put('words', [{ word: 'Simple Truth', type: 'ORG', more: 1 }], { origin: u.origin })).status, 200);
-  assert.deepEqual(saved, [[{ word: 'Simple Truth', type: 'ORG' }]]);
-  for (const bad of ['{', { a: 1 }, [{ word: 'a\nb = ORG', type: 'ORG' }], [{ word: 'ab', type: 'ORG\nx' }], [null]]) assert.equal((await put('words', bad)).status, 400);
+  assert.equal((await put('words', { words: [] }, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await put('words', { words: [{ word: 'Simple Truth', type: 'ORG', more: 1 }], gone: ['Group Seven'] }, { origin: u.origin })).status, 200);
+  assert.deepEqual(saved, [[[{ word: 'Simple Truth', type: 'ORG' }], ['Group Seven']]]);
+  for (const bad of ['{', [], { a: 1 }, { words: [{ word: 'a\nb = ORG', type: 'ORG' }] }, { words: [{ word: 'ab', type: 'ORG\nx' }] }, { words: [null] }, { words: [], gone: ['a\nb'] }]) assert.equal((await put('words', bad)).status, 400);
   assert.equal((await put('key', { version: 1, map: { ORG_1: 'Simple Truth' } })).status, 200);
   for (const bad of [{}, { map: { '../x': 'a' } }, { map: { ORG_1: 2 } }, { map: ['a'] }]) assert.equal((await put('key', bad)).status, 400);
   assert.deepEqual(keys, [{ version: 1, map: { ORG_1: 'Simple Truth' } }]);
@@ -64,6 +64,20 @@ test('words join the list, come out again, and leave everyone else\'s lines alon
   assert.equal(readFileSync(fresh, 'utf8'), 'Simple Truth = ORG\n');
   assert.equal(statSync(fresh).mode & 0o777, 0o600);
   s([]); assert.equal(readFileSync(fresh, 'utf8'), '');
+});
+
+test('a word left in is remembered, and hiding it again takes its line out', () => {
+  const file = join(dir, 'left.txt'), now = () => readFileSync(file, 'utf8');
+  writeFileSync(file, '# Kroger\nGroup Seven = KEEP\nTeche Consulting = ORG\n');
+  const save = wordSaver(file);
+  save([{ word: 'Simple Truth', type: 'KEEP' }]);
+  assert.equal(now(), '# Kroger\nGroup Seven = KEEP\nTeche Consulting = ORG\nSimple Truth = KEEP\n');
+  save([], ['Group Seven']);
+  assert.equal(now(), '# Kroger\nTeche Consulting = ORG\n');
+  save([]); // left in after all: its own line, where it was
+  assert.equal(now(), '# Kroger\nGroup Seven = KEEP\nTeche Consulting = ORG\n');
+  save([{ word: 'group seven', type: 'ORG' }]); // hidden now: the line that left it in goes
+  assert.equal(now(), '# Kroger\nTeche Consulting = ORG\ngroup seven = ORG\n');
 });
 
 test('review refuses stdin and a key already there', () => {

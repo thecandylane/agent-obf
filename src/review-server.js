@@ -33,26 +33,36 @@ function pageFiles() {
 }
 
 /**
- * Keeps the words added in one review in a word list file: save(words) makes the file hold what it held before, plus
- * exactly these, so taking a word back takes its line out. Lines someone else adds meanwhile stay. Returns the words
- * that a line of the list cannot hold ("Group #4": a # starts a comment); they are hidden in this document only.
+ * Keeps the words of one review in a word list file: save(words, gone) makes the file hold what it held before, plus
+ * exactly these, so taking a word back takes its line out. `gone`: words an earlier review left in ("= KEEP") and this
+ * one does not; their lines go, and come back when they are no longer among `gone`. A word hidden now takes its KEEP
+ * line out too. Lines someone else adds meanwhile stay. Returns the words that a line of the list cannot hold
+ * ("Group #4": a # starts a comment); they count in this document only.
  */
 export function wordSaver(file) {
-  let mine = [];
-  return (words) => {
+  let mine = [], taken = [];
+  const one = (l) => { const p = parseTermList(l); return p.length === 1 ? { word: p[0].word.toLowerCase(), type: p[0].type } : null; };
+  return (words, gone = []) => {
     const line = (w) => `${w.word} = ${w.type}`;
     const fits = (w) => { const p = parseTermList(line(w)); return p.length === 1 && p[0].word === w.word && p[0].type === w.type; };
     const target = existsSync(file) ? realpathSync(file) : file; // a linked list stays a link
     const text = existsSync(target) ? readFileSync(target, 'utf8') : '';
     const lines = text ? text.replace(/\n$/, '').split('\n') : [];
     for (const l of mine) { const i = lines.lastIndexOf(l); if (i >= 0) lines.splice(i, 1); }
+    for (const t of taken.reverse()) lines.splice(Math.min(t.at, lines.length), 0, t.line);
+    taken = [];
+    const out = new Set([...gone, ...words.filter((w) => w.type !== 'KEEP').map((w) => w.word)].map((w) => w.toLowerCase()));
+    for (let i = 0; i < lines.length;) {
+      const l = one(lines[i]);
+      if (l?.type === 'KEEP' && out.has(l.word)) taken.push({ at: i, line: lines.splice(i, 1)[0] }); else i++;
+    }
     const have = new Set(parseTermList(lines.join('\n')).map((t) => t.word.toLowerCase()));
     const add = [];
     for (const w of words) if (fits(w) && !have.has(w.word.toLowerCase())) { have.add(w.word.toLowerCase()); add.push(line(w)); }
-    if (add.length || mine.length) {
+    const now = [...lines, ...add].map((l) => `${l}\n`).join('');
+    if (now !== text && (text || now)) {
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-      const all = [...lines, ...add];
-      writeNew(target, all.length ? `${all.join('\n')}\n` : '', existsSync(target) ? statSync(target).mode & 0o777 : 0o600);
+      writeNew(target, now, existsSync(target) ? statSync(target).mode & 0o777 : 0o600);
     }
     mine = add;
     return words.filter((w) => !fits(w)).map((w) => w.word);
@@ -89,8 +99,10 @@ export async function serveReview({ doc, bytes = null, saveWords, saveKey }) {
       for await (const c of req) { size += c.length; if (size > MAX_BODY) return json(413, { error: 'too large' }); chunks.push(c); }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if (path === 'words') {
-        const ok = Array.isArray(body) && body.every((w) => typeof w?.word === 'string' && w.word.length <= 200 && !/[\r\n]/.test(w.word) && /^[A-Z_]{2,20}$/.test(w.type));
-        return ok ? json(200, { notSaved: saveWords(body.map(({ word, type }) => ({ word, type }))) }) : json(400, { error: 'not a word list' });
+        const { words, gone = [] } = body ?? {};
+        const word = (w) => typeof w === 'string' && w.length <= 200 && !/[\r\n]/.test(w);
+        const ok = Array.isArray(words) && Array.isArray(gone) && gone.every(word) && words.every((w) => word(w?.word) && /^[A-Z_]{2,20}$/.test(w.type));
+        return ok ? json(200, { notSaved: saveWords(words.map(({ word: w, type }) => ({ word: w, type })), gone) }) : json(400, { error: 'not a word list' });
       }
       const map = body?.map;
       if (!map || typeof map !== 'object' || Array.isArray(map) || !Object.entries(map).every(([k, v]) => /^[A-Z_]+_\d+$/.test(k) && typeof v === 'string')) return json(400, { error: 'not a key' });
