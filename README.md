@@ -105,6 +105,20 @@ node eval/answers/run.mjs --run       # ask again, with your own accounts
 
 [How it was done, and the two rounds before it](#the-answer-test-in-full).
 
+## Install
+
+It needs Node 20 or later, and `pdftotext` (poppler) to read PDFs. It is not on npm yet, so install it from this repo:
+
+```sh
+git clone https://github.com/thecandylane/agent-obf.git && cd agent-obf
+npm ci && npm link                      # puts `agent-obf` on your PATH
+agent-obf models pull gliner-pii        # 197 MB, once
+agent-obf models pull privacy-filter    # 917 MB, once
+```
+
+The two models are optional, but the best numbers on this page need both. `agent-obf review` uses the models you have
+pulled; `scrub` and `check` use the rules alone unless you add `--detectors gliner-pii,privacy-filter`.
+
 ## Use it
 
 ```sh
@@ -130,8 +144,6 @@ the same copy.
   check ("still looks identifying"). `agent-obf review` lets you hide them with a click.
 - **Categories:** `--on dates`, `--off ids` and so on; `agent-obf --help` lists them. Dates and ages are off by
   default, because the analysis usually needs them.
-- **In a browser:** [schliewesystems.com/obfuscate](https://schliewesystems.com/obfuscate) runs the same engine
-  under a security policy that blocks every request except one to your own Ollama.
 
 As a library:
 
