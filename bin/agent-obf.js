@@ -10,7 +10,7 @@ import { scrub, restore, placeholders, parseTermList, CATEGORIES } from '../src/
 import { extract, decodeText } from '../src/docs.js';
 import { findWithModel } from '../src/llm.js';
 import { MODELS, modelsDir, pullModel, verifyModel, hasModel } from '../src/detect/models.js';
-import { writeNew } from '../src/guard.js';
+import { writeNew, realPath } from '../src/guard.js';
 
 const HELP = `agent-obf: replace what identifies people and organizations with placeholders, locally.
 
@@ -299,15 +299,14 @@ if (cmd === 'scrub-dir') {
   if (!src0 || !opts.out) die('scrub-dir <folder> --out <folder>');
   // the same folder would overwrite the originals: compared with links resolved (an --out not made yet, through its
   // nearest folder that exists), and neither may hold the other
-  const realOf = (p) => { try { return realpathSync(p); } catch { const up = dirname(p); return up === p ? p : join(realOf(up), basename(p)); } };
   const within = (a, b) => { const r = relative(b, a); return r !== '..' && !r.startsWith('..' + sep) && !isAbsolute(r); };
-  const [realSrc, realOut] = [realOf(resolve(src0)), realOf(resolve(opts.out))];
+  const [realSrc, realOut] = [realPath(resolve(src0)), realPath(resolve(opts.out))];
   if (within(realOut, realSrc) || within(realSrc, realOut)) die('--out must be outside the folder being scrubbed, and must not hold it');
   if (!existsSync(src0)) die(`no such folder: ${src0}`);
   if (!statSync(src0).isDirectory()) die(`${src0} is a file (agent-obf scrub)`);
   const keyFile = opts.key ?? `${resolve(opts.out)}.key.json`;
   keyFree(keyFile);
-  const over = [], docs = [];
+  const over = [], docs = [], notes = [];
   const files = walk(src0, over, /^(?:\.git|node_modules|\.venv)$/);
   if (detectors.length) process.stderr.write(`reading ${files.length} file(s) with ${detectors.join(' and ')}…\n`);
   const models = detectors.length ? await (await import('../src/detect/pool.js')).createPool(detectors).catch((e) => die(e.message)) : null;
@@ -323,6 +322,7 @@ if (cmd === 'scrub-dir') {
     for (const p of parts.flat()) last = scrub(p, { ...asked, session: last?.session });
     last = scrub(ex.text, { ...asked, found, session: last.session });
     docs.push({ f, parts, found, text: ex.text, docx: ex.kind === 'docx' });
+    for (const n of ex.notes ?? []) notes.push(`note: ${relative(src0, f)}: ${n}\n`);
   }
   await models?.close();
   if (!last) die(`no readable files\n${passedOver(over)}`);
@@ -333,26 +333,32 @@ if (cmd === 'scrub-dir') {
   });
   let pairs = null, map = null;
   if (opts.surrogates) ({ pairs, map } = (await import('../src/surrogate.js')).surrogates({ ...last, text: '' }, { seed: resolve(src0) }));
-  const corpus = [], names = {};
+  const copies = [], names = {}, taken = new Set();
   const stand = (t) => (map ? t.replace(/\[([A-Z][A-Z_]*?_\d+)\]/g, (m, id) => map[id] ?? m) : t);
   for (const { f, names: parts, r, docx } of done) {
     const text = stand(r.text), ext = docx && !map ? '' : '.txt';
     // two clients' files can come to the same name once theirs are hidden; a value may hold a "/", a name may not
     const plain = join(...parts.map((p) => stand(p).replace(/[\\/]/g, '-')));
     let rel = plain + ext;
-    for (let n = 2; Object.hasOwn(names, rel); n++) rel = `${plain.replace(/(\.[^./]+)?$/, (e) => ` (${n})${e}`)}${ext}`;
-    names[rel] = relative(src0, f);
+    // "Memo" and "MEMO" are one file on a Mac or Windows disk
+    const flat = (s) => s.normalize('NFC').toLowerCase();
+    for (let n = 2; taken.has(flat(rel)); n++) rel = `${plain.replace(/(\.[^./]+)?$/, (e) => ` (${n})${e}`)}${ext}`;
     const dest = join(opts.out, rel);
     // a folder inside --out that is a link would carry the copy out of it; a link at the copy's name is replaced
-    if (!within(realOf(dirname(resolve(dest))), realOut)) die(`${rel} would be written through a link out of --out; stopped there`);
-    mkdirSync(dirname(dest), { recursive: true });
-    writeNew(dest, docx && !map ? await (await import('../src/docx-write.js')).scrubDocx(readFileSync(f), r) : text, 0o666);
-    if (opts.jsonl) corpus.push(JSON.stringify({ file: rel, text }));
+    if (!within(realPath(dirname(resolve(dest))), realOut)) die(`${rel} would be written through a link out of --out, so nothing was written`);
+    let data = text;
+    if (docx && !map) try { data = await (await import('../src/docx-write.js')).scrubDocx(readFileSync(f), r); } catch (e) { over.push([`no copy was made: ${e.message}`, f]); continue; }
+    taken.add(flat(rel));
+    names[rel] = relative(src0, f);
+    copies.push({ rel, dest, data, text });
   }
-  if (opts.jsonl) writeFileSync(opts.jsonl, corpus.join('\n') + '\n');
-  // which copy came from which file is in the key too: the copies' names are scrubbed
+  if (!copies.length) die(`no copy was made\n${passedOver(over)}`);
+  // the key first: a copy without it could not be restored. Which copy came from which file is in it too: the copies'
+  // names are scrubbed
   writeKey(keyFile, JSON.stringify({ ...last.key, ...(pairs ? { surrogates: pairs } : {}), files: names }, null, 1) + '\n');
-  process.stderr.write(`scrubbed ${done.length} file(s) into ${opts.out}; ${Object.keys(last.key.map).length} value(s) across them\nkey: ${keyFile} (outside the output folder; keep it, never send it)\n${passedOver(over)}`);
+  for (const { dest, data } of copies) { mkdirSync(dirname(dest), { recursive: true }); writeNew(dest, data, 0o666); }
+  if (opts.jsonl) writeFileSync(opts.jsonl, copies.map(({ rel, text }) => JSON.stringify({ file: rel, text })).join('\n') + '\n');
+  process.stderr.write(`${notes.join('')}scrubbed ${copies.length} file(s) into ${opts.out}; ${Object.keys(last.key.map).length} value(s) across them\nkey: ${keyFile} (outside the output folder; keep it, never send it)\n${passedOver(over)}`);
   process.exit(0);
 }
 
@@ -444,7 +450,7 @@ for (const n of notes) lines.push(`note: ${n}`);
 
 if (opts.redact) {
   // for good: typed markers, no numbers to link mentions, and no key
-  const red = { ...r, entities: r.entities.map((e) => ({ ...e, id: e.type })) };
+  const red = { ...r, entities: r.entities.map((e) => ({ ...e, id: e.type })), edits: r.edits.map((e) => ({ ...e, id: e.id.replace(/_\d+$/, '') })) };
   if (pdf) {
     const { redactPdf } = await import('../src/pdf-redact.js');
     let res;

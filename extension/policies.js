@@ -29,6 +29,10 @@ export const CLAUSES = [
   { id: 'class-action', label: 'You give up class actions', neg: false, re: any(`\\bwaiv\\w*\\b${gap(140)}\\bclass(?:[- ]action|[- ]wide| or representative)`, `\\bclass[- ]action\\b${gap(80)}\\bwaive`, `\\b(?:not|only)\\b${gap(140)}\\b(?:plaintiff or )?class member`) },
   { id: 'sells-data', label: 'May sell your data', neg: true, re: any(`\\b(?:we|may|to)\\b${gap(60)}\\bsell\\b${gap(60)}\\b(?:personal|your) (?:data|information)`) },
   { id: 'ad-sharing', label: 'Shares data with advertisers', neg: true, re: any(`\\b(?:shar|disclos)(?:e|es|ing)\\b${gap(140)}\\b(?:advertis\\w+|marketing partners?|data brokers?)\\b`) },
+  { id: 'tracking', label: 'Tracks you for ads', neg: true, re: any('\\b(?:targeted|personali[sz]ed|interest[- ]based|behaviou?ral) (?:ads?|advert\\w+)', '\\btracking technolog\\w+') },
+  { id: 'biometrics', label: 'Collects biometric data', neg: true, re: any('\\bbiometric\\w*', '\\b(?:face|facial|voice)[- ]?(?:print|geometry|recognition)\\w*') },
+  { id: 'location', label: 'Collects your exact location', neg: true, re: any('\\b(?:precise|exact|real[- ]time) (?:geo[- ]?)?location\\b', '\\bgeo[- ]?location\\b') },
+  { id: 'keeps-data', label: 'Keeps your data with no end date', neg: true, re: any(`\\b(?:retain|keep|store)\\b${gap(100)}\\b(?:indefinitely|as long as (?:we|necessary|needed|required))\\b`) },
   { id: 'ai-training', label: 'May train AI on what you give it', neg: true, re: any(`\\btrain(?:ing)?\\b${gap(80)}\\b(?:AI|artificial intelligence|machine[- ]learning|(?:language |our )?models?|algorithms?)\\b`, `\\b(?:improve|develop)\\b${gap(60)}\\b(?:AI|artificial intelligence|machine[- ]learning) (?:models?|systems?|technolog\\w+)`) },
   { id: 'content-licence', label: 'Takes a broad licence to what you post', neg: true, re: any(`\\b(?:perpetual|irrevocable|royalty[- ]free|sublicens\\w+)\\b${gap(160)}\\blicen[sc]e\\b`, `\\blicen[sc]e\\b${gap(160)}\\b(?:perpetual|irrevocable|royalty[- ]free|sublicens\\w+)\\b`) },
   { id: 'auto-renewal', label: 'Renews on its own', neg: true, re: any('\\bauto(?:matic(?:ally)?)?[- ]?renew\\w*', '\\brenews? automatically\\b') },
@@ -48,8 +52,8 @@ export function flagsIn(text) {
   for (const { id, re, neg } of CLAUSES) {
     for (const m of t.matchAll(re)) {
       if (neg) { // the sentence up to the end of the finding says no
-        const from = Math.max(t.lastIndexOf('. ', m.index) + 1, m.index - 120, 0);
-        if (NOT.test(t.slice(from, m.index + m[0].length).replace(/without (?:prior )?(?:notice|cause)|no reason/gi, ''))) continue;
+        const from = Math.max(0, m.index - 120), near = t.slice(from, m.index + m[0].length); // never the whole text: a clause can come up thousands of times
+        if (NOT.test(near.slice(near.lastIndexOf('. ', m.index - from) + 1).replace(/without (?:prior )?(?:notice|cause)|no reason/gi, ''))) continue;
       }
       const a = Math.max(0, m.index - 60), b = Math.min(t.length, m.index + m[0].length + 80);
       out.push({ id, snippet: `${a ? '…' : ''}${t.slice(a, b).trim()}${b < t.length ? '…' : ''}`.slice(0, 420) });
@@ -89,10 +93,12 @@ export function noted(prev, read) {
     unseen: !prev?.hash || changed || !!prev.unseen };
 }
 
-/** At most `max` policies: the ones read longest ago go first, those already seen before the others. */
-export function capped(all, max = 300) {
+/** At most `max` policies: past `each` for one site, then those already seen, then the ones read longest ago, go first. */
+export function capped(all, max = 300, each = 10) {
   const list = Object.values(all);
   if (list.length <= max) return all;
   list.sort((a, b) => (!!b.unseen - !!a.unseen) || b.checkedAt - a.checkedAt);
+  const of = {}, more = new Set(list.filter((e) => (of[e.site] = (of[e.site] ?? 0) + 1) > each));
+  list.sort((a, b) => more.has(a) - more.has(b));
   return Object.fromEntries(list.slice(0, max).map((e) => [e.url, e]));
 }

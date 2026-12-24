@@ -12,7 +12,7 @@ with zipfile.ZipFile(memo, 'w') as z:
     z.writestr('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
     z.writestr('word/document.xml', f'<?xml version="1.0"?><w:document xmlns:w="{W}"><w:body>' + ''.join(f'<w:p><w:r><w:t>{p}</w:t></w:r></w:p>' for p in paras) + '</w:body></w:document>')
     z.writestr('word/media/image1.png', b'not looked at')
-open(home + '/kroger.txt', 'w').write('Teche Consulting = ORG\n')
+open(home + '/teche.txt', 'w').write('Teche Consulting = ORG\n')
 # the server as the command starts it, with finds a model would be unsure of (no model needed here)
 srv = home + '/srv.mjs'
 open(srv, 'w').write(f'''
@@ -20,16 +20,16 @@ import {{ readFileSync, writeFileSync }} from 'node:fs';
 import {{ serveReview, wordSaver }} from {json.dumps('file://' + root + '/src/review-server.js')};
 import {{ extract }} from {json.dumps('file://' + root + '/src/docs.js')};
 import {{ parseTermList }} from {json.dumps('file://' + root + '/src/terms.js')};
-const list = {json.dumps(home + '/kroger.txt')}, bytes = readFileSync({json.dumps(memo)});
+const list = {json.dumps(home + '/teche.txt')}, bytes = readFileSync({json.dumps(memo)});
 const {{ text, notes }} = await extract(bytes, 'reset plan.docx');
 const found = ['Simple Truth', 'Fresh Clean', 'northwynd', 'Group Seven'].map((t) => ({{ text: t, type: 'ORG', maybe: true }}));
-const s = await serveReview({{ doc: {{ name: 'reset plan.docx', text, notes, found, terms: parseTermList(readFileSync(list, 'utf8')), termsName: 'kroger.txt', categories: {{}}, strict: false, keep: [] }}, bytes,
+const s = await serveReview({{ doc: {{ name: 'reset plan.docx', text, notes, found, terms: parseTermList(readFileSync(list, 'utf8')), termsName: 'teche.txt', categories: {{}}, strict: false, keep: [] }}, bytes,
   saveWords: wordSaver(list), saveKey: (k) => writeFileSync({json.dumps(home + '/key.json')}, JSON.stringify(k)) }});
 console.log(s.url);
 ''')
 def start():
     p = subprocess.Popen(['node', srv], stdout=subprocess.PIPE, text=True); return p, p.stdout.readline().strip()
-words = lambda: open(home + '/kroger.txt').read()
+words = lambda: open(home + '/teche.txt').read()
 def until(pg, f, what):
     for _ in range(60):
         if f(): return
@@ -90,7 +90,7 @@ try:
         assert 'Simple Truth' not in pg.locator('#doc').inner_text() and 'Simple Truth' not in pg.locator('#check').inner_text()
         # and what was left in stays in, in sight, and can be hidden again
         assert 'Egret Energy LLC' in pg.locator('#doc').inner_text() and pg.locator('#check .orig').all_inner_texts() == ['Fresh Clean', 'northwynd'], pg.locator('#check').inner_text()
-        note = pg.locator('#words-note').inner_text(); assert 'Left in by kroger.txt: Egret Energy LLC, Group Seven.' in note, note
+        note = pg.locator('#words-note').inner_text(); assert 'Left in by teche.txt: Egret Energy LLC, Group Seven.' in note, note
         pg.locator('#words li', has_text='Group Seven').get_by_role('button', name='Undo').click()
         until(pg, lambda: 'Group Seven' not in words(), 'the line stayed after undo')
         assert 'Group Seven' in pg.locator('#check').inner_text()

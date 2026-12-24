@@ -51,20 +51,23 @@ test('r7 #4 a found value under 4 bytes in a picture or font never reaches the W
 test('r7 #10 a found value in another case, width or spacing refuses the Word copy', async () => {
   const terms = 'Teche Partners\n';
   const styles = (name, id = 'Heading1') => ['word/styles.xml', `<?xml version="1.0"?><w:styles ${W}><w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/></w:style></w:styles>`];
+  const font = (name) => ['word/fontTable.xml', `<w:fonts ${W}><w:font w:name="${name}"/></w:fonts>`];
   for (const [label, extra] of [
-    ['capitals', [styles('TECHE PARTNERS')]],
-    ["Word's space-stripped styleId", [styles('[PRIVATE_1]', 'TechePartners')]],
-    ['a zero-width space', [styles('Teche​ Partners')]],
-    ['full width', [['word/theme/theme1.xml', '<a:theme xmlns:a="a" name="Ｔｅｃｈｅ Ｐａｒｔｎｅｒｓ"/>']]],
+    ['capitals', [font('TECHE PARTNERS')]],
+    ['no space', [font('TechePartners')]],
+    ['a zero-width space', [font('Teche​ Partners')]],
+    ['full width', [font('Ｔｅｃｈｅ Ｐａｒｔｎｅｒｓ')]],
   ]) {
     const bytes = await docx('Matter for Teche Partners. Contact Dr. Maria Thibodeaux, 337-555-0142.', extra);
     const r = scrub((await extract(bytes, 'a.docx')).text, { terms });
     await assert.rejects(scrubDocx(bytes, r), /still held/, label);
   }
-  // a document variable is read with the text, so there the value is replaced
+  // a style someone named and a document variable do not come along
   const vars = await docx('Matter for Teche Partners.', [['word/settings.xml', `<w:settings ${W}><w:docVars><w:docVar w:name="Matter" w:val="teche-partners"/></w:docVars></w:settings>`]]);
   const swapped = await scrubDocx(vars, scrub((await extract(vars, 'a.docx')).text, { terms }));
-  assert.match(new TextDecoder().decode(await unzip(swapped).get('word/settings.xml')()), /w:val="\[PRIVATE_1\]"/);
+  assert.doesNotMatch(new TextDecoder().decode(await unzip(swapped).get('word/settings.xml')()), /docVar/);
+  const styled = await docx('Matter for Teche Partners.', [styles('TECHE PARTNERS', 'TechePartners')]);
+  assert.match(new TextDecoder().decode(await unzip(await scrubDocx(styled, scrub((await extract(styled, 'a.docx')).text, { terms }))).get('word/styles.xml')()), /w:styleId="Style1"><w:name w:val="Style 1"/);
   // an ordinary document still gives a copy: styles, fonts and a theme hold no value
   const bytes = await docx('Matter for Teche Partners. Contact Dr. Maria Thibodeaux, 337-555-0142, on 2024-03-14 (v2.3.1, R&amp;D).', [
     styles('heading 1'), ['word/fontTable.xml', `<w:fonts ${W}><w:font w:name="Times New Roman"/><w:font w:name="Calibri"/></w:fonts>`],

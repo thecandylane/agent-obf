@@ -87,11 +87,14 @@ const part = async (entries, n) => xmlPart(await entries.get(n)());
 // is where a lazy [\s\S]*? would stop too; and a tag's attributes are read from the tag on its own, not by one
 // pattern that walks the tag once for each attribute. A pattern that can run on to the end of the part is quadratic.
 
+// a character the file writes as an element of its own (<a:br><a:rPr/></a:br> has a body; the opening tag counts)
+export const MARK = { 'w:tab': '\t', 'w:ptab': '\t', 'a:tab': '\t', 'w:br': '\n', 'w:cr': '\n', 'a:br': '\n', 'w:noBreakHyphen': '-' };
+const MARKS = new RegExp(`<(${Object.keys(MARK).join('|')})\\b[^<>]*>`, 'g');
+
 /** A WordprocessingML or DrawingML part as text: paragraphs on their own lines, tabs and breaks kept, deleted text marked. */
 function ooxmlText(xml) {
   return xmlText(xml
-    .replace(/<w:tab\b[^<>]*\/>|<a:tab\b[^<>]*\/>/g, '\t')
-    .replace(/<w:br\b[^<>]*\/>|<w:cr\b[^<>]*\/>|<a:br\b[^<>]*\/>/g, '\n')
+    .replace(MARKS, (m, tag) => MARK[tag])
     .replace(/<\/w:p>|<\/a:p>/g, '\n')
     .replace(/<w:delText\b[^<>]*>((?:(?!<\/?w:delText\b)[\s\S])*)<\/w:delText>/g, ' [deleted: $1] ')
     .replace(/<w:instrText\b[^<>]*>((?:(?!<\/?w:instrText\b)[\s\S])*)<\/w:instrText>/g, ' $1 ')
@@ -100,16 +103,17 @@ function ooxmlText(xml) {
 }
 
 // Text Word and PowerPoint show from an attribute, not an element: a picture's alt text and title, a link's screen
-// tip, a simple field's code (w:fldSimple w:instr holds a link as w:instrText does), a VML shape's alt text, and the
-// alias, tag and list items of a content control or form field.
-const SHOWN = /^(?:descr|title|tooltip|w:tooltip|alt|o:title|w:instr|w:displayText|w:value)$/;
-const SHOWN_VAL = /^w:(?:alias|tag|default|listEntry|statusText|helpText|docVar)$/; // these hold it in w:val; a document variable is not shown, and travels with the file
+// tip, a simple field's code (w:fldSimple w:instr holds a link as w:instrText does), a VML shape's alt text and link, a
+// watermark (v:textpath string), the alias, tag and list items of a content control or form field, a table's alt text,
+// and the words of a numbering level ("Article %1").
+const SHOWN = /^(?:descr|title|tooltip|w:tooltip|alt|o:title|w:instr|w:displayText|w:value|w:lastValue|string|href|o:href)$/;
+const SHOWN_VAL = /^w:(?:alias|tag|default|listEntry|statusText|helpText|docVar|tblCaption|tblDescription|lvlText)$/; // these hold it in w:val; a document variable is not shown, and travels with the file
 function shownText(xml) {
   const out = [];
   // a tag on its own (a quoted value may hold '>'), then its attributes, either quote
   for (const [, tag, attrs] of xml.matchAll(/<([\w:.-]+)((?:[^<>"']|"[^<"]*"|'[^<']*')*)>/g))
     for (const [, name, dq, sq] of attrs.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g))
-      if (SHOWN.test(name) || (name === 'w:val' && SHOWN_VAL.test(tag))) out.push(xmlText(dq ?? sq));
+      if (SHOWN.test(name) || (name === 'w:val' && SHOWN_VAL.test(tag) && (tag !== 'w:lvlText' || /\p{L}{3}/u.test(dq ?? sq)))) out.push(xmlText(dq ?? sq));
   return out.filter((t) => t.trim());
 }
 /** A part as text: its elements' text, then the text its attributes show. */
@@ -156,6 +160,8 @@ async function otherParts(entries, re) {
   for (const n of [...entries.keys()].filter((x) => re.test(x)).sort(byNumber)) {
     const chart = /\/charts\//.test(n);
     let xml = await part(entries, n);
+    // words a chart's number format adds: "Heron Bay "#,##0
+    const formats = !chart ? [] : [...xml.matchAll(/\bformatCode(?:="([^"]*)"|>([^<]*)<)/g)].flatMap((m) => xmlText(m[1] ?? m[2]).match(/"[^"]*\p{L}{3}[^"]*"/gu) ?? []);
     if (chart) xml = xml
       .replace(/<(c:f|cx:f)\b[^<>]*>((?:(?!<\/?\1\b)[\s\S])*)<\/\1>/g, (m, tag, f) => { // 'Egret Energy'!$B$2: the sheet's name
         const sheet = f.match(/^\s*'?([^!]*?)'?!/)?.[1];
@@ -164,7 +170,7 @@ async function otherParts(entries, re) {
       .replace(/<(c:numCache|c:numLit|cx:numDim)\b[^<>]*>(?:(?!<\/?\1\b)[\s\S])*<\/\1>/g, '')
       .replace(/<\/(?:c:v|cx:pt|cx:v)>/g, '\n');
     const into = found.get(chart ? 'Charts' : /\/diagrams\//.test(n) ? 'Diagrams' : 'Other text');
-    for (const line of shownPart(xml).split('\n')) if (line.trim()) into.add(line.trim());
+    for (const line of [...shownPart(xml).split('\n'), ...formats.map((f) => f.slice(1, -1))]) if (line.trim()) into.add(line.trim());
   }
   return [...found].filter(([, lines]) => lines.size).map(([label, lines]) => `--- ${label} ---\n${[...lines].join('\n')}`);
 }

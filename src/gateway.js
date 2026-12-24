@@ -30,6 +30,7 @@ import { randomBytes } from 'node:crypto';
 import { scrub, restore, weakIds, parseTermList } from './node.js';
 import { fold } from './fold.js';
 import { isOrdinaryWord } from './names.js';
+import { TYPES, wrongKind } from './guard.js';
 
 // Fields sent as written, because the API reads them exactly: ids, enums, numbers and switches. A tool's `name` stays
 // too. Such a string must look like one (ROLES, SHAPE) and hold nothing the rules find, or the request is refused; an
@@ -527,45 +528,64 @@ async function pipeStream(api, upstream, res, key, tools) {
   const dec = new TextDecoder();
   let buf = '';
   const emit = (event) => res.write(event + '\n\n');
+  const send = (j) => emit(`${api === 'anthropic' ? `event: ${j.type}\n` : ''}data: ${JSON.stringify(j)}`);
+  // a call's arguments, held until it is whole. `at` is "choice index" ("0 f" for the older function_call), or Anthropic's block
+  const sendCall = (at, last) => {
+    const args = restoreArgs(calls.get(at), key);
+    calls.delete(at);
+    if (api === 'anthropic') return send({ type: 'content_block_delta', index: at, delta: { type: 'input_json_delta', partial_json: args } });
+    const [i, n] = at.split(' ');
+    send({ ...last, choices: [{ index: +i, delta: n === 'f' ? { function_call: { arguments: args } } : { tool_calls: [{ index: +n, function: { arguments: args } }] }, finish_reason: null }] });
+  };
+  let last = { object: 'chat.completion.chunk' }; // the latest chunk without its choices and token count, for the chunks added here
+  // what is still held back when the answer ends, or is cut off
+  const flushAll = () => {
+    for (const [i, x] of restorers) {
+      const t = x.flush();
+      if (t) send(api === 'anthropic' ? { type: 'content_block_delta', index: i, delta: { type: 'text_delta', text: t } } : { ...last, choices: [{ index: i, delta: { content: t }, finish_reason: null }] });
+    }
+    restorers.clear();
+    for (const at of [...calls.keys()]) sendCall(at, last);
+  };
   const handle = (block) => {
     const lines = block.split('\n');
     const di = lines.findIndex((l) => l.startsWith('data:'));
     if (di === -1) return emit(block);
     const data = lines[di].slice(5).trim();
-    if (data === '[DONE]') {
-      // flush what was held back, as one more chunk, before the end
-      for (const [i, x] of restorers) { const t = x.flush(); if (t) emit(`data: ${JSON.stringify({ object: 'chat.completion.chunk', choices: [{ index: i, delta: { content: t } }] })}`); }
-      restorers.clear();
-      return emit(block);
-    }
+    if (data === '[DONE]') { flushAll(); return emit(block); }
     let j; try { j = JSON.parse(data); } catch { return emit(block); }
     if (api === 'openai') {
-      for (const c of j.choices ?? []) {
+      const { choices, usage, ...rest } = j;
+      last = rest;
+      const ended = [];
+      for (const c of choices ?? []) {
         const i = c.index ?? 0;
         if (typeof c.delta?.content === 'string') c.delta.content = r(i).push(c.delta.content);
         if (!tools) continue;
+        const hold = (f, n) => { const at = `${i} ${n}`; calls.set(at, (calls.get(at) ?? '') + f.arguments); f.arguments = ''; };
         for (const t of c.delta?.tool_calls ?? []) if (typeof t.function?.arguments === 'string') {
-          const at = `${i} ${t.index ?? 0}`;
-          calls.set(at, (calls.get(at) ?? '') + t.function.arguments); t.function.arguments = '';
+          if (t.index == null) t.function.arguments = restoreArgs(t.function.arguments, key); // a call no later piece can name came whole
+          else hold(t.function, t.index);
         }
-        if (c.finish_reason) for (const [at, s] of calls) if (at.startsWith(`${i} `)) {
-          calls.delete(at);
-          emit(`data: ${JSON.stringify({ ...j, choices: [{ index: i, delta: { tool_calls: [{ index: +at.split(' ')[1], function: { arguments: restoreArgs(s, key) } }] }, finish_reason: null }] })}`);
-        }
+        if (typeof c.delta?.function_call?.arguments === 'string') hold(c.delta.function_call, 'f');
+        if (c.finish_reason) ended.push(...[...calls.keys()].filter((at) => at.startsWith(`${i} `)));
+      }
+      if (ended.length) { // the calls' names, then their arguments, then the chunk that says the answer is done
+        send({ ...last, choices: choices.map((c) => ({ ...c, finish_reason: null })) });
+        for (const at of ended) sendCall(at, last);
+        for (const c of choices) c.delta = {};
       }
     } else if (tools && j.type === 'content_block_delta' && j.delta?.type === 'input_json_delta') {
       calls.set(j.index, (calls.get(j.index) ?? '') + j.delta.partial_json); j.delta.partial_json = '';
     } else if (j.type === 'content_block_delta' && j.delta?.type === 'text_delta') {
       if (stopped.has(j.index ?? 0)) j.delta.text = '';
       else { if ((j.index ?? 0) !== done) shared.lost = true; j.delta.text = r(j.index ?? 0).push(j.delta.text); }
-    } else if (j.type === 'content_block_stop') {
-      if (calls.has(j.index)) {
-        emit(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: j.index, delta: { type: 'input_json_delta', partial_json: restoreArgs(calls.get(j.index), key) } })}`);
-        calls.delete(j.index);
-      }
+    } else if (j.type === 'message_stop') flushAll(); // blocks that never said they stopped
+    else if (j.type === 'content_block_stop') {
+      if (calls.has(j.index)) sendCall(j.index);
       if (restorers.has(j.index)) {
         const t = restorers.get(j.index).flush(); restorers.delete(j.index);
-        if (t) emit(`event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: j.index, delta: { type: 'text_delta', text: t } })}`);
+        if (t) send({ type: 'content_block_delta', index: j.index, delta: { type: 'text_delta', text: t } });
       }
       stopped.add(j.index);
       while (stopped.has(done)) done++;
@@ -582,6 +602,7 @@ async function pipeStream(api, upstream, res, key, tools) {
     while ((at = buf.indexOf('\n\n')) !== -1) { handle(buf.slice(0, at)); buf = buf.slice(at + 2); }
   }
   if (buf.trim()) handle(buf);
+  flushAll();
   res.end();
 }
 
@@ -589,9 +610,13 @@ const POLICIES = ['flag', 'block', 'review'];
 const FIELDS = ['listen', 'upstreams', 'policy', 'terms', 'categories', 'strict', 'detectors', 'find', 'audit', 'decisions', 'holdMinutes', 'allowAttachments',
   'restoreToolCalls', 'maxBody', 'scrubWorkers', 'scrubQueue', 'scrubTimeoutMs', 'admin', 'adminToken', 'adminAuth', 'proxySecret'];
 
+const KINDS = { ...TYPES, terms: [(v) => typeof v === 'string' || (Array.isArray(v) && v.every((t) => typeof t?.word === 'string')), 'the name of a file, the words as one text, or a list of { word, type }'] };
+
 export function createGateway(config = {}) {
   const odd = [...Object.keys(config).filter((k) => !FIELDS.includes(k)), ...Object.keys(config.upstreams ?? {}).filter((k) => k !== 'openai' && k !== 'anthropic').map((k) => `upstreams.${k}`)];
   if (odd.length) throw new Error(`the config has a field the gateway does not know: ${odd.join(', ')}`);
+  const wrong = wrongKind(config, KINDS);
+  if (wrong) throw new Error(`the config: ${wrong}`);
   if (config.policy !== undefined && !POLICIES.includes(config.policy)) throw new Error(`the policy is one of ${POLICIES.join(', ')}, not ${JSON.stringify(config.policy)}`);
   const up = { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', ...config.upstreams };
   const decisions = config.decisions && existsSync(config.decisions) ? JSON.parse(readFileSync(config.decisions, 'utf8')) : { hide: [], keep: [] };

@@ -86,7 +86,8 @@ with sync_playwright() as p:
     assert pg.locator('#box').inner_text() == 'Dr. [PERSON_1] of [ORG_1] pays.'
     # typed by hand, over two paragraphs and a bold word: only the values change
     pg.evaluate("() => { document.querySelector('#box').innerHTML = '<p>Ask Remy <b>Guidry</b> about bluebird.</p><p>Call 985-555-0123, or Remy Guidry.</p>'; }")
-    panel.click('#box'); panel.locator('#did', has_text='Changed').wait_for()
+    # the panel still says "Changed" from the click before, so wait for the box itself
+    panel.click('#box'); pg.wait_for_function("!document.querySelector('#box').innerText.includes('Remy')")
     print('checked by hand:', repr(pg.locator('#box').inner_text()))
     t = pg.locator('#box').inner_text(); assert 'Remy' not in t and 'Guidry' not in t and '555' not in t and 'bluebird' in t and t.count('[PERSON_') == 2, t
     panel.fill('#word', 'Bluebird'); panel.click('#hideform button'); pg.wait_for_function("document.querySelector('#box').innerText.includes('[PRIVATE_') || document.querySelector('#box').innerText.includes('[ORG_')")

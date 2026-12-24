@@ -325,9 +325,9 @@ const wordHit = (f, h, item) => {
   const raw = f.text.slice(h.start, h.end);
   if (item?.exact) return raw === item.word;
   // initials and acronyms count only as written: D.K. or D. K. (not DK or dk), MGH, P&G
-  if (item?.shape) return shapeOf(raw) === item.word && !/\d\s*$/.test(f.text.slice(Math.max(0, h.start - 3), h.start)); // not 10 A.M.
+  if (item?.shape) return shapeOf(raw) === item.word && !(/^[AP]\.M$/.test(item.word) && /\d\s*$/.test(f.text.slice(Math.max(0, h.start - 3), h.start))); // not 10 A.M.
   if ((item?.type === 'PERSON' || item?.source === 'alias') && beforePlace(f.text, h.end)) return false;
-  return !item?.capsOnly || /^\p{Lu}/u.test(raw);
+  return !item?.capsOnly || /^(?:\p{N}.*)?\p{Lu}/su.test(raw); // 3M and 23andMe start with a digit
 };
 
 // A session's entities and what is found with them (its names, the parts of its names, the leak gate's words and
@@ -438,7 +438,8 @@ const snapshot = (st, at) => {
  *   spansOnly: only find the values; returns { spans } and leaves the session as it was
  *   strict: also hide every word that may be a name and is not an ordinary English word (names.js detectStrict):
  *     close to every name, at the cost of hiding more words that are not names
- * Returns { text, spans, entities, key, gate, residual, left, counts, session }.
+ * Returns { text, spans, edits, entities, key, gate, residual, left, counts, session }; edits are the places replaced,
+ * the leak gate's too, as { start, end, id } in the text given.
  */
 // Encoded text a model can read back: HTML entities, percent-encoding, \u escapes and base64. Each run is decoded and
 // checked like any text; if the decoded form holds a value, the whole encoded run is replaced.
@@ -583,6 +584,9 @@ export function scrub(text, opts = {}) {
   }
   out += text.slice(at);
 
+  // where the text given was replaced, by its own offsets: applied to it, they give the result
+  let edits = spans.map(({ start, end, id }) => ({ start, end, id }));
+
   // the leak gate: look for every value again in the output, through the same folding, and replace what survived
   const gate = [];
   const g = gateOf(st, keep);
@@ -590,6 +594,7 @@ export function scrub(text, opts = {}) {
     const fixed = leakPass(out, st, g, aliases);
     if (!fixed.hits.length) break;
     for (const h of fixed.hits) gate.push(h);
+    edits = withGate(edits, fixed.at);
     out = fixed.text;
   }
 
@@ -624,6 +629,7 @@ export function scrub(text, opts = {}) {
   return {
     text: out,
     spans: spans.map(({ start, end, type, id, text: t, sources, category }) => ({ start, end, type, id, text: t, category, sources: [...sources] })),
+    edits,
     get entities() { return now(); },
     // each placeholder restores to its fullest form: "Maria Thibodeaux", not "Maria's" or "Maria"; a sentence's
     // full stop stays with the sentence ("Egret Energy LLC." restores as "Egret Energy LLC")
@@ -684,16 +690,27 @@ function leakPass(out, st, g, aliases) {
   const ids = g.ids;
   const holes = [...out.matchAll(PLACEHOLDER)].filter((m) => ids.has(`${m[1]}_${m[2]}`)).map((m) => [m.index, m.index + m[0].length]);
   hits = hits.filter((h) => !holes.some(([a, b]) => h.start < b && h.end > a));
-  if (!hits.length) return { text: out, hits: [] };
+  if (!hits.length) return { text: out, hits: [], at: [] };
   const merged = merge(hits.map((h) => ({ ...h, source: 'gate' })));
+  const put = merged.map((h) => ({ start: h.start, end: h.end, id: st.ents.get(h.entity)?.id ?? 'PRIVATE_0' }));
   let text = '';
   let at = 0;
-  for (const h of merged) {
-    const e = st.ents.get(h.entity);
-    text += out.slice(at, h.start) + `[${e ? e.id : 'PRIVATE_0'}]`;
+  for (const h of put) {
+    text += out.slice(at, h.start) + `[${h.id}]`;
     at = h.end;
   }
-  return { text: text + out.slice(at), hits: merged.map((h) => ({ type: h.type, text: out.slice(h.start, h.end) })) };
+  return { text: text + out.slice(at), hits: merged.map((h) => ({ type: h.type, text: out.slice(h.start, h.end) })), at: put };
+}
+
+/** The leak gate's finds (offsets in the result so far) put among the edits (offsets in the text given). */
+function withGate(edits, finds) {
+  const all = [];
+  let k = 0, longer = 0; // by how much the result is longer than the text, up to here
+  for (const h of finds) {
+    for (; k < edits.length && edits[k].start + longer <= h.start; k++) { all.push(edits[k]); longer += edits[k].id.length + 2 - (edits[k].end - edits[k].start); }
+    all.push({ start: h.start - longer, end: h.end - longer, id: h.id });
+  }
+  return all.concat(edits.slice(k));
 }
 
 /**
@@ -804,6 +821,8 @@ function markdownTargets(t) {
 // `before`: the raw text just before this piece, when an answer is restored as it streams, so a link opened in an
 // earlier piece still counts.
 const ANY_FORM = /\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g;
+// address_1 and person-1 without brackets are a variable, a column, a file name: no model writes a placeholder so
+const isCode = (m) => /^[a-z][A-Za-z_]*[_-]\d/.test(m);
 export function restore(answer, keyObj, { links = false, before = '' } = {}) {
   const map = keyObj?.map ?? keyObj ?? {};
   const ids = new Set(Object.keys(map));
@@ -811,13 +830,13 @@ export function restore(answer, keyObj, { links = false, before = '' } = {}) {
   const inLink = inZones(links ? [] : linkZones(text, before));
   return text.replace(ANY_FORM, (m, type, n, at) => {
     const id = `${type.toUpperCase()}_${n}`;
-    if (inLink(at) || !ids.has(id)) return m;
+    if (inLink(at) || !ids.has(id) || isCode(m)) return m;
     return map[id];
   });
 }
 
 /** The ids an answer may use, as restore() reads them ([PERSON_1], Person 1): "Section 2" is one too, so ask the key. */
-export const placeholders = (text) => [...String(text).matchAll(ANY_FORM)].map((m) => `${m[1].toUpperCase()}_${m[2]}`);
+export const placeholders = (text) => [...String(text).matchAll(ANY_FORM)].filter(([m]) => !isCode(m)).map((m) => `${m[1].toUpperCase()}_${m[2]}`);
 
 const THIN = new Set(['first-name', 'camel', 'said', 'model']);
 /**

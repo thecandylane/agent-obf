@@ -11,7 +11,7 @@
 // The report says which columns went, how far each quasi-identifier was coarsened, the k reached, and how many
 // rows and cells changed. k-anonymity limits re-identification by linking; it does not stop inference from the
 // remaining values (a group of 5 who all have the same diagnosis), so read the report.
-import { fieldOf } from './patterns.js';
+import { fieldOf, CATEGORIES } from './patterns.js';
 import { scrub } from './engine.js';
 import { csvField } from './docs.js';
 import { parseTermList } from './terms.js';
@@ -89,7 +89,10 @@ export function anonymizeTable(csv, { k = 5, quasi, direct, keepIds = false, max
   // in a few rows) is scrubbed cell by cell instead, with typed markers and no key
   // ponytail: every kept cell goes through the engine once; sample it if huge tables get slow
   const found = (v) => scrub(v, { terms }).spans.some((s) => !['DATE', 'AGE', 'PLACE'].includes(s.type));
-  const redact = (v) => scrub(v, { terms }).text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]');
+  const redact = (v, categories) => scrub(v, { terms, categories }).text.replace(/\[([A-Z][A-Z_]*?)_\d+\]/g, '[$1]');
+  // a coarsened column is left as written where k rows share it, so the user's own words go first; nothing else in it does
+  const none = Object.fromEntries(Object.keys(CATEGORIES).map((c) => [c, false]));
+  if (terms?.length) for (const r of rows) for (const i of quasiCols) if (r[i]) r[i] = redact(r[i], none);
   const scrubCols = new Set(header.map((h, i) => i).filter((i) => !directCols.has(i) && !quasiCols.has(i) && rows.some((r) => r[i] && found(r[i]))));
   const Q = [...quasiCols];
   const ladders = Object.fromEntries(Q.map((i) => [i, ladder(header[i], rows.map((r) => r[i] ?? ''))]));

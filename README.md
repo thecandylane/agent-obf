@@ -126,15 +126,18 @@ The two models are optional, but the best numbers on this page need both. Once t
 agent-obf scrub memo.docx --out memo.txt        # writes memo.txt and memo.docx.key.json (mode 600)
 # send memo.txt to Claude, ChatGPT or anyone; save the answer as answer.txt
 agent-obf restore answer.txt --key memo.docx.key.json
-agent-obf review memo.docx --terms kroger.txt    # the same in your browser, with a list of what may have been missed
+agent-obf review memo.docx --terms teche.txt     # the same in your browser, with a list of what may have been missed
 agent-obf check memo.docx                       # list what would be replaced; writes nothing
 agent-obf scrub memo.docx --out memo-safe.docx  # the same Word file, values replaced in place, formatting kept
 ```
 
 The edited Word copy replaces values in the body, tables, headers, footers, footnotes, comments, charts, SmartArt and
-link field codes. Text inside a picture or an embedded file is not read, and a note says how many there are. It accepts tracked changes, so deleted text goes, and clears the author, editor and company. Before it is
-written, the copy is read back, and it is refused if any value survived. The review page's Download button makes
-the same copy.
+link field codes. Text inside a picture or an embedded file is not read, and a note says how many there are. The numbers
+a chart plots stay as they are. It accepts tracked changes, so deleted text goes, and clears the author, editor and
+company. Names Word keeps out of sight go too: your own style names, bookmarks, picture names, mail merge settings,
+document variables, macros and links to templates or data files. The copy says what the scrubbed text says, line by
+line. Before it is written it is read back, every part of it, and it is refused if it holds a value the scrubbed text
+does not. The review page's Download button makes the same copy.
 
 - **Files:** .txt, .md, .csv, .json, .eml and .html; .docx, .xlsx and .pptx, including their author, company,
   comments, tracked deletions, headers, footers, notes and link targets; .pdf through `pdftotext` (poppler).
@@ -183,15 +186,15 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
   and initials in front of one, go with it. Words side by side are one value, so "Maria Thibodeaux" stays one
   placeholder. The ordinary words come from SCOWL's common-word lists (`scripts/build-common-words.mjs`). Turn it on
   with `--strict`, `scrub(text, { strict: true })`, `"strict": true` in `.agent-obf.json` or the gateway's config,
-  or the Strict box in the extension and the Word add-in. On the dev split it roughly halves the leak rate, and
-  about half again as much ordinary text is replaced:
+  or the Strict box in the extension and the Word add-in. On the dev split it leaks a value in full in about
+  half as many forms and finance documents, and replaces about 60% more ordinary text:
 
-  | set | leak rate, default → strict | ordinary text replaced, default → strict |
+  | set | leak rate, rules only, default → strict | ordinary text replaced, default → strict |
   |---|---|---|
-  | Gretel finance | 20.3% → 10.3% | 7.4% → 11.6% |
-  | Nemotron-PII | 10.5% → 6.2% | 3.2% → 4.9% |
-  | PrivacyBench | 29.3% → 20.3% | 4.8% → 7.2% |
-  | TAB | 7.9% → 5.5% | 2.4% → 3.2% |
+  | Gretel finance | 17.3% → 9.0% | 7.4% → 11.7% |
+  | Nemotron-PII | 8.8% → 4.7% | 2.9% → 4.6% |
+  | PrivacyBench | 26.5% → 18.6% | 4.4% → 7.2% |
+  | TAB | 5.5% → 4.7% | 2.2% → 3.0% |
 
   Most of Gretel's remaining misses are template blanks labelled as names ("[Client Name]"). Strict mode still
   misses surnames in lower case that are on no list (okonkwo), first names that are common words written in lower
@@ -207,7 +210,8 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
   to gender.
   Columns are split at commas, semicolons or tabs.
 - **A folder** (`scrub-dir`): file and folder names are scrubbed too, and the key lists which copy came from which file.
-  A name met only in the last file is hidden in the first one as well. Files it could not read are listed.
+  A name met only in the last file is hidden in the first one as well. Files it could not read, or could not copy
+  safely, are listed with the reason, and the rest are still written.
 - **The scanner** prints file, line, column and type, never the value, and lists the files it did not check.
 - **Meetings:** transcript files from Teams, Zoom and Meet (WebVTT, SRT) are scrubbed like any text, and each
   speaker label (`<v Maria Thibodeaux>`, `Maria Thibodeaux:`) counts as a name for the whole file. A recording is
@@ -251,7 +255,7 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
     `"strict": true` there turns strict mode on for everyone; a person can also tick Strict in the panel.
   - **Terms and privacy policies** (off until you tick it; the browser then asks to allow every site): it reads the
     terms and privacy policy of the sites you visit and marks clauses worth a look, such as forced arbitration, selling
-    data or training AI on what you post. The toolbar shows a count when a policy is new or has changed. It checks
+    data, keeping it with no end date or training AI on what you post. The toolbar shows a count when a policy is new or has changed. It checks
     wording and is not legal advice. The list stays in the browser and leaves out private windows. A policy kept on
     another site is read only when you open it.
 - `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
@@ -307,7 +311,7 @@ out.
 - It stores no keys. Chat APIs resend the whole conversation each turn, so each request is scrubbed in order and
   gets the same placeholders as the turn before. The key lives in memory for one request.
 - The audit log holds counts, outcome, timing and a hash of the policy, never values.
-- A policy or a config field it does not know stops the start.
+- A policy or a config field it does not know, or a value of the wrong kind (`"strict": "false"`), stops the start.
 - Under the flag policy, the default, a guess is hidden like any other value and counted in the audit log.
 - Under the block policy, a request with a guess in it is refused with HTTP 422, and nothing is sent. The firm's word
   list settles it: `Name = PERSON` hides the value, `Name = KEEP` leaves it in.
@@ -373,7 +377,8 @@ were dropped. Training is seeded, and the weights' `NOTICE` names each source. A
 match the pinned SHA-256 byte for byte; pin your own.
 
 On dev, with the rules and privacy-filter in both runs (cut-off 0.02, chosen on dev; its scores run lower than the
-stock model's):
+stock model's). This table and the next were measured on 2026-11-30, with older rules and before the scorer became
+stricter, so compare within a table, not with the numbers elsewhere on this page:
 
 | Dev | Leak rate, stock → fine-tuned | Direct removed | Ordinary text replaced by mistake |
 |---|---|---|---|
@@ -444,8 +449,10 @@ LSP, a `file://` WebFetch, an MCP file tool) is refused; writing a new file ther
 lists file names, not contents, and those names are not scrubbed. Looking below a folder stops after 20,000 entries; a
 search the hook could not finish checking asks or is refused. agent-obf's own folder (the keys) and `.agent-obf.json`
 are never read, and no tool may write one (a shell command naming one asks). A `.agent-obf.json` with a field it does
-not know, or a `terms` file that is not there, refuses every read below it. The words you hide in
-`~/.config/agent-obf/terms.txt` are hidden here too; its `= KEEP` lines are not used, since an agent could write them.
+not know, a value of the wrong kind, or a `terms` file that is not there refuses every read below it. The words you
+hide in `~/.config/agent-obf/terms.txt` are hidden here too. `= KEEP` lines are not used, neither yours nor a folder's,
+since an agent or a cloned repository could write them. File names are compared as the disk compares them, so another
+letter case on a Mac is the same file.
 Every `.agent-obf.json` above a file counts, and together they protect the most any one asks for: words and detectors
 are joined, strict mode is on when any one turns it on, and a category is off only when every one of them turns it
 off, so a config planted above or below a folder can never weaken it. A shell command that changes folder (`cd`) or
@@ -457,7 +464,9 @@ writes and runs. For a hard boundary, also deny the folder in your agent's permi
 Credential files are covered everywhere, with no `.agent-obf.json` needed. These are `.env` files, `.npmrc`,
 `.netrc`, `.git-credentials`, `*.pem`, `*.key`, `id_rsa`, `kubeconfig`, `*.tfvars`, `*.tfstate` and `secrets.yaml`.
 The agent reads them with every key, token, password and internal host name hidden, so it can still work on the
-config around them. A shell command that names one asks first.
+config around them. A shell command that names one asks first, and so does a Grep whose `glob` picks them. A Grep in one,
+or another tool that would read one, is refused; writing one is allowed. A Grep over a whole folder can still show a line
+from a credential file in it.
 
 Secrets agent-obf recognises include:
 - cloud and AI provider keys: AWS, Azure, GCP, OpenAI, Anthropic, OpenRouter, Hugging Face;
@@ -539,7 +548,8 @@ holdout.
 The two local models find what the rules can't: lowercase names and nicknames in chat, and companies with no Inc or
 LLC. GLiNER's score cut-off (0.3) was chosen on the dev split, where lowering it from 0.5 roughly halved leaks for a
 few more words replaced by mistake. The holdout has been run on the two models five times: at 0.5, and four times at
-0.3, the last for the table above. The two models take about half a second per document on a
+0.3, the last for the table above. Its misses were looked at once, on the messages, with the first version's
+rules and before any of this work; no rule was tuned on them. The two models take about half a second per document on a
 laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
 ### The comparison in full

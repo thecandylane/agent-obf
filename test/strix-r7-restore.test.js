@@ -2,7 +2,7 @@
 // break or a ")" ended a link zone early, so restore wrote the real value into the rest of the address (#9).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scrub, restore } from '../src/node.js';
+import { scrub, restore, placeholders } from '../src/node.js';
 import { surrogates, restoreSurrogates } from '../src/surrogate.js';
 
 const r = scrub('Maria Thibodeaux wrote from maria@egret-energy.example about acct 4471920385');
@@ -33,4 +33,10 @@ test('r7 #9 a long run of escaped addresses stays linear', () => {
   const t0 = performance.now(); restore('](x&#41;'.repeat(2000) + '[EMAIL_1]', r.key); const small = performance.now() - t0;
   const t1 = performance.now(); restore('](x&#41;'.repeat(20000) + '[EMAIL_1]', r.key); const big = performance.now() - t1;
   assert.ok(big < Math.max(50, small) * 40, `${small} ms, then ${big} ms for ten times the text`);
+});
+
+test('a placeholder as a model rewrites it is restored; a name in code that looks like one is not', () => {
+  const key = { map: { PERSON_1: 'Maria', ADDRESS_1: '12 Oak St' } };
+  for (const s of ['[PERSON_1]', 'PERSON_1', 'Person_1', 'Person 1', 'person 1', '[person_1]', '[person 1]', 'PERSON-1']) assert.equal(restore(s, key), 'Maria', s);
+  for (const s of ['address_1 TEXT NOT NULL', 'row.address_1', 'address-1.csv', 'person_1 = None']) { assert.equal(restore(s, key), s); assert.deepEqual(placeholders(s), []); }
 });

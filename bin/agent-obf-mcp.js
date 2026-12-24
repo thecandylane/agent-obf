@@ -4,18 +4,18 @@
 //
 //   claude mcp add agent-obf -- agent-obf-mcp            (or any MCP client: command "agent-obf-mcp")
 //   AGENT_OBF_DETECTORS=gliner-pii agent-obf-mcp         also run local model detectors (pulled first)
-import { readFileSync, writeFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
 import { scrub, restore, placeholders } from '../src/node.js';
 import { extract } from '../src/docs.js';
-import { protectedBy, withOwnTerms, sessionDir, withSession, home } from '../src/guard.js';
+import { protectedBy, withOwnTerms, sessionDir, withSession, home, realPath, under } from '../src/guard.js';
 
 const dir = sessionDir(`mcp-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}`);
 const detectors = (process.env.AGENT_OBF_DETECTORS ?? '').split(',').filter(Boolean);
-let pool = null;
+const pools = new Map(); // the models a folder asks for → their pool: the next folder may ask for others
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
 const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
 
@@ -24,8 +24,9 @@ async function run(input, path) {
   let found = [];
   const names = [...new Set([...detectors, ...(config.detectors ?? [])])];
   if (names.length) {
-    pool ??= await import('../src/detect/pool.js').then((m) => m.createPool(names));
-    found = await pool.find(input);
+    const key = names.sort().join();
+    if (!pools.has(key)) pools.set(key, await import('../src/detect/pool.js').then((m) => m.createPool(names)));
+    found = await pools.get(key).find(input);
     if (found.failed.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
   }
   return withSession(dir, (state) => scrub(input, { terms: withOwnTerms(config.terms), categories: config.categories, strict: config.strict, found, session: state }));
@@ -42,8 +43,8 @@ function server() {
     inputSchema: z.object({ path: z.string().describe('Path to the file') }),
   }, serial(async ({ path }) => {
     if (!existsSync(path)) return fail(`no such file: ${resolve(path)}`);
-    const file = realpathSync(path), store = realpathSync(home());
-    if (file.startsWith(store + '/')) return fail('that file is part of agent-obf\'s key store');
+    const file = realPath(resolve(path));
+    if (under(file, realPath(resolve(home())))) return fail('that file is part of agent-obf\'s key store');
     const { text: t, notes = [] } = await extract(readFileSync(file), file);
     const r = await run(t, file);
     return text(`${r.text}\n\n[agent-obf: replaced ${summary(r)}${notes.length ? `; ${notes.join('; ')}` : ''}]`);

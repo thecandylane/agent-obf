@@ -34,3 +34,11 @@ test('a free-text column with a name in a few rows is scrubbed cell by cell, not
   assert.deepEqual(report.scrubbedColumns, ['Notes']);
   assert.ok(!report.keptAsIs.includes('Notes'));
 });
+
+test("the user's own words are hidden in a coarsened column too, where nothing else is", () => {
+  const t = 'Employer,County,Wage\n' + Array.from({ length: 12 }, (_, i) => `${i % 2 ? 'Bayou Pearl' : 'Cypress Point'},Terrebonne,${20 + i}`).join('\n');
+  const { csv: out, report } = anonymizeTable(t, { k: 3, quasi: ['Employer', 'County'], direct: [], terms: 'Bayou Pearl = ORG' });
+  assert.ok(!/Bayou Pearl/.test(out), out);
+  assert.match(out, /\[ORG\],Terrebonne/); assert.match(out, /Cypress Point,Terrebonne/);
+  assert.ok(report.achievedK >= 3);
+});

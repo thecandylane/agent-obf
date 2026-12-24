@@ -64,6 +64,8 @@ test('a policy or a field the gateway does not know stops the start, and so does
   assert.throws(() => createGateway({ policy: 'reveiw' }), /one of flag, block, review, not "reveiw"/);
   assert.throws(() => createGateway({ polcy: 'block' }), /does not know: polcy/);
   assert.throws(() => createGateway({ upstreams: { openAI: upstream } }), /upstreams\.openAI/);
+  // a switch written as a word is always true: "strict": "false" would turn it on, "restoreToolCalls": "false" too
+  for (const wrong of [{ strict: 'false' }, { restoreToolCalls: 'false' }, { categories: { emails: 'false' } }, { detectors: 'gliner-pii' }, { terms: 7 }]) assert.throws(() => createGateway(wrong), new RegExp(Object.keys(wrong)[0]));
   const bin = new URL('../bin/agent-obf-gateway.js', import.meta.url).pathname, cfg = join(t, 'g.json');
   for (const [text, why] of [['{"terms": "firm.csv"}', /word list firm\.csv/], ['{"upstream": {}}', /does not know: upstream/], ['{oops', /could not read .*g\.json/]]) {
     writeFileSync(cfg, text);
@@ -100,4 +102,37 @@ test('tool calls in an answer keep the placeholders, unless the firm turns resto
     const at = as.findIndex((e) => e.type === 'content_block_stop');
     assert.deepEqual(JSON.parse(as.slice(0, at).map((e) => e.delta?.partial_json ?? '').join('')), want);
   }
+});
+
+test('streamed tool calls in every shape an upstream sends: whole in one chunk, unnumbered, the older function_call, cut off', async () => {
+  let sse = '';
+  const raw = createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(sse); }); });
+  const at = await listen(raw);
+  const { url } = await serve({ upstreams: { openai: at, anthropic: at }, restoreToolCalls: true });
+  const said = async (evs, path, done = '') => { sse = evs.map((e) => `${e.type ? `event: ${e.type}\n` : ''}data: ${JSON.stringify(e)}\n\n`).join('') + done; return events(await ask(url, MEMO, { stream: true }, path)); };
+  const args = '{"to":"[PERSON_1]"}', whole = '{"to":"Maria Thibodeaux"}', DONE = 'data: [DONE]\n\n';
+  const call = (o, f) => ({ tool_calls: [{ ...o, function: f }] });
+  const argsOf = (es) => es.flatMap((e) => e.choices.flatMap((c) => c.delta.tool_calls ?? [])).map((c) => c.function.arguments ?? '').join('');
+
+  // the name, the arguments and the finish in one chunk: the name is sent first, the finish last, the count once
+  let es = await said([{ id: 'x', usage: { total_tokens: 9 }, choices: [{ index: 0, delta: { content: 'Hi [PERSON_1].', ...call({ index: 0, id: 'c' }, { name: 'mail', arguments: args }) }, finish_reason: 'tool_calls' }] }], undefined, DONE);
+  assert.equal(argsOf(es), whole);
+  assert.equal(es[0].choices[0].delta.tool_calls[0].function.name, 'mail');
+  assert.deepEqual(es.map((e) => e.choices[0].finish_reason).filter(Boolean), ['tool_calls']);
+  assert.ok(es.findIndex((e) => argsOf([e])) < es.findIndex((e) => e.choices[0].finish_reason));
+  assert.equal(es.filter((e) => e.usage).length, 1);
+  assert.equal(es.map((e) => e.choices[0].delta.content ?? '').join(''), 'Hi Maria Thibodeaux.');
+
+  // two calls without a number stay two
+  es = await said([{ choices: [{ index: 0, delta: { tool_calls: ['a', 'b'].map((id) => ({ id, function: { name: id, arguments: args } })) } }] }, { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }], undefined, DONE);
+  assert.deepEqual(es[0].choices[0].delta.tool_calls.map((c) => c.function.arguments), [whole, whole]);
+
+  es = await said([{ choices: [{ index: 0, delta: { function_call: { name: 'mail', arguments: args.slice(0, 9) } } }] }, { choices: [{ index: 0, delta: { function_call: { arguments: args.slice(9) } } }] }, { choices: [{ index: 0, delta: {}, finish_reason: 'function_call' }] }], undefined, DONE);
+  assert.equal(es.map((e) => e.choices[0].delta.function_call?.arguments ?? '').join(''), whole);
+
+  // no finish, no [DONE]: what was held back still comes
+  es = await said([{ choices: [{ index: 0, delta: { content: 'For [PERSON_1', ...call({ index: 0 }, { name: 'mail', arguments: args }) } }] }]);
+  assert.equal(argsOf(es), whole); assert.equal(es.map((e) => e.choices[0].delta.content ?? '').join(''), 'For Maria Thibodeaux');
+  es = await said([{ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: args } }], '/v1/messages');
+  assert.equal(es.map((e) => e.delta?.partial_json ?? '').join(''), whole);
 });

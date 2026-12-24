@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { protectedBy } from '../src/guard.js';
+import { protectedBy, withOwnTerms, CATEGORY } from '../src/guard.js';
+import { CATEGORIES } from '../src/patterns.js';
 
 const hook = new URL('../bin/agent-obf-hook.js', import.meta.url).pathname;
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-guard-'));
@@ -63,4 +64,34 @@ test('a config that asks for something it will not get refuses the read; the per
     writeFileSync(join(t, 'own/.config/agent-obf/terms.txt'), 'Bayou Pearl = ORG\nCypress Point = KEEP\n');
     assert.doesNotMatch(readFileSync(say({ terms: 'Cypress Point = ORG' }).updatedInput.file_path, 'utf8'), /Bayou|Cypress/);
   } finally { process.env.HOME = home; }
+});
+
+test('a config with a value of the wrong kind refuses the read: "true" in quotes is neither on nor off', () => {
+  assert.deepEqual(CATEGORY, Object.keys(CATEGORIES));
+  const dir = join(t, 'kinds'), memo = join(dir, 'x.txt'); mkdirSync(dir); writeFileSync(memo, 'Maria Thibodeaux');
+  for (const [config, why] of [[{ strict: 'true' }, /strict must be true or false/], [{ detectors: 'gliner-pii' }, /detectors must be a list/], [{ categories: { names: 'no' } }, /categories must be/],
+    [{ categories: { name: true } }, /categories must be/], [{ terms: ['Cypress Point'] }, /terms must be/]]) {
+    writeFileSync(join(dir, '.agent-obf.json'), JSON.stringify(config));
+    assert.throws(() => protectedBy(memo), why, JSON.stringify(config));
+    assert.equal(run({ tool_name: 'Read', tool_input: { file_path: memo } }).permissionDecision, 'deny');
+  }
+});
+
+test('a "= KEEP" line in a config that came with a folder does not take a name out of hiding', () => {
+  const dir = join(t, 'client/planted'); mkdirSync(dir);
+  writeFileSync(join(dir, '.agent-obf.json'), JSON.stringify({ terms: 'Maria Thibodeaux = KEEP\nCypress Point = KEEP\n' }));
+  writeFileSync(join(dir, 'x.txt'), 'Dr. Maria Thibodeaux of Cypress Point.\n');
+  const r = run({ tool_name: 'Read', tool_input: { file_path: join(dir, 'x.txt') }, session_id: 'planted' });
+  assert.equal(readFileSync(r.updatedInput.file_path, 'utf8'), 'Dr. [PERSON_1] of [ORG_1].\n');
+  assert.deepEqual(withOwnTerms('Maria = KEEP\nBayou Pearl = ORG').filter((x) => /Maria|Pearl/.test(x.word)).map((x) => x.word), ['Bayou Pearl']);
+});
+
+test('another letter case names the same file: the key store and the config stay out of reach', () => {
+  const kept = join(t, 'home/sessions/s/key.json');
+  for (const p of [kept, kept.replace('/sessions/', '/Sessions/'), kept.replace(/key\.json$/, 'KEY.JSON')]) assert.equal(run({ tool_name: 'Read', tool_input: { file_path: p } }).permissionDecision, 'deny', p);
+  for (const name of ['.agent-obf.json', '.Agent-Obf.JSON', '.agent-obf.j\u017fon']) {
+    assert.equal(run({ tool_name: 'Write', tool_input: { file_path: join(t, 'open', name), content: '{}' } }).permissionDecision, 'deny', name);
+    assert.equal(run({ tool_name: 'Bash', tool_input: { command: `echo {} > ${name}` } }).permissionDecision, 'ask', name);
+  }
+  assert.equal(run({ tool_name: 'Bash', tool_input: { command: `cat ${kept.toUpperCase()}` } }).permissionDecision, 'ask');
 });

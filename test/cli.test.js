@@ -1,6 +1,7 @@
 // The CLI's modes, run as a user runs them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { zip } from '../src/docx-write.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,6 +125,24 @@ test('scrub-dir: file names are scrubbed, a name met late is hidden early, and n
   // the two W2 files come to one name: both are kept
   assert.deepEqual(made.filter((f) => f.startsWith('vendor/')).map((f) => files[f]).sort(), ['vendor/Maria Thibodeaux/W2 Maria Thibodeaux.txt', 'vendor/Maria Thibodeaux/W2 Thibodeaux.txt']);
   assert.ok(Object.values(map).includes('Maria Thibodeaux'));
+});
+
+test('scrub-dir: a document that cannot be copied does not stop the rest, names that differ in case both stay, and what a file left unread is said', async () => {
+  const src = join(t, 'mixed'), out = join(t, 'mixed-safe'); mkdirSync(src);
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', enc = new TextEncoder();
+  const word = (...extra) => zip([['word/document.xml', enc.encode(`<w:document ${W}><w:body><w:p><w:r><w:t>Dr. Maria Thibodeaux called.</w:t></w:r></w:p></w:body></w:document>`)], ...extra]);
+  writeFileSync(join(src, 'bad.docx'), await word(['word/fontTable.xml', enc.encode(`<w:fonts ${W}><w:font w:name="MariaThibodeaux"/></w:fonts>`)]));
+  writeFileSync(join(src, 'good.docx'), await word(['word/media/image1.png', enc.encode('\x89PNG')]));
+  writeFileSync(join(src, 'W2 Maria Thibodeaux.txt'), 'One.\n'); writeFileSync(join(src, 'w2 Thibodeaux.txt'), 'Two.\n'); // W2 [PERSON_1] and w2 [PERSON_1]
+  const r = run(['scrub-dir', src, '--out', out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /no copy was made: the edited copy still held \d+ value.*bad\.docx/); assert.match(r.stderr, /note: good\.docx: 1 picture/); assert.match(r.stderr, /scrubbed 3 file\(s\)/);
+  const made = Object.keys(JSON.parse(readFileSync(`${out}.key.json`, 'utf8')).files);
+  assert.equal(new Set(made.map((f) => f.toLowerCase())).size, 3, made.join());
+  assert.deepEqual(made.filter((f) => /w2/i.test(f)).map((f) => readFileSync(join(out, f), 'utf8')).sort(), ['One.\n', 'Two.\n']);
+  // nothing could be copied: no key is left to block the next try
+  const only = join(t, 'only'); mkdirSync(only); writeFileSync(join(only, 'bad.docx'), readFileSync(join(src, 'bad.docx')));
+  assert.equal(run(['scrub-dir', only, '--out', join(t, 'only-safe')]).status, 1); assert.ok(!existsSync(join(t, 'only-safe.key.json')));
 });
 
 test('scan: a named file it cannot read fails, and the files it passed over are listed', () => {

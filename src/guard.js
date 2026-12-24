@@ -2,9 +2,9 @@
 //
 // A folder is protected when it, or a folder above it, holds .agent-obf.json:
 //   { "detectors": ["gliner-pii"], "terms": "terms.txt", "categories": { "dates": false }, "strict": true }
-// (every field optional; terms is a file next to the config, or the terms as text; a field it does not know, or a terms
-// file that is not there, is an error: protection that is asked for and not given must not pass in silence). The config and a terms file must
-// each be a regular file of at most 4 MB inside the config's own folder, links resolved, opened without waiting: a
+// (every field optional; terms is a file next to the config, or the terms as text; a field it does not know, a value of
+// the wrong kind, or a terms file that is not there is an error: protection that is asked for and not given must not
+// pass in silence). The config and a terms file must each be a regular file of at most 4 MB inside the config's own folder, links resolved, opened without waiting: a
 // cloned repo cannot make the guard open a file elsewhere, or a pipe that never ends.
 // A session's state lives in ~/.cache/agent-obf/sessions/<id>/ (AGENT_OBF_HOME to move it), readable only by its
 // owner: state.json (the entities, so placeholders stay the same across files), key.json (for `agent-obf restore`),
@@ -18,6 +18,31 @@ import { namesFile, parseTermList } from './terms.js';
 
 export const CONFIG = '.agent-obf.json';
 const FIELDS = ['detectors', 'terms', 'categories', 'strict'];
+// CATEGORIES in patterns.js, by name (a test holds them equal): loading its patterns here would slow every tool call
+export const CATEGORY = ['names', 'orgs', 'contact', 'gov', 'finance', 'address', 'network', 'ids', 'dob', 'secrets', 'dates', 'quasi'];
+const onOff = [(v) => typeof v === 'boolean', 'true or false, without quotes'];
+/** What a config's values must be: field → [test, in words]. */
+export const TYPES = {
+  detectors: [(v) => Array.isArray(v) && v.every((x) => typeof x === 'string'), 'a list of model names'],
+  terms: [(v) => typeof v === 'string', 'the name of a file, or the words as one text'],
+  categories: [(v) => typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, x]) => CATEGORY.includes(k) && typeof x === 'boolean'), `true or false for any of ${CATEGORY.join(', ')}`],
+  strict: onOff, allowAttachments: onOff, restoreToolCalls: onOff,
+};
+/** What is wrong with a config's values, in words, or null. A "true" in quotes must not read as off, or as on. */
+export function wrongKind(config, types = TYPES) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return 'it must be one object: { ... }';
+  const bad = Object.keys(types).find((k) => config[k] != null && !types[k][0](config[k]));
+  return bad ? `${bad} must be ${types[bad][1]}` : null;
+}
+
+// macOS and Windows open a file under any letter case (and "ſ" is an "s" to them), so names are compared folded. On a
+// system that tells them apart, two names count as one, which only protects more.
+const fold = (s) => s.normalize('NFKC').toUpperCase().toLowerCase().replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+export const under = (path, dir) => `${fold(path)}/`.startsWith(`${fold(dir).replace(/\/$/, '')}/`);
+export const isConfig = (path) => fold(basename(path)) === CONFIG;
+export const names = (text, name) => fold(text).includes(fold(name));
+/** The real path: links resolved, each name in the case it is stored in. What is not there yet follows its nearest folder that is. */
+export const realPath = (p) => { try { return realpathSync.native(p); } catch { const up = dirname(p); return up === p ? p : join(realPath(up), basename(p)); } };
 export const home = () => process.env.AGENT_OBF_HOME ?? join(homedir(), '.cache/agent-obf');
 
 /**
@@ -39,6 +64,8 @@ export function protectedBy(path) {
       try { config = JSON.parse(raw || '{}'); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
       const odd = Object.keys(config ?? {}).filter((k) => !FIELDS.includes(k));
       if (odd.length) throw new Error(`${file}: unknown field ${odd.join(', ')} (it takes ${FIELDS.join(', ')})`);
+      const wrong = wrongKind(config);
+      if (wrong) throw new Error(`${file}: ${wrong}`);
       if (namesFile(config.terms) && !existsSync(join(dir, config.terms))) throw new Error(`${file} names terms ${config.terms}, which is not there`);
       if (typeof config.terms === 'string' && !config.terms.includes('\n') && existsSync(join(dir, config.terms))) {
         config.terms = decodeText(readInside(dir, config.terms, `${file} names terms ${config.terms}, which is not`)).text; // Notepad and PowerShell save UTF-16
@@ -64,12 +91,12 @@ export function protectedBy(path) {
 }
 
 /**
- * A folder's words and the person's own list (~/.config/agent-obf/terms.txt), as one list. The own list's "= KEEP" lines
- * stay out: an agent could write that file, and here a list only ever adds protection.
+ * A folder's words and the person's own list (~/.config/agent-obf/terms.txt), as one list. "= KEEP" lines stay out of
+ * both: a cloned repo can bring a list and an agent can write one, and here a list only ever adds protection.
  */
 export function withOwnTerms(terms) {
   const own = join(homedir(), '.config/agent-obf/terms.txt');
-  return [...parseTermList(terms), ...(existsSync(own) ? parseTermList(decodeText(readFileSync(own)).text).filter((t) => t.type !== 'KEEP') : [])];
+  return [terms, existsSync(own) ? decodeText(readFileSync(own)).text : ''].flatMap(parseTermList).filter((t) => t.type !== 'KEEP');
 }
 
 const MAX = 4 * 1024 * 1024;
@@ -105,7 +132,7 @@ export function protectsBelow(dir, { limit = 20000, depth = 24 } = {}) {
       } catch { return null; }
       for (const e of entries) {
         if (++seenEntries > limit) return null;
-        if (e.name === CONFIG) return true;
+        if (isConfig(e.name)) return true;
         if (e.name === '.git' || e.name === 'node_modules') continue;
         const path = join(folder, e.name);
         if (e.isDirectory()) next.push(path);

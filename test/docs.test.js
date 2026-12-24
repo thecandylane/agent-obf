@@ -102,3 +102,10 @@ test('pptx and xlsx: chart labels, SmartArt and text boxes come out too', async 
   }), 'book.xlsx');
   assert.match(xlsx.text, /--- Charts ---\nBayou Freight\n\n--- Other text ---\nAsk Kedrin Olu/);
 });
+
+test('a line break with its own formatting, and a fixed hyphen, are read as Word and PowerPoint show them', async () => {
+  const slide = await extract(await zip({ 'ppt/presentation.xml': '<p:presentation/>', 'ppt/slides/slide1.xml': '<p:sld><a:p><a:r><a:t>Teche Partners</a:t></a:r><a:br><a:rPr lang="en-US"/></a:br><a:r><a:t>Date: 3 May</a:t></a:r></a:p></p:sld>' }), 'deck.pptx');
+  assert.match(slide.text, /Teche Partners\nDate: 3 May/);
+  const memo = await extract(await zip({ 'word/document.xml': '<w:document><w:body><w:p><w:r><w:t>337</w:t><w:noBreakHyphen/><w:t>555</w:t></w:r></w:p></w:body></w:document>' }), 'memo.docx');
+  assert.match(memo.text, /337-555/);
+});

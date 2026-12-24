@@ -38,7 +38,7 @@ test('#6: a value in a media part, or in a schema-named attribute, refuses the c
     'a font with the value inside': await docx([['word/fonts/font1.odttf', Buffer.from('xxMaria Thibodeauxxx')]]),
     'a Type= attribute': await docx([], '<Relationship Id="rId9" Type="Maria Thibodeaux" Target="styles.xml"/>'),
     'a ContentType= attribute': await docx([], '', '<Override PartName="/word/document.xml" ContentType="Maria Thibodeaux"/>'),
-    'a percent-escaped link': await docx([], '<Relationship Id="rId8" Type="x" Target="https://example.test/?n=Maria%20Thibodeaux" TargetMode="External"/>'),
+    'a percent-escaped link': await docx([], '<Relationship Id="rId8" Type="http://x/hyperlink" Target="https://example.test/?n=Maria%20Thibodeaux" TargetMode="External"/>'),
   };
   for (const [name, doc] of Object.entries(cases)) await assert.rejects(scrubDocx(doc, r), /still held/, name);
   // a text file the package keeps under word/media is never copied

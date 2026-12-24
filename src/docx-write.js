@@ -1,14 +1,20 @@
 // An edited copy of a Word document, with every value a scrub found replaced by its placeholder in place, so the
-// formatting, tables and layout stay. It covers the body, headers, footers, footnotes, endnotes, comments and link
+// formatting, tables and layout stay. Each line of the document is found in the text that was scrubbed and changed where
+// that text was, so the copy says what the scrubbed text says; what has no line there (alt text, a chart, a line with a
+// tracked deletion) has every value looked for in it. It covers the body, headers, footers, footnotes, endnotes, comments and link
 // targets. Tracked deletions are dropped and insertions accepted (old text and change authors would otherwise ride
 // along), and the author, editor, company and manager are cleared from the file's properties. Every other XML
-// part has its text and attribute values scrubbed; parts nothing here can check (building blocks, custom XML,
-// embedded files, the thumbnail, any file but pictures, fonts and recordings) are left out. The copy is read back,
-// every part of it: XML in full (schema-named attributes too), a picture that reads as text (an SVG) as XML, and
-// the bytes of pictures and fonts as UTF-8 and UTF-16 in either byte order, and every value folded as the text's leak
-// gate folds it (TECHE PARTNERS, TechePartners). If any value survived, no file is returned. Parts are read in their own encoding (UTF-16 too) and
-// written as UTF-8; a part that cannot be decoded refuses the copy. Runs in Node and browsers.
-import { unzip, extract, xmlPart } from './docs.js';
+// part has its text and attribute values scrubbed. What a person never sees in the text, so could not check, does not
+// come along: only the parts KEPT names are copied (no building blocks, custom XML, embedded files, signatures or
+// thumbnail); mail-merge sources, document variables, add-ins' field data and links to files on a computer or a
+// network go; the styles, bookmarks and pictures a person named, the theme and a chart's sheets get plain names. Font
+// names stay. The copy is read back, every part of it: text and attribute values in full (schema-named ones too), a
+// picture that reads as text (an SVG) as XML, and the bytes of pictures and fonts as UTF-8 and UTF-16 in either byte
+// order, and every value folded as the text's leak gate folds it (TECHE PARTNERS, TechePartners). If it holds a value
+// the scrubbed text does not, no file is returned; what Word writes in every file (standard()) is no value. Parts are
+// read in their own encoding (UTF-16 too) and written as UTF-8; a part that cannot be decoded refuses the copy. Runs in
+// Node and browsers.
+import { unzip, extract, xmlPart, MARK } from './docs.js';
 import { leaksIn } from './engine.js';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -25,58 +31,119 @@ function needlesOf(entities) {
   const list = [];
   for (const e of entities) for (const v of new Set(e.values)) if (v.trim().length >= 2) list.push([v, `[${e.id}]`]);
   list.sort((a, b) => b[0].length - a[0].length);
-  return list.map(([v, p]) => [new RegExp(`(?<![\\p{L}\\p{N}])${reEsc(v)}(?![\\p{L}\\p{N}])`, 'gu'), p, v]);
+  // the text was read with the spaces before a line's end taken off
+  return list.map(([v, p]) => [new RegExp(`(?<![\\p{L}\\p{N}])${reEsc(v).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'gu'), p, v]);
 }
 
-/** Replace inside one WordprocessingML or DrawingML part (a chart, SmartArt), paragraph by paragraph, across run boundaries. */
-function scrubPart(xml, needles) {
+// paragraphs, their text, and the breaks, tabs and hyphens that are elements: without them "Teche Partners<br/>Date" is one word
+const PIECES = new RegExp(`<[wa]:p\\b[^<>]*/>|<[wa]:p\\b[^<>]*>|</[wa]:p>|<(w:t|w:instrText|a:t)(?:\\s[^<>]*)?>((?:(?!</?(?:w:t|w:instrText|a:t)\\b)[\\s\\S])*)</\\1>|<(${Object.keys(MARK).join('|')})\\b[^<>]*>`, 'g');
+
+const MARKS = new RegExp(`<(${Object.keys(MARK).join('|')})\\b[^<>]*>`, 'g');
+
+/** The scrubbed text's lines, each with the edits that touch it, and where every line's words are. */
+function linesOf(text, edits) {
+  const lines = [], index = new Map();
+  let at = 0;
+  for (const raw of text.split('\n')) {
+    const words = raw.trim(), start = at + raw.indexOf(words);
+    at += raw.length + 1;
+    if (!words) continue;
+    if (!index.has(words)) index.set(words, []);
+    index.get(words).push(lines.length);
+    lines.push({ start, end: start + words.length, edits: [] });
+  }
+  let k = 0;
+  for (const e of edits) {
+    while (k < lines.length && lines[k].end <= e.start) k++;
+    for (let i = k; i < lines.length && lines[i].start < e.end; i++) lines[i].edits.push(e);
+  }
+  // the first line with these words from `from` on, or else from `base` on
+  const find = (words, from, base) => {
+    const all = index.get(words) ?? [];
+    let a = 0, b = all.length;
+    while (a < b) { const m = (a + b) >> 1; if (all[m] < from) a = m + 1; else b = m; }
+    return all[a] ?? (from > base ? find(words, base, base) : undefined);
+  };
+  return { lines, find };
+}
+
+/**
+ * Replace inside one WordprocessingML or DrawingML part (a chart, SmartArt), paragraph by paragraph, across run
+ * boundaries. where: { lines, find, base }, the scrubbed text's lines and the first one of this part; the text of a
+ * paragraph all of whose lines are there is final, and handed to hide(), which returns what stands for it until then.
+ */
+function scrubPart(xml, needles, where, hide) {
   const runs = []; // { a, b: the inner text's offsets in xml, text, para }
   const stack = [];
   let next = 0;
+  const space = (at, para) => runs.push({ mark: true, a: at, b: at, text: ' ', para }); // as the text was read: a field code stands on its own
   // w:t is text; w:instrText is a field code, which can hold a link: HYPERLINK "mailto:maria@…". Every pattern in
   // this file stays linear as docs.js's do: attributes are [^<>]*, a body stops at the next tag of its own name.
-  for (const m of xml.matchAll(/<[wa]:p\b[^<>]*\/>|<[wa]:p\b[^<>]*>|<\/[wa]:p>|<(w:t|w:instrText|a:t)(?:\s[^<>]*)?>((?:(?!<\/?(?:w:t|w:instrText|a:t)\b)[\s\S])*)<\/\1>/g)) {
-    if (m[1]) {
-      const a = m.index + m[0].indexOf('>') + 1;
-      runs.push({ a, b: a + m[2].length, open: [m.index, a], text: unesc(m[2]), para: stack.at(-1) ?? -1 });
+  for (const m of xml.matchAll(PIECES)) {
+    const para = stack.at(-1) ?? -1;
+    if (m[3]) runs.push({ mark: true, a: m.index, b: m.index + (m[0].endsWith('/>') ? m[0].length : 0), text: MARK[m[3]], para });
+    else if (m[1]) {
+      const a = m.index + m[0].indexOf('>') + 1, code = m[1] === 'w:instrText';
+      if (code) space(m.index, para);
+      runs.push({ a, b: a + m[2].length, open: [m.index, a], text: unesc(m[2]), para, code });
+      if (code) space(m.index + m[0].length, para);
     } else if (m[0][1] === '/') stack.pop();
     else if (!m[0].endsWith('/>')) stack.push(next++);
   }
   const byPara = new Map();
   for (const r of runs) { if (!byPara.has(r.para)) byPara.set(r.para, []); byPara.get(r.para).push(r); }
+  let from = where?.base ?? 0;
   for (const rs of byPara.values()) {
     const full = rs.map((r) => r.text).join('');
     if (!full.trim()) continue;
-    const owner = []; // char index → [run, offset]
-    rs.forEach((r) => { for (let k = 0; k < r.text.length; k++) owner.push([r, k]); });
-    const cut = new Uint8Array(full.length);
+    const owner = []; // char index → its run
+    for (const r of rs) for (let k = 0; k < r.text.length; k++) owner.push(r);
+    const cut = new Uint8Array(full.length), done = new Uint8Array(full.length);
     const put = new Map(); // char index → placeholder
-    for (const [re, ph] of needles) {
+    let known = !!where, at = 0;
+    for (const raw of where ? full.split('\n') : []) {
+      const words = raw.trim(), a = at + raw.indexOf(words);
+      at += raw.length + 1;
+      if (!words) continue;
+      const n = where.find(words, from, where.base);
+      if (n === undefined) { known = false; continue; }
+      from = n + 1;
+      const line = where.lines[n];
+      done.fill(1, a, a + words.length);
+      for (const e of line.edits) {
+        if (e.start >= line.start) put.set(a + e.start - line.start, `[${e.id}]`);
+        // a value that runs on into the next line takes the break with it
+        cut.fill(1, a + Math.max(0, e.start - line.start), e.end > line.end ? at : a + e.end - line.start);
+      }
+    }
+    if (!known) for (const [re, ph] of needles) {
       re.lastIndex = 0;
       for (const m of full.matchAll(re)) {
         const a = m.index, b = a + m[0].length;
-        if (cut.subarray(a, b).some(Boolean)) continue; // a longer value already took it
+        if (cut.subarray(a, b).some(Boolean) || done.subarray(a, b).some(Boolean)) continue; // a longer value, or a line's own edits, have it
         cut.fill(1, a, b);
         put.set(a, ph);
       }
     }
-    if (!put.size) continue;
+    if (!put.size && !cut.some(Boolean) && !known) continue;
     for (const r of rs) r.out = '';
     for (let i = 0; i < full.length; i++) {
-      const [r] = owner[i];
-      if (put.has(i)) r.out += put.get(i);
-      if (!cut[i]) r.out += full[i];
+      if (put.has(i)) owner[i].out += put.get(i);
+      if (!cut[i]) owner[i].out += full[i];
     }
-    for (const r of rs) r.changed = r.out !== r.text;
+    for (const r of rs) { r.changed = r.out !== r.text; r.final = known && !r.mark && !r.code; }
   }
-  // write back from the end, so earlier offsets stay right
-  for (const r of [...runs].reverse()) {
-    if (!r.changed) continue;
+  const parts = [];
+  let at = 0;
+  for (const r of runs) {
+    if (!r.changed && !r.final) continue;
+    if (r.mark) { parts.push(xml.slice(at, r.a)); at = r.b; continue; } // a break inside a value goes with it
     const tag = xml.slice(r.open[0], r.open[1]);
-    const preserved = /^<a:|xml:space=/.test(tag) ? tag : tag.replace(/^<w:(t|instrText)/, '<w:$1 xml:space="preserve"');
-    xml = xml.slice(0, r.open[0]) + preserved + esc(r.out) + xml.slice(r.b);
+    const preserved = !r.changed || /^<a:|xml:space=/.test(tag) ? tag : tag.replace(/^<w:(t|instrText)/, '<w:$1 xml:space="preserve"');
+    parts.push(xml.slice(at, r.open[0]), preserved, r.final ? hide(r.out) : esc(r.out));
+    at = r.b;
   }
-  return xml;
+  return parts.join('') + xml.slice(at);
 }
 
 function dropHistory(xml) {
@@ -89,20 +156,40 @@ function dropHistory(xml) {
     .replace(/\bw:initials="[^"]*"/g, 'w:initials="R"');
 }
 
-// left out of the copy: glossary (building blocks), custom XML (content-control data), embedded files and controls,
-// add-ins' saved settings, the thumbnail, and any part that is neither XML nor a picture, font or recording Word shows (a .txt in word/media)
-const DROP = /^(?:word\/glossary\/|customXml\/|word\/embeddings\/|word\/activeX\/|word\/webextensions\/|docProps\/thumbnail\.)/i;
+// the parts that are copied, besides the pictures, fonts and recordings Word shows (MEDIA); anything else is left out
+const KEPT = /^(?:\[Content_Types\]\.xml|_rels\/\.rels|docProps\/(?:core|app|custom)\.xml|word\/(?:(?:document|styles|settings|numbering|fontTable|people|footnotes|endnotes|comments\w*|header\w*|footer\w*)\.xml|(?:charts|diagrams|drawings|theme|ink)\/[^/]+\.xml|(?:(?:charts|diagrams|drawings|theme)\/)?_rels\/[^/]+\.rels))$/i;
 const isXml = (name) => /\.(?:xml|rels|vml)$/i.test(name);
 const MEDIA = /^word\/(?:media|fonts)\/[^/]+\.(?:png|jpe?g|gif|bmp|tiff?|emf|wmf|emz|wmz|svg|webp|wdp|jxr|ico|odttf|ttf|otf|fntdata|wav|mp3|m4a|wma|mp4|wmv|avi|mov)$/i;
-const dropped = (name) => DROP.test(name) || (!isXml(name) && !MEDIA.test(name));
+const dropped = (name) => !(KEPT.test(name) || MEDIA.test(name)) || (/[^/]\.rels$/.test(name) && dropped(name.replace(/_rels\/([^/]+)\.rels$/, '$1')));
 // a rels file's target, as a name in the zip
 const partOf = (rels, target) => new URL(target, `http://x/${rels.replace(/_rels\/[^/]*$/, '')}`).pathname.slice(1);
+const STORY = /^word\/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$/; // the parts a person reads
+// characters that stand for finished text while a part is rewritten; a part that holds one has every value looked for
+const PRIVATE_USE = /[\u{f0000}-\u{10ffff}]|&#(?:x0*(?:f|10)[\da-f]{4}|0*(?:98|99|1[01]\d)\d{4});/iu;
 // schema names, never document content
 const STRUCTURAL = /^(?:xmlns(?::.*)?|Type|ContentType|PartName|Extension|mc:\w+)$/;
+// what the file format or Word itself wrote, the same in anyone's document: a client named Lines or Times is not in it.
+// The namespaces and types of the format, its parts' own names, the languages, Word's styles and the usual fonts
+const STANDARD = /^(?:https?:\/\/(?:schemas\.(?:openxmlformats\.org|microsoft\.com|libreoffice\.org)|www\.w3\.org|purl\.org|purl\.oclc\.org\/ooxml)\/|urn:schemas-microsoft-com:|application\/(?:vnd\.(?:openxmlformats|ms)-|xml$)|image\/)[\w./+:#-]*$/;
+const PART_NAME = /^(?:\/|\.\.\/)?(?:\[Content_Types\]\.xml|_rels\/\.rels|docProps\/(?:core|app|custom)\.xml|(?:word\/)?(?:(?:charts|diagrams|drawings|theme|ink|media|fonts)\/)?(?:_rels\/)?(?:document|styles|settings|numbering|fontTable|people|footnotes|endnotes|comments(?:Extended|Extensible|Ids)?|header|footer|theme|chart|colors|style|data|layout|quickStyle|drawing|image|font|ink)\d*\.[a-z]{2,5}(?:\.rels)?)$/;
+const FONTS = new RegExp(`^(?:${['Times(?: New Roman)?', 'Courier(?: New)?', 'Arial(?: Black| Narrow| Unicode MS)?', 'Helvetica(?: Neue)?', 'Calibri(?: Light)?', 'Cambria(?: Math)?', 'Aptos(?: Display| Narrow| Mono)?', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS',
+  'Garamond', 'Century(?: Gothic| Schoolbook)?', 'Book Antiqua', 'Bookman Old Style', 'Palatino(?: Linotype)?', 'Candara', 'Consolas', 'Constantia', 'Corbel', 'Franklin Gothic (?:Book|Medium)', 'Gill Sans(?: MT)?', 'Segoe UI(?: Symbol| Emoji)?',
+  'Symbol', 'Wingdings(?: [23])?', 'Webdings', 'Lucida (?:Console|Grande|Sans Unicode)', 'MS (?:Mincho|Gothic|PMincho|PGothic)', 'SimSun', 'Liberation (?:Sans|Serif|Mono)', 'Open Sans', 'Roboto', 'Lato'].join('|')})$`);
+const standard = (tag, name, v) => (STRUCTURAL.test(name) || /^(?:\w+:)?uri$/.test(name) ? STANDARD.test(v) || PART_NAME.test(v) || (name === 'Extension' && /^\w{2,5}$/.test(v)) || name === 'mc:Ignorable' || name === 'mc:Requires'
+  : /^<Relationship\s/.test(tag) ? name === 'Target' && PART_NAME.test(v)
+  : /^<w:(?:lsdException|name|style|pStyle|rStyle|tblStyle|basedOn|next|link|styleLink|numStyleLink|clickAndTypeStyle|defaultTableStyle)\s/.test(tag) ? builtIn(v)
+  : /^w:(?:rsid\w*|fill)$|^w14:(?:paraId|textId)$/.test(name) || /^<(?:w:color|w:nsid|w:tmpl|w:rsid\w*|a:srgbClr|a:sysClr)\s/.test(tag) ? /^(?:[\dA-Fa-f]{6}(?:[\dA-Fa-f]{2})?|window(?:Text)?)$/.test(v)
+  : /^<w:multiLevelType\s/.test(tag) ? /^(?:single|multi|hybridMulti)[lL]evel$/.test(v)
+  // a theme's font for each script, one list in every document
+  : /^<a:font\s[^<>]*\bscript=/.test(tag) ? true
+  : /^<w:compatSetting\s/.test(tag) ? /^(?:compatibilityMode|overrideTableStyleFontSizeAndJustification|enableOpenTypeFeatures|doNotFlipMirrorIndents|differentiateMultirowTableHeaders|useWord2013TrackBottomHyphenation)$/.test(v)
+  : /^<w:(?:lang|themeFontLang)\s/.test(tag) ? /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(v)
+  : /^<(?:w:rFonts|w:font|w:altName|w:sym|a:latin|a:ea|a:cs|a:sym|a:font|a:buFont)\s/.test(tag) && FONTS.test(v));
 
 /**
  * Calls text(t) for each text node and attr(v) for each attribute value (both unescaped); returns the rewritten XML.
- * Schema-named attributes are passed over unless all is set (the read-back sees them; the writer never rewrites them).
+ * Schema-named attributes are passed over unless all is set (the read-back sees them; the writer never rewrites them),
+ * and so is what is the same in anyone's document, always.
  */
 function eachValue(xml, text, attr, all = false) {
   return xml.replace(/(<(?:[^<>"']|"[^<"]*"|'[^<']*')*>)|([^<]+)/g, (m, tag, t) => {
@@ -110,11 +197,41 @@ function eachValue(xml, text, attr, all = false) {
     if (/^<[!?]/.test(tag)) { text(tag); return tag; } // CDATA is seen by the read-back, never rewritten
     return tag.replace(/(\s([\w:.-]+)\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (a, pre, name, dq, sq) => {
       if (!all && STRUCTURAL.test(name)) return a;
-      const v = unesc(dq ?? sq), out = attr(v);
+      const v = unesc(dq ?? sq);
+      if (standard(tag, name, v)) return a;
+      const out = attr(v);
       return out === v ? a : `${pre}"${escAttr(out)}"`;
     });
   });
 }
+
+// Word's own style names, their spaces and case aside ("heading 1", "Heading 1 Char"); any other is a name someone chose
+const BUILT_IN = new RegExp(`^(?:${[
+  'normal(?:indent|table|web)?', '(?:heading|toc|index)[1-9]', '(?:toc|toa|index|note)heading', '(?:message)?header', 'footer', 'caption', '(?:foot|end)note(?:text|reference)',
+  '(?:annotation|comment)(?:text|reference|subject)', 'tableof(?:figures|authorities)', 'envelope(?:address|return)', '(?:line|page)number', 'macro(?:text)?', 'list(?:bullet|number|continue)?[2-5]?',
+  '(?:sub)?title', 'closing', 'signature', 'defaultparagraphfont', 'bodytext(?:first)?(?:indent)?[23]?', 'salutation', 'date', 'blocktext', '(?:followed|smart)?hyperlink', 'strong',
+  '(?:subtle|intense)?(?:emphasis|reference|quote)', 'documentmap', 'plaintext', 'emailsignature', 'html(?:topofform|bottomofform|acronym|address|cite|code|definition|keyboard|preformatted|sample|typewriter|variable)',
+  'nolist', 'outlinelist[1-3]', '1ai', 'articlesection', '111111', 'balloontext', 'placeholdertext', 'nospacing', 'revision', 'listparagraph', 'booktitle', 'bibliography', '(?:unresolved)?mention', 'hashtag', 'smartlink',
+  'table(?:grid|theme|normal|simple|classic|colorful|columns|list|3deffects|contemporary|elegant|professional|subtle|web)[1-8]?(?:light)?', 'gridtablelight', 'plaintable[1-5]',
+  '(?:light|medium|dark|colorful)(?:shading|list|grid)[1-3]?(?:accent[1-6])?', '(?:grid|list)table[1-7](?:light|dark|colorful)?(?:accent[1-6])?',
+].join('|')})(?:char)?$`);
+const builtIn = (s) => BUILT_IN.test(s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+/** A style id → the id it has in the copy: Word's own stay, the ones someone named become Style1, Style2, ... */
+function styleIds(xml = '') {
+  const map = new Map();
+  let n = 0;
+  const idOf = (id, name = id) => { if (!map.has(id)) map.set(id, builtIn(name) ? id : `Style${++n}`); return map.get(id); };
+  for (const [, tag, body] of xml.matchAll(STYLE)) idOf(attrOf(tag, 'w:styleId') ?? '', attrOf(body.match(/<w:name\b[^<>]*>/)?.[0] ?? '', 'w:val') ?? '');
+  return idOf;
+}
+const STYLE = /<w:style\b([^<>]*)>((?:(?!<\/?w:style\b)[\s\S])*)<\/w:style>/g;
+const STYLE_REF = /(<w:(?:pStyle|rStyle|tblStyle|basedOn|next|link|styleLink|numStyleLink|clickAndTypeStyle|defaultTableStyle)\b[^<>]*?\bw:val=)(?:"([^"]*)"|'([^']*)')/g;
+// a field that points at a bookmark: REF name, PAGEREF name, HYPERLINK \l "name"
+// ponytail: a field code split over several runs keeps the old name, so that cross-reference breaks when Word updates it
+const MARK_REF = /(\b(?:PAGE|NOTE)?REF\s+|\\l\s+(?:"|&quot;)?)([\p{L}_][\p{L}\p{N}_]*)/giu;
+const attrOf = (tag, name) => { const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)); return m && unesc(m[1] ?? m[2]); };
+/** Elements by name, with all they hold. */
+const without = (xml, ...tags) => xml.replace(new RegExp(`<(${tags.join('|')})\\b(?:[^<>"']|"[^<"]*"|'[^<']*')*?(?:\\/>|>(?:(?!<\\/?\\1\\b)[\\s\\S])*<\\/\\1>)`, 'g'), '');
 
 const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc32 = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
@@ -152,40 +269,87 @@ export async function scrubDocx(bytes, result) {
   const entries = unzip(bytes);
   if (!entries.has('word/document.xml')) throw new Error('not a Word document');
   const needles = needlesOf(result.entities);
+  // the text the scrub was given, and what it became. A result for another text, or one with no edits, has every value
+  // looked for instead, and the copy may hold none
+  const given = result.edits ? (await extract(bytes, 'document.docx')).text : '';
+  const same = !!result.edits && result.spans.every((s) => given.slice(s.start, s.end) === s.text);
+  let scrubbed = '', upTo = 0;
+  if (same) { for (const e of result.edits) { scrubbed += given.slice(upTo, e.start) + `[${e.id}]`; upTo = e.end; } scrubbed += given.slice(upTo); }
+  const text = same ? linesOf(given, result.edits) : null;
+  const partLines = (name) => {
+    const label = { header: 'Header', footer: 'Footer', footnotes: 'Footnotes', endnotes: 'Endnotes', comments: 'Comments' }[name.replace(/^word\/|\d*\.xml$/g, '')];
+    const base = !text ? undefined : name === 'word/document.xml' ? 0 : label && text.find(`--- ${label} ---`, 0, 0);
+    return base === undefined ? null : { ...text, base };
+  };
   const enc = new TextEncoder();
   const swap = (s) => needles.reduce((t, [re, ph]) => t.replace(re, ph), s);
   // a value of 2 or 3 bytes turns up by chance in any picture or font, so one that holds such a value is copied empty
   // (Word shows a picture it cannot read as a blank box); longer values refuse the copy below
   const short = needles.flatMap(([, , v]) => [enc.encode(v), utf16le(v), utf16be(v)]).filter((b) => b.length < 4).map(latin1);
   const files = [];
+  // bookmarks: Word's own (_Toc123, _Ref123) keep their names; one name in two parts is one bookmark
+  const marks = new Map();
+  const mark = (s) => { const k = s.toLowerCase(); if (/^_(?:toc|ref|hlk|hlt|goback)\w*$/.test(k)) return s; if (!marks.has(k)) marks.set(k, `Mark${marks.size + 1}`); return marks.get(k); };
+  let shapes = 0;
+  const idOf = styleIds(entries.has('word/styles.xml') ? xmlPart(await entries.get('word/styles.xml')()) : '');
   for (const [name, read] of entries) {
     if (dropped(name)) continue;
     let data = await read();
     if (!isXml(name)) { const raw = latin1(data); files.push([name, short.some((b) => raw.includes(b)) ? new Uint8Array(0) : data]); continue; }
     // read in the part's own encoding, written back as UTF-8: the declaration says so
-    let xml = xmlPart(data).replace(/^(<\?xml[^>]*?\bencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"').replace(/<!--(?:(?!<!--)[\s\S])*?-->/g, '')
-      // the embedded object, control or chart workbook is gone: drop what pointed at it
-      .replace(/<(o:OLEObject|c:externalData|w:control)\b(?:[^<>"']|"[^<"]*"|'[^<']*')*?(?:\/>|>(?:(?!<\/?\1\b)[\s\S])*<\/\1>)/g, '');
-    if (/^word\/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$/.test(name)) {
-      xml = scrubPart(dropHistory(xml), needles);
+    let xml = xmlPart(data).replace(/^(<\?xml[^>]*?\bencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"').replace(/<!--(?:(?!<!--)[\s\S])*?-->/g, '');
+    // the embedded object, control, chart workbook or custom XML is gone: drop what pointed at it
+    xml = without(xml, 'o:OLEObject', 'c:externalData', 'w:control', 'w:altChunk', 'w:dataBinding', 'w15:dataBinding', 'w:smartTagPr', 'w:customXmlPr',
+      'w:placeholder', 'w:docPartCategory', 'w15:sectionTitle', 'w:fldData', 'w:permStart', 'w:permEnd', 'w:entryMacro', 'w:exitMacro', 'c:pivotSource')
+      // a picture's name is often its file's; its alt text is read, and stays
+      .replace(/(<(?:wp:docPr|\w+:cNvPr)\b(?:[^<>"']|"[^<"]*"|'[^<']*')*?\sname=)(?:"[^"]*"|'[^']*')/g, '$1"Object"')
+      .replace(/<\/?w:(?:smartTag|customXml)\b[^<>]*>/g, '').replace(STYLE_REF, (m, pre, dq, sq) => `${pre}"${escAttr(idOf(unesc(dq ?? sq)))}"`);
+    if (STORY.test(name)) {
+      // finished text is out of the way of the replacing that follows, as one private-use character a run
+      const held = [], taken = PRIVATE_USE.test(xml);
+      xml = scrubPart(dropHistory(xml), needles, taken ? null : partLines(name), (t) => (held.length < 0x1ffff ? String.fromCodePoint(0xf0000 + held.push(t) - 1) : esc(t)))
+        .replace(/(<w:bookmarkStart\b[^<>]*?\sw:name=|<w:hyperlink\b(?:[^<>"']|"[^<"]*"|'[^<']*')*?\sw:anchor=|<w:name\b[^<>]*?\sw:val=)(?:"([^"]*)"|'([^']*)')/g, (m, pre, dq, sq) => `${pre}"${escAttr(mark(unesc(dq ?? sq)))}"`)
+        .replace(/<w:instrText\b[^<>]*>[^<]*|\sw:instr=(?:"[^"]*"|'[^']*')/g, (m) => m.replace(MARK_REF, (n, pre, s) => pre + mark(s)))
+        .replace(/(<v:(?!shapetype\b)\w+\b(?:[^<>"']|"[^<"]*"|'[^<']*')*?\sid=)(?:"(?!_x0000_)[^"]*"|'[^']*')/g, (m, pre) => `${pre}"Object${++shapes}"`);
+      xml = eachValue(xml, swap, swap);
+      files.push([name, enc.encode(held.length ? xml.replace(/[\u{f0000}-\u{10ffff}]/gu, (c) => esc(held[c.codePointAt(0) - 0xf0000])) : xml)]);
+      continue;
     } else if (/^word\/(?:charts|diagrams|drawings)\/[^/]*\.xml$/.test(name)) {
-      xml = scrubPart(xml, needles);
+      // the cells a chart was drawn from are gone with its workbook; the figures it shows are in the chart
+      xml = scrubPart(xml, needles, null).replace(/<(c\w*:(?:f|sqref))\b[^<>]*>(?:(?!<\/?\1\b)[\s\S])*<\/\1>/g, '<$1>Sheet1!$$A$$1</$1>')
+        .replace(/\sphldrT=(?:"[^"]*"|'[^']*')/g, '').replace(/(<dgm:(?:title|desc)\b[^<>]*?\sval=)(?:"[^"]*"|'[^']*')/g, '$1""');
+    } else if (name === 'word/styles.xml') {
+      xml = without(xml, 'w:aliases').replace(STYLE, (m, tag, body) => {
+        const to = idOf(attrOf(tag, 'w:styleId') ?? '');
+        return `<w:style${tag.replace(/\bw:styleId=(?:"[^"]*"|'[^']*')/, () => `w:styleId="${escAttr(to)}"`)}>${/^Style\d+$/.test(to) ? body.replace(/(<w:name\b[^<>]*?\bw:val=)(?:"[^"]*"|'[^']*')/, (n, pre) => `${pre}"${to.replace('Style', 'Style ')}"`) : body}</w:style>`;
+      });
+    } else if (name === 'word/settings.xml') {
+      xml = without(xml, 'w:mailMerge', 'w:attachedTemplate', 'w:docVars', 'w:captions', 'w:attachedSchema', 'w:smartTagType', 'w:saveThroughXslt', 'sl:schemaLibrary');
+    } else if (name === 'word/numbering.xml') {
+      xml = without(xml, 'w:name');
+    } else if (/^word\/theme\/[^/]*\.xml$/.test(name)) {
+      xml = xml.replace(/(\sname=)(?:"[^"]*"|'[^']*')/g, '$1"Office"');
     } else if (/^word\/people\.xml$/.test(name)) {
-      xml = xml.replace(/\b(w|w15):author="[^"]*"/g, '$1:author="Reviewer"').replace(/<w15:presenceInfo\b[^<>]*\/>/g, '');
+      xml = without(xml, 'w15:presenceInfo').replace(/\b(w|w15):author="[^"]*"/g, '$1:author="Reviewer"');
     } else if (/\.rels$/.test(name)) {
       xml = xml.replace(/<Relationship\b[^<>]*>/g, (rel) => {
-        const t = rel.match(/\bTarget="([^"]*)"/)?.[1];
-        return t != null && !/\bTargetMode="External"/.test(rel) && dropped(partOf(name, unesc(t))) ? '' : rel;
+        const t = attrOf(rel, 'Target') ?? '';
+        if (attrOf(rel, 'TargetMode') !== 'External') return dropped(partOf(name, t)) ? '' : rel;
+        // outside the file, only a link in the text to the web or a mailbox stays: a linked workbook, picture or template
+        // is a path on someone's computer
+        return /^word\/_rels\//.test(name) && /hyperlink$/.test(attrOf(rel, 'Type') ?? '') && /^(?:https?:|mailto:|tel:|#)/i.test(t) ? rel : rel.replace(/\bTarget=(?:"[^"]*"|'[^']*')/, 'Target="#"');
       })
         // a link to mailto:maria@… or a client's site points nowhere in the copy
         .replace(/\bTarget="([^"]*)"/g, (m, t) => (needles.some(([re]) => (re.lastIndex = 0, re.test(unesc(t)))) ? 'Target="#"' : m));
     } else if (name === '[Content_Types].xml') {
       xml = xml.replace(/<Override\b[^<>]*>/g, (m) => { const p = m.match(/\bPartName="\/?([^"]*)"/)?.[1]; return p != null && dropped(p) ? '' : m; });
     } else if (name === 'docProps/core.xml') {
-      xml = xml.replace(/<(dc:creator|cp:lastModifiedBy|dc:title|dc:subject|cp:keywords|dc:description|cp:category)>(?:(?!<\/?\1\b)[\s\S])*<\/\1>/g, '<$1></$1>');
+      // nothing but dates and the revision number stays
+      xml = xml.replace(/<(dc:creator|cp:lastModifiedBy|dc:title|dc:subject|cp:keywords|dc:description|cp:category|cp:contentStatus|cp:version|dc:identifier)>(?:(?!<\/?\1\b)[\s\S])*<\/\1>/g, '<$1></$1>');
     } else if (name === 'docProps/app.xml') {
-      xml = xml.replace(/<(Company|Manager|HyperlinkBase)>(?:(?!<\/?\1\b)[\s\S])*<\/\1>/g, '<$1></$1>');
+      xml = '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"/>'; // company, manager, template, links
     }
+    if (name === 'docProps/custom.xml') xml = xml.replace(/\slinkTarget=(?:"[^"]*"|'[^']*')/g, '');
     // then every text node and attribute value in every part: alt text, titles of parts, SmartArt, chart labels
     files.push([name, enc.encode(eachValue(xml, swap, swap))]);
   }
@@ -194,7 +358,7 @@ export async function scrubDocx(bytes, result) {
   const seen = [(await extract(out, 'copy.docx')).text];
   const binary = []; // the parts copied as they are, one byte a character
   for (const [name, read] of unzip(out)) {
-    seen.push(name);
+    if (!PART_NAME.test(name)) seen.push(name);
     const raw = await read();
     let xml;
     if (isXml(name)) xml = xmlPart(raw);
@@ -203,19 +367,39 @@ export async function scrubDocx(bytes, result) {
       // a picture that is text (an SVG) is read as XML too: '&#77;aria' or <tspan>s are a name to whoever draws it
       try { xml = xmlPart(raw); } catch { continue; }
     }
-    const nodes = [];
     // every attribute value, schema names too, as written and with %-escapes decoded (a link's query string)
-    eachValue(xml, (t) => (nodes.push(t), t), (v) => (seen.push(v, unpct(v), unpct(v.replace(/\+/g, ' '))), v), true);
-    seen.push(xml, ...nodes, nodes.join(''));
+    const attr = (v) => (seen.push(v, unpct(v), unpct(v.replace(/\+/g, ' '))), v);
+    const nodes = [], text = (t) => (nodes.push(t), t);
+    // the text of a part a person reads, a paragraph at a time: "Jan" is not in "January" because the word is two runs.
+    // What stands outside the runs, and every text node of the other parts, is read on its own, and those joined up too
+    if (STORY.test(name)) {
+      eachValue(xml, (t) => t, attr, true);
+      for (const p of xml.split(/<\/?[wa]:p\b[^<>]*>/)) {
+        seen.push(unesc(p.replace(MARKS, (m, tag) => MARK[tag]).replace(/<\/?w:instrText\b[^<>]*>/g, ' ').replace(/<[^<>]*>/g, '')));
+        eachValue(p.replace(/<(w:t|a:t)(?:\s[^<>]*)?>[^<]*<\/\1>/g, ''), text, (v) => v);
+      }
+      seen.push(...nodes);
+    } else {
+      eachValue(xml, text, attr, true);
+      seen.push(...nodes, nodes.join(''));
+    }
+    // CDATA and instructions to a program, and in a part with names from outside the format, the names too
+    seen.push(...(xml.match(/<!\[CDATA\[(?:(?!\]\]>)[\s\S])*|<(?:!(?!\[CDATA)|\?(?!xml\s))[^<>]*>/g) ?? []));
+    if ([...xml.matchAll(/\sxmlns(?::[\w.-]+)?\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].some((m) => !STANDARD.test(m[1] ?? m[2]))) seen.push(xml);
   }
   // a picture or font with a value in its bytes (text after the image's end, metadata), as UTF-8 or UTF-16 either
   // way round
   const inBinary = (v) => [enc.encode(v), utf16le(v), utf16be(v)].some((b) => binary.some((p) => p.includes(latin1(b))));
-  const left = needles.filter(([re, , v]) => seen.some((s) => (re.lastIndex = 0, re.test(s))) || inBinary(v));
+  // a word the scrubbed text still holds ("termination", though TERMINATION was hidden) may be in the copy too, as often
+  const times = (re, s) => { re.lastIndex = 0; return s.match(re)?.length ?? 0; };
+  const over = (count, of) => count(seen[0]) > of || (!of && seen.some((s) => count(s)));
+  const left = needles.filter(([re, , v]) => over((s) => times(re, s), times(re, scrubbed)) || inBinary(v));
   // and everything read, folded as the text's leak gate folds it: another case or width, a look-alike letter, an
   // invisible mark, no space between the words (Word's styleId for a style named "Teche Partners" is TechePartners).
   // One pass over all of it, kept apart by a letter and more than three separators so nothing joins across.
-  const folded = leaksIn(seen.join('\n\n\n\nx\n\n\n\n'), result.entities);
+  const words = (s) => { const n = new Map(); for (const h of leaksIn(s, result.entities)) { const w = h.text.replace(/[^\p{L}\p{N}]/gu, ''); n.set(w, (n.get(w) ?? 0) + 1); } return n; };
+  const before = words(scrubbed), body = words(seen[0]);
+  const folded = [...words(seen.join('\n\n\n\nx\n\n\n\n')).keys()].filter((w) => !before.has(w) || body.get(w) > before.get(w));
   if (left.length || folded.length) throw new Error(`the edited copy still held ${left.length || folded.length} value(s), so it was not written`);
   return out;
 }

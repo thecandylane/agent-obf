@@ -1,6 +1,6 @@
 // The engine and every tab's key live here, never in the page. Keys are kept in chrome.storage.session (memory
 // only, cleared when the browser closes, not readable by content scripts) so a service-worker restart loses nothing.
-import { scrub, restore, weakIds, keepKeys, keepWord, parseTermList, setNameLists } from '../src/index.js';
+import { scrub, restore, placeholders, weakIds, keepKeys, keepWord, parseTermList, setNameLists } from '../src/index.js';
 import { MODELS } from '../src/detect/registry.js';
 import { feedbackReport, sendFeedback, consentFor } from '../src/feedback.js';
 import { setWord, dropWord } from './words.js';
@@ -17,6 +17,8 @@ if (chrome.sidebarAction) chrome.action.onClicked.addListener(() => chrome.sideb
 // for a paste; a cold start can take a second), then reports the policy as unknown, locked and strict, and the scrub
 // refuses the paste until the read answers.
 let managedRead = null;
+// settings, the word list and the policy list are for the extension's own pages, not its scripts in a chat page
+chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
 chrome.storage.onChanged.addListener((_, area) => { if (area === 'managed') managedRead = null; });
 const UNKNOWN = { unknown: true, locked: true, policy: 'block', feedback: false, strict: true };
 settings();
@@ -225,7 +227,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const prev = await sessionOf(tabId);
       if (!prev) return reply({ text: msg.text, restored: 0 });
       const ids = new Set(Object.keys(prev.key.map));
-      const found = [...msg.text.matchAll(/\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g)].map((m) => `${m[1].toUpperCase()}_${m[2]}`);
+      const found = placeholders(msg.text);
       return reply({ text: restore(msg.text, prev.key), restored: found.filter((id) => ids.has(id)).length, invented: [...new Set(found.filter((id) => !ids.has(id) && /^[A-Z_]+_\d+$/.test(id) && /^(?:PERSON|ORG|EMAIL|PHONE|ACCOUNT|ADDRESS|PLACE|ID|ROUTING|CARD|SSN|PRIVATE|HANDLE|URL|IBAN)_/.test(id)))] });
     }
     if (msg.type === 'status') {

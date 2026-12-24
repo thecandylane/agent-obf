@@ -100,3 +100,102 @@ test('charts, SmartArt, header links, document variables: read, found and replac
     assert.ok(!/Pelican|Heron|Bayou|Thibodeaux|Kedrin|Olufsen|Cocodrie|ann\.lee|Remy/.test(xml), `${name}: ${xml}`);
   }
 });
+
+test('nothing in the copy that the text does not show: a name in any part a person never sees', async () => {
+  const N = 'Quillfeather', T = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const rels = (type, target, mode = ' TargetMode="External"') => enc.encode(`<Relationships><Relationship Id="rId1" Type="${T}/${type}" Target="${target}"${mode}/></Relationships>`);
+  const settings = (x) => ['word/settings.xml', enc.encode(`<w:settings ${W}>${x}</w:settings>`)];
+  const chart = (x) => ['word/charts/chart1.xml', enc.encode(`<c:chartSpace xmlns:c="c" xmlns:a="a">${x}</c:chartSpace>`)];
+  const p = (x) => `<w:p>${x}<w:r><w:t>Text.</w:t></w:r></w:p>`;
+  const cases = {
+    // [body, extra parts]
+    'the template the file came from': ['', [['word/_rels/settings.xml.rels', rels('attachedTemplate', `file:///C:/${N}/a.dotx`)], settings('<w:attachedTemplate r:id="rId1"/>')]],
+    'a linked workbook': ['', [chart('<c:externalData r:id="rId1"/>'), ['word/charts/_rels/chart1.xml.rels', rels('oleObject', `file:///C:/${N}.xlsx`)]]],
+    'a linked picture': ['', [['word/_rels/document.xml.rels', rels('image', `file:///C:/${N}.png`)]]],
+    'a link to a file': ['', [['word/_rels/document.xml.rels', rels('hyperlink', `file:///C:/${N}.pdf`)]]],
+    'a mail merge': ['', [settings(`<w:mailMerge><w:connectString w:val="C:\\${N}.xlsx"/><w:query w:val="SELECT * FROM ${N}"/></w:mailMerge>`)]],
+    'a document variable': ['', [settings(`<w:docVars><w:docVar w:name="${N}" w:val="${N}"/></w:docVars>`)]],
+    'a caption label': ['', [settings(`<w:captions><w:caption w:name="${N}"/></w:captions>`)]],
+    'a chart sheet': ['', [chart(`<c:f>Sheet1!$B$2,'${N}'!$B$2</c:f><c15:f>[${N}.xlsx]Sheet1!$B$2</c15:f>`)]],
+    'a pivot table': ['', [chart(`<c:pivotSource><c:name>[${N}.xlsx]Pivot</c:name></c:pivotSource>`)]],
+    'a chart number format': ['', [chart(`<c:numFmt formatCode="&quot;${N} &quot;#,##0"/><c:numCache><c:formatCode>"${N}"0</c:formatCode></c:numCache>`)]],
+    'a SmartArt hint': ['', [['word/diagrams/data1.xml', enc.encode(`<dgm:dataModel xmlns:dgm="d" xmlns:a="a"><dgm:prSet phldrT="${N}"/><dgm:title val="${N}"/></dgm:dataModel>`)]]],
+    'a style': [`<w:p><w:pPr><w:pStyle w:val="${N}"/></w:pPr><w:r><w:t>Text.</w:t></w:r></w:p>`, [['word/styles.xml', enc.encode(`<w:styles ${W}><w:style w:type="paragraph" w:customStyle="1" w:styleId="${N}"><w:name w:val="${N} letter"/><w:aliases w:val="${N}"/><w:basedOn w:val="Normal"/></w:style></w:styles>`)]]],
+    'the theme': ['', [['word/theme/theme1.xml', enc.encode(`<a:theme xmlns:a="a" name="${N}"><a:clrScheme name="${N}"/></a:theme>`)]]],
+    'a list': ['', [['word/numbering.xml', enc.encode(`<w:numbering ${W}><w:abstractNum><w:name w:val="${N}"/><w:lvl><w:lvlText w:val="${N} %1"/></w:lvl></w:abstractNum></w:numbering>`)]]],
+    'a bookmark': [p(`<w:bookmarkStart w:id="0" w:name="${N}_deal"/><w:bookmarkEnd w:id="0"/><w:hyperlink w:anchor="${N}_deal"/>`), []],
+    'a picture name': [p(`<w:drawing><wp:docPr id="1" name="${N}.png" descr="x"/><pic:cNvPr id="1" name="${N}.png"/></w:drawing><w:pict><v:shape id="${N}" alt="x"/></w:pict>`), []],
+    'a watermark': [p(`<w:pict><v:shape id="x"><v:textpath string="${N}"/></v:shape></w:pict>`), []],
+    "a table's alt text": [`<w:tbl><w:tblPr><w:tblCaption w:val="${N}"/><w:tblDescription w:val="${N}"/></w:tblPr></w:tbl>`, []],
+    'a content control': [`<w:sdt><w:sdtPr><w:alias w:val="${N}"/><w:placeholder><w:docPart w:val="${N}"/></w:placeholder><w:dataBinding w:xpath="/${N}"/></w:sdtPr></w:sdt>`, []],
+    'a smart tag': [p(`<w:smartTag w:uri="x" w:element="${N}"><w:smartTagPr><w:attr w:name="n" w:val="${N}"/></w:smartTagPr></w:smartTag>`), []],
+    "an add-in's field data": [p(`<w:r><w:fldChar w:fldCharType="begin"><w:fldData>${N}</w:fldData></w:fldChar></w:r>`), []],
+    'who may edit a range': [p(`<w:permStart w:id="1" w:ed="${N}@egret.example"/><w:permEnd w:id="1"/>`), []],
+    'people': ['', [['word/people.xml', enc.encode(`<w15:people xmlns:w15="w15"><w15:person w15:author="${N}"><w15:presenceInfo w15:userId="${N}"/></w15:person></w15:people>`)]]],
+    'the properties': ['', [['docProps/app.xml', enc.encode(`<Properties><Template>${N}.dotm</Template><TitlesOfParts><vt:lpstr>${N}</vt:lpstr></TitlesOfParts></Properties>`)], ['docProps/custom.xml', enc.encode(`<Properties><property name="a" linkTarget="${N}"><vt:lpwstr>b</vt:lpwstr></property></Properties>`)]]],
+    'building blocks, custom XML and a part Word does not name': ['', [['word/glossary/document.xml', enc.encode(N)], ['customXml/item1.xml', enc.encode(`<x>${N}</x>`)], ['word/notes.xml', enc.encode(`<x>${N}</x>`)], ['_xmlsignatures/sig1.xml', enc.encode(`<x>${N}</x>`)]]],
+  };
+  for (const [label, [body, extra]] of Object.entries(cases)) {
+    const bytes = await docx(body || p(''), extra);
+    const shown = (await extract(bytes, 'a.docx')).text.includes(N);
+    let held = '';
+    for (const [name, read] of unzip(await scrubDocx(bytes, { entities: [] }))) if ((name + new TextDecoder().decode(await read())).includes(N)) held += ` ${name}`;
+    assert.ok(shown || !held, `${label}: still in${held}, and never shown`);
+  }
+});
+
+test('names that change in the copy change everywhere: styles, bookmarks and the fields that point at them', async () => {
+  const bytes = await docx('<w:p><w:pPr><w:pStyle w:val="HeronLetter"/></w:pPr><w:bookmarkStart w:id="0" w:name="Heron_deal"/><w:r><w:instrText xml:space="preserve"> PAGEREF Heron_deal \\h </w:instrText></w:r><w:hyperlink w:anchor="heron_deal"/><w:bookmarkStart w:id="1" w:name="_Toc42"/><w:r><w:instrText> PAGEREF _Toc42 </w:instrText></w:r></w:p>',
+    [['word/styles.xml', enc.encode(`<w:styles ${W}><w:style w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:styleId="berschrift1"><w:name w:val="heading 1"/></w:style><w:style w:styleId="HeronLetter"><w:name w:val="Heron letter"/><w:basedOn w:val="Normal"/><w:next w:val="HeronLetter"/></w:style></w:styles>`)]]);
+  const parts = unzip(await scrubDocx(bytes, { entities: [] })), xml = async (n) => new TextDecoder().decode(await parts.get(n)());
+  const body = await xml('word/document.xml'), styles = await xml('word/styles.xml');
+  assert.match(body, /<w:pStyle w:val="Style1"\/>/);
+  assert.match(body, /w:name="Mark1".* PAGEREF Mark1 \\h .*w:anchor="Mark1".*w:name="_Toc42".* PAGEREF _Toc42 /);
+  assert.match(styles, /w:styleId="Style1"><w:name w:val="Style 1"\/><w:basedOn w:val="Normal"\/><w:next w:val="Style1"\/>/);
+  assert.match(styles, /w:styleId="berschrift1"><w:name w:val="heading 1"/);
+});
+
+const body = async (bytes) => new TextDecoder().decode(await unzip(bytes).get('word/document.xml')());
+const textOf = async (bytes) => (await extract(bytes, 'copy.docx')).text;
+
+test('breaks, tabs and fixed hyphens inside a paragraph: the copy says what the scrubbed text says', async () => {
+  const bytes = await docx('<w:p><w:r><w:t>From: Remy Guidry, Teche Consulting Group</w:t><w:br/><w:t>Date: 3 May</w:t><w:tab/><w:t>Ref</w:t><w:noBreakHyphen/><w:t>7</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>Attn: Maria</w:t><w:br/><w:t>Thibodeaux, second floor</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>Karen Baker is a baker. Baker agreed.</w:t></w:r></w:p>');
+  const given = await textOf(bytes);
+  assert.match(given, /Group\nDate: 3 May\tRef-7/);
+  const found = [{ text: 'Remy Guidry, Teche Consulting Group', type: 'PERSON' }, { text: 'Maria\nThibodeaux', type: 'PERSON' }];
+  const r = scrub(given, { found });
+  const back = await textOf(await scrubDocx(bytes, r));
+  assert.equal(back.trim(), r.text.replace(/\n*--- File properties ---[\s\S]*$/, '').trim());
+  assert.match(back, /^From: \[PERSON_1\]\nDate: 3 May\tRef-7/);
+  assert.match(back, /\[PERSON_2\], second floor/);
+  assert.match(back, /is a baker\./); // left in the text, so not a reason to refuse the copy
+});
+
+test('what Word itself writes in every file is neither changed nor taken for a value', async () => {
+  const styles = `<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman"/><w:color w:val="365F91"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault></w:docDefaults>`
+    + '<w:latentStyles><w:lsdException w:name="List Number"/></w:latentStyles><w:style w:type="paragraph" w:styleId="ListNumber"><w:name w:val="List Number"/></w:style>'
+    + '<w:style w:type="paragraph" w:styleId="TimesPartners"><w:name w:val="Times Partners"/></w:style></w:styles>';
+  const settings = `<w:settings ${W}><w:compat><w:compatSetting w:name="enableOpenTypeFeatures" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/></w:compat></w:settings>`;
+  const make = (tag) => docx(`<w:sdt><w:sdtPr><w:tag w:val="${tag}"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Ask Times, List and Number of the US about Type and Microsoft.</w:t></w:r></w:p></w:sdtContent></w:sdt>`,
+    [['word/styles.xml', enc.encode(styles)], ['word/settings.xml', enc.encode(settings)]]);
+  const found = ['Times', 'List', 'Number', 'US', 'Type', 'Microsoft'].map((text) => ({ text, type: 'ORG' }));
+  const bytes = await make('Times');
+  const out = await scrubDocx(bytes, scrub(await textOf(bytes), { found }));
+  assert.match(await body(out), /<w:tag w:val="\[ORG_\d\]"\/>/); // a name someone gave is still replaced
+  const parts = unzip(out), part = async (n) => new TextDecoder().decode(await parts.get(n)());
+  const kept = await part('word/styles.xml');
+  for (const s of ['w:ascii="Times New Roman"', 'w:val="365F91"', 'w:val="en-US"', 'w:lsdException w:name="List Number"', 'w:styleId="ListNumber"']) assert.ok(kept.includes(s), s);
+  assert.ok(!/Times ?Partners/.test(kept), kept);
+  assert.equal(await part('word/settings.xml'), settings);
+});
+
+test('edits are the places replaced, the leak gate\'s too', () => {
+  const t = 'Maria Thibodeaux (Egret Energy LLC) called 504-555-0142.\nNote: maria-thibodeaux.docx, page 12\nP&G Confidential. Procter & Gamble (P&G) agreed.';
+  const r = scrub(t);
+  let out = '', at = 0;
+  for (const e of r.edits) { out += t.slice(at, e.start) + `[${e.id}]`; at = e.end; }
+  assert.equal(out + t.slice(at), r.text);
+  assert.ok(!/P&G|thibodeaux/i.test(r.text), r.text);
+});
