@@ -2,14 +2,15 @@
 // with the real text, once with what agent-obf would send, the placeholders in the answer then restored.
 //
 //   node eval/answers/run.mjs                    score the answers saved here (a second; no AI, no account)
-//   --round 1   the first 48 documents (it found bugs, since fixed); the default is 2, 34 more that nobody had looked at
+//   --round 1   48 documents; 2, 34 more. Both found bugs. 1b and 2b: the same questions again after the fixes.
+//               3, the default: 48 documents nobody had looked at, asked after the fixes
 //   node eval/answers/run.mjs --misses           and list every question the two did not both get right
 //   node eval/answers/run.mjs --run [claude,grok]    ask again, with your own accounts; continues where it stopped
 //   node eval/answers/run.mjs --run mine --ai 'mine=ollama run qwen3:8b'    any command that reads a prompt on stdin
 //   --width 6   how many to ask at once (3);   --questions   write new questions;   --save   keep a full --run as the
 //   saved answers
 //
-// Asking needs the documents (eval/fetch.py) and what the two models found in them (npm run compare -- --run agent-obf).
+// Asking needs the documents (eval/fetch.py) and the two models agent-obf runs.
 // Every AI gets every document, both ways, with the same words around it and no hint about placeholders. It has no
 // tools and runs in an empty folder, so the document is all it sees. The questions were written from the real text
 // before anything was asked, a third by each AI, and each was checked by another; rules, not an AI, mark the answers.
@@ -24,7 +25,7 @@ import { difference, group, norm, numbered, right } from './grade.js';
 
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); if (i === -1) return undefined; const v = args[i + 1]; return v && !v.startsWith('--') ? v : ''; };
-const at = opt('--round') || '2', round = parseInt(at, 10); // 2b: round 2's questions again, after the fixes
+const at = opt('--round') || '3', round = parseInt(at, 10); // 2b: round 2's questions again, after the fixes
 const here = fileURLToPath(new URL('.', import.meta.url)), saved = `${here}${at}/`, fresh = `${here}out/${at}/`;
 const SYSTEM = 'You answer questions about a document. Use only the document.';
 const omp = (model) => ['omp', '-p', '--model', model, '--no-tools', '--no-session', '--no-skills', '--no-rules', '--no-context-files', '--no-extensions', '--no-lsp', '--no-title', '--max-cost', '0.25', '--system-prompt', SYSTEM];
@@ -38,11 +39,14 @@ if (opt('--ai')) { const [name, command] = opt('--ai').split(/=(.*)/s); AIS[name
 const lines = (path) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 function documents() { // up to 16 of each kind a round: long enough to ask about, four or more different identifiers, in the order of their hash
-  const sets = [['nemotron_us_200', 'Forms, letters, records'], ['gretel_fin_en_100', 'Finance documents'], ['privacybench_documents', 'Long documents']];
-  return sets.flatMap(([file, title]) => lines(`${here}../data/compare/${file}.jsonl`)
+  // round 3 is drawn from a set of its own, 24 of each; no long document was left that had not been used
+  const sets = round === 3 ? [['answers/nemotron_us_100', 'Forms, letters, records'], ['answers/gretel_fin_en_100', 'Finance documents']]
+    : [['compare/nemotron_us_200', 'Forms, letters, records'], ['compare/gretel_fin_en_100', 'Finance documents'], ['compare/privacybench_documents', 'Long documents']];
+  const each = round === 3 ? [0, 24] : [16 * (round - 1), 16 * round];
+  return sets.flatMap(([file, title]) => lines(`${here}../data/${file}.jsonl`)
     .filter((d) => d.text.length >= 700 && new Set(d.spans.filter((s) => s.tier === 'direct').map((s) => d.text.slice(s.start, s.end).toLowerCase())).size >= 4)
     .map((d) => ({ doc: createHash('sha1').update(d.text).digest('hex'), set: title, text: d.text }))
-    .sort((a, b) => (a.doc < b.doc ? -1 : 1)).slice(16 * (round - 1), 16 * round));
+    .sort((a, b) => (a.doc < b.doc ? -1 : 1)).slice(...each));
 }
 
 const empty = mkdtempSync(`${tmpdir()}/answers-`);
@@ -79,12 +83,14 @@ if (args.includes('--questions')) {
   await each([...documents().entries()].filter(([, d]) => !have.has(d.doc)), +(opt('--width') || 4), async ([i, d]) => {
     const by = WRITERS[i % 3], checkedBy = WRITERS[(i + 1) % 3];
     const flat = (s) => s.replace(/\s+/g, ' ');
+    try {
     const questions = (await ask(by, `${d.text}\n\n---\n${WRITE}`)).split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } })
       .filter((x) => x.q && x.a && !` ${norm(x.q)} `.includes(` ${norm(x.a)} `) && (x.kind === 'work out' || flat(d.text).includes(flat(String(x.a)))));
     const says = numbered(await ask(checkedBy, `${d.text}\n\n---\n${CHECK}\n\n${questions.map((x, n) => `${n + 1}. ${x.q} Answer: ${x.a}`).join('\n')}`), questions.length);
     const kept = questions.filter((_, n) => /^ok\b/i.test(says[n])).map((x) => ({ kind: x.kind, q: x.q, a: String(x.a) }));
     appendFileSync(path, JSON.stringify({ doc: d.doc, set: d.set, by, checkedBy, written: questions.length, questions: kept }) + '\n');
     console.error(`${by} wrote ${questions.length}, ${checkedBy} kept ${kept.length}`);
+    } catch (e) { console.error(`left for the next --questions: ${e.message.slice(0, 200)}`); }
   });
   process.exit(0);
 }
@@ -93,9 +99,21 @@ const asked = opt('--run') ? opt('--run').split(',') : WRITERS;
 const questions = lines(`${here}${round}/questions.jsonl`).filter((x) => x.questions.length);
 if (args.includes('--run')) {
   mkdirSync(fresh, { recursive: true });
-  const found = new Map(lines(`${here}../compare/out/models.jsonl`).map((x) => [x.key, x.found]));
+  const found = new Map([`${here}../compare/out/models.jsonl`, `${here}out/models.jsonl`].flatMap(lines).map((x) => [x.key, x.found]));
   const texts = new Map(documents().map((d) => [d.doc, d.text]));
-  if (questions.some((x) => !texts.has(x.doc) || !found.has(x.doc))) { console.error('The documents or the models\' finds are missing: uv run --with pyarrow --with pandas python eval/fetch.py, then npm run compare -- --run agent-obf'); process.exit(2); }
+  if (questions.some((x) => !texts.has(x.doc))) { console.error('The documents are missing: uv run --with pyarrow --with pandas python eval/fetch.py'); process.exit(2); }
+  const todo = questions.filter((x) => !found.has(x.doc)); // the two models read each document once
+  if (todo.length) {
+    const { createPool } = await import('../../src/detect/pool.js');
+    const pool = await createPool(['gliner-pii', 'privacy-filter']);
+    for (const x of todo) {
+      const f = await pool.find(texts.get(x.doc));
+      if (f.failed.length) throw new Error(`agent-obf: ${f.failed}`);
+      found.set(x.doc, [...f]);
+      appendFileSync(`${here}out/models.jsonl`, JSON.stringify({ key: x.doc, found: [...f] }) + '\n');
+    }
+    await pool.close();
+  }
   const jobs = questions.flatMap((x) => {
     const text = texts.get(x.doc), hidden = scrub(text, { found: found.get(x.doc) });
     let session = hidden.session, key = hidden.key;

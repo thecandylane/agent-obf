@@ -62,6 +62,14 @@
     "compare/tab_train.jsonl": {
       "rows": 30,
       "sha256": "11c89bc3bfb5228bceeb8e32d38ae540b5ee585f83b5480076470882a266eb70"
+    },
+    "answers/gretel_fin_en_100.jsonl": {
+      "rows": 100,
+      "sha256": "5eb48d7228731f301652fdd4a117c8b353ea52c944029d7f2e3c6bea64db1849"
+    },
+    "answers/nemotron_us_100.jsonl": {
+      "rows": 100,
+      "sha256": "f48b25dc5d3dd61140b5220a590402f5d2e9e3348fb7f01c47ff7c6082d994fc"
     }
   }
 }

@@ -24,7 +24,7 @@ import pandas as pd
 ROOT = pathlib.Path(__file__).parent
 DATA = ROOT / 'data'
 RAW = DATA / 'raw'
-for d in (DATA / 'dev', DATA / 'holdout', DATA / 'compare', RAW / 'pb'):
+for d in (DATA / 'dev', DATA / 'holdout', DATA / 'compare', DATA / 'answers', RAW / 'pb'):
     d.mkdir(parents=True, exist_ok=True)
 
 NEMOTRON = 'https://huggingface.co/datasets/nvidia/Nemotron-PII/resolve/b70ffaf5ff39e079776134c5bf4381f00a9fd1ed'
@@ -79,7 +79,8 @@ df = pd.read_parquet(fetch(f'{NEMOTRON}/data/test-00000-of-00001.parquet', 'nemo
 us = df[df.locale == 'us']
 dev = us.sample(n=600, random_state=SEED_DEV)
 hold = us.drop(dev.index).sample(n=600, random_state=SEED_HOLDOUT)
-for split, name, part in (('dev', 'nemotron_us_600', dev), ('holdout', 'nemotron_us_600', hold), ('compare', 'nemotron_us_200', unseen(us, 200, dev, hold))):
+comp = unseen(us, 200, dev, hold)
+for split, name, part in (('dev', 'nemotron_us_600', dev), ('holdout', 'nemotron_us_600', hold), ('compare', 'nemotron_us_200', comp), ('answers', 'nemotron_us_100', unseen(us, 100, dev, hold, comp))):
     write(split, name, [{
         'id': r['uid'], 'set': 'nemotron', 'kind': r['document_format'], 'domain': r['domain'], 'type': r['document_type'], 'text': r['text'],
         'spans': [span(s, s['label'], 'direct' if s['label'] in DIRECT else 'quasi') for s in ast.literal_eval(r['spans'])],
@@ -88,7 +89,8 @@ for split, name, part in (('dev', 'nemotron_us_600', dev), ('holdout', 'nemotron
 g = pd.read_parquet(fetch(f'{GRETEL}/data/English_test-00000-of-00001.parquet', 'gretel_fin_en_test.parquet'))
 dev = g.sample(n=300, random_state=SEED_DEV)
 hold = g.drop(dev.index).sample(n=300, random_state=SEED_HOLDOUT)
-for split, name, part in (('dev', 'gretel_fin_en_300', dev), ('holdout', 'gretel_fin_en_300', hold), ('compare', 'gretel_fin_en_100', unseen(g, 100, dev, hold))):
+comp = unseen(g, 100, dev, hold)
+for split, name, part in (('dev', 'gretel_fin_en_300', dev), ('holdout', 'gretel_fin_en_300', hold), ('compare', 'gretel_fin_en_100', comp), ('answers', 'gretel_fin_en_100', unseen(g, 100, dev, hold, comp))):
     write(split, name, [{
         'id': int(r['__index_level_0__']), 'set': 'gretel', 'kind': 'document', 'type': r['document_type'], 'text': r['generated_text'],
         'spans': [span(s, s['label'], 'direct' if s['label'] in DIRECT else 'quasi') for s in json.loads(r['pii_spans'])],
@@ -174,7 +176,7 @@ write('holdout', 'privacybench_pages', hold_pages)
 
 # --- the manifest: a later fetch must reproduce these bytes, or the numbers are not comparable --------------------
 files = {}
-for path in [p for split in ('dev', 'holdout', 'compare') for p in sorted((DATA / split).glob('*.jsonl'))]:
+for path in [p for split in ('dev', 'holdout', 'compare', 'answers') for p in sorted((DATA / split).glob('*.jsonl'))]:
     b = path.read_bytes()
     files[f'{path.parent.name}/{path.name}'] = {'rows': b.count(b'\n'), 'sha256': hashlib.sha256(b).hexdigest()}
 json.dump({'version': 1, 'sources': {'nemotron': NEMOTRON, 'gretel': GRETEL, 'tab': TAB, 'privacybench': PB}, 'files': files},
