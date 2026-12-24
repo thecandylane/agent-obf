@@ -462,29 +462,30 @@ records the hash of every file so a later run is known to test the same document
 
 The headline is the **leak rate**: the share of documents where at least one direct identifier (a name, company, contact
 detail, account or ID number, address or credential) can still be read in full after scrubbing. Brackets are 95% Wilson
-intervals. On the holdout, last run with the models on 2026-12-22 at commit 8375dfe:
+intervals. On the holdout, last run on 2026-12-23 at commit 3a64129:
 
-| Holdout | Documents | Leak rate, rules only | Leak rate, rules + both local models | Direct identifiers removed (with models) | Ordinary text replaced by mistake (with models) |
-|---|---|---|---|---|---|
-| Nemotron-PII forms, letters, records | 600 | 10.7% [8.4–13.4] | 1.3% [0.7–2.6] | 99.8% | 3.9% |
-| Gretel synthetic finance | 300 | 15.0% [11.4–19.5] | 6.3% [4.1–9.7] | 96.3% | 8.8% |
-| PrivacyBench email and Slack (human labels) | 600 | 28.0% [24.6–31.7] | 3.8% [2.6–5.7] | 97.7% | 2.9% |
-| PrivacyBench document pages (human labels) | 656 | 67.1% [63.4–70.6] | 35.8% [32.2–39.6] | 96.3% | 6.5% |
-| TAB court cases | 127 | 5.5% [2.7–10.9] | 4.7% [2.2–9.9] | 98.0% | 7.6% |
+| Holdout | Documents | Leak rate, rules only | Leak rate, rules + both local models | Any word of one left (with models) | Direct identifiers removed (with models) | Ordinary text replaced by mistake (with models) |
+|---|---|---|---|---|---|---|
+| Nemotron-PII forms, letters, records | 600 | 11.0% [8.7–13.8] | 1.2% [0.6–2.4] | 2.2% | 99.6% | 3.6% |
+| Gretel synthetic finance | 300 | 15.0% [11.4–19.5] | 5.7% [3.6–8.9] | 7.7% | 95.6% | 8.3% |
+| PrivacyBench email and Slack (human labels) | 600 | 28.0% [24.6–31.7] | 3.7% [2.4–5.5] | 4.3% | 97.2% | 2.9% |
+| PrivacyBench document pages (human labels) | 656 | 67.2% [63.5–70.7] | 33.7% [30.2–37.4] | 47.1% | 95.3% | 6.2% |
+| TAB court cases | 127 | 5.5% [2.7–10.9] | 4.7% [2.2–9.9] | 5.5% | 97.8% | 7.0% |
 
 **A part of an identifier can be left where the whole is not**: the suite and postcode of an address whose street is
-hidden, or "Insights" after a hidden "SocioSpark". Until 2026-12-23 the scorer counted those as removed, so the table
-above does not show them. It now prints both counts. On dev, with both models, a whole identifier or any word of one is
-left in 8.7% of Gretel documents (5.0% in full), 1.3% of Nemotron-PII (0.5%), 9.9% of PrivacyBench (7.4%) and 5.5% of
-TAB (4.7%); before the rules learned to take the rest of an address with its street, Gretel's was 32.3%. On the
-holdout this count has been run for the rules alone: 25.7% Gretel, 15.2% Nemotron-PII, 28.7% and 75.2% PrivacyBench
-messages and pages, 6.3% TAB. Every other leak rate in this README is the "in full" one unless it says otherwise.
+hidden, or "Insights" after a hidden "SocioSpark". The third column of rates counts those too. Until 2026-12-23 the scorer
+took them for removed, so older runs in the log show more removed than this one does. On dev, with both models, a whole
+identifier or any word of one is left in 8.7% of Gretel documents (5.0% in full), 1.3% of Nemotron-PII (0.5%), 9.9% of
+PrivacyBench (7.4%) and 5.5% of TAB (4.7%). Every other leak rate in this README is the "in full" one unless it says
+otherwise.
 
-**Long document pages are the weak spot: more than a third still leak something.** One page holds dozens of
-identifiers, so a single miss counts as a leak. On dev, what is left is nearly all company-side words: brands
+The run before this one, on 2026-12-22, had 1.3%, 6.3%, 3.8%, 35.8% and 4.7% in full with both models, and 3.9%, 8.8%,
+2.9%, 6.5% and 7.6% of ordinary text replaced, in the order of the table. The changes since are small.
+
+**Long document pages are the weak spot: a third still leak something in full, and almost half leave some word.** One page
+holds dozens of identifiers, so a single miss counts as a leak. On dev, what is left is nearly all company-side words: brands
 (Simple Truth), teams (737 Supply Chain) and short codes, not people or numbers. The benchmark also counts departments
-any firm has, such as Legal, as identifiers; without those the page rate is 35.5%. Since that run, one guard was added
-(a bare number is not a person), which changed no leak on dev.
+any firm has, such as Legal, as identifiers; without those, 47.0% of pages leave some word instead of 47.1%.
 
 On dev, listing what GLiNER half suspects tells the person about some of what was missed: a miss with no note was left
 in 27% of long pages instead of 53%, for about 8 notes per document. About one note in eight was a real identifier. Going
@@ -494,7 +495,7 @@ holdout.
 
 The two local models find what the rules can't: lowercase names and nicknames in chat, and companies with no Inc or
 LLC. GLiNER's score cut-off (0.3) was chosen on the dev split, where lowering it from 0.5 roughly halved leaks for a
-few more words replaced by mistake. The holdout has been run on the two models four times: at 0.5, and three times at
+few more words replaced by mistake. The holdout has been run on the two models five times: at 0.5, and four times at
 0.3, the last for the table above. The two models take about half a second per document on a
 laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
