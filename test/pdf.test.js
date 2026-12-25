@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { scrub } from '../src/node.js';
 import { pdfWords, redactPdf } from '../src/pdf-redact.js';
 
@@ -54,4 +55,19 @@ test('PDF redaction refuses a page with no readable text', { skip: !hasPoppler &
   writeFileSync(src, textPdf([]));
   const doc = pdfWords(src);
   assert.throws(() => redactPdf(src, doc, scrub(doc.text)), /no readable text/);
+});
+
+test('the command line reads a PDF', { skip: !hasPoppler && 'poppler not installed' }, () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'agent-obf-')), 'memo.pdf');
+  writeFileSync(file, textPdf([[700, 'Dr. Maria Thibodeaux of Egret Energy LLC called.']]), 'latin1');
+  const out = execFileSync(process.execPath, [fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url)), 'scrub', file, '--redact', '--detectors', 'none'], { encoding: 'utf8', stdio: 'pipe' });
+  assert.match(out, /Dr\. \[PERSON\] of \[ORG\] called\./);
+});
+
+test('Xpdf\'s pdftotext, which Git for Windows brings, is named in the error instead of its usage page', { skip: process.platform === 'win32' && 'a shell script stands in for it' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-obf-')), path = process.env.PATH;
+  writeFileSync(join(dir, 'pdftotext'), '#!/bin/sh\necho "pdftotext version 4.06 [www.xpdfreader.com]" >&2\necho "Usage: pdftotext [options]" >&2\nexit 99\n');
+  chmodSync(join(dir, 'pdftotext'), 0o755);
+  process.env.PATH = dir + delimiter + path;
+  try { assert.throws(() => pdfWords('x.pdf'), (e) => /this pdftotext is Xpdf's/.test(e.message) && !/Usage/.test(e.message)); } finally { process.env.PATH = path; }
 });

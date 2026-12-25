@@ -123,7 +123,8 @@ async function readDoc(path) {
     try {
       text = execFileSync('pdftotext', ['-layout', '-enc', 'UTF-8', path, '-'], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
-      throw new Error(e.code === 'ENOENT' ? 'reading a PDF needs pdftotext (brew install poppler)' : `pdftotext failed: ${e.message}`);
+      const { POPPLER } = await import('../src/pdf-redact.js');
+      throw new Error(e.code === 'ENOENT' ? `reading a PDF needs pdftotext (${POPPLER})` : `pdftotext failed: ${e.message}`);
     }
     if (!text.trim()) throw new Error('it holds no text, only pictures of its pages (a scan), and pictures are not read');
     const pages = text.split('\f').slice(0, -1), blank = pages.flatMap((p, i) => (p.trim() ? [] : [i + 1]));

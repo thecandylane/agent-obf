@@ -10,9 +10,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
+export const POPPLER = 'poppler: brew install poppler, apt install poppler-utils, or scoop install poppler on Windows';
 const run = (cmd, args, opts = {}) => {
   try { return execFileSync(cmd, args, { maxBuffer: 1 << 30, ...opts }); } catch (e) {
-    throw new Error(e.code === 'ENOENT' ? `redacting a PDF needs ${cmd} (brew install poppler, or apt install poppler-utils)` : `${cmd} failed: ${e.stderr?.toString().trim() || e.message}`);
+    // Git for Windows brings Xpdf's pdftotext, which gives no word boxes and comes first in Git Bash
+    if (/xpdfreader/i.test(e.stderr)) throw new Error(`this ${cmd} is Xpdf's, and redacting a PDF needs the one from poppler, first on the PATH (${POPPLER}; in Git Bash, Git's own comes first, so use PowerShell)`);
+    throw new Error(e.code === 'ENOENT' ? `redacting a PDF needs ${cmd} (${POPPLER})` : `${cmd} failed: ${e.stderr?.toString().trim() || e.message}`);
   }
 };
 const unxml = (s) => s.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[e.toLowerCase()] ?? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)));
