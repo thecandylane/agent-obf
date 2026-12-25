@@ -121,3 +121,14 @@ test('a real-shaped thinking signature is never refused as a split value', async
     assert.deepEqual((await scrubRequest('anthropic', body, {})).split, [], sig);
   }
 });
+
+test('sixteen bytes of ciphertext that read as text by chance do not refuse a signature; a value between such bytes does', async () => {
+  const { scrubRequest } = await import('../src/gateway.js');
+  const ask = (middle) => {
+    const noise = (n) => Buffer.from(Array.from({ length: n }, (_, i) => 128 + ((i * 37) % 64))); // no byte of it starts a character
+    const signature = Buffer.concat([noise(120), Buffer.from(middle), noise(120)]).toString('base64');
+    return scrubRequest('anthropic', { model: 'claude-x', messages: [{ role: 'assistant', content: [{ type: 'thinking', thinking: 'ok', signature }, { type: 'text', text: 'Here it is.' }] }, { role: 'user', content: 'Thanks.' }] }, {});
+  };
+  for (const chance of ['LoSq~Va{P9hEkv\t~#', '1\\j&V63\tYcrGC\n.I', "RvnC|Vi;(7'Z5)&i"]) await ask(chance);
+  for (const value of ['Maria Thibodeaux', '{SSN 123-45-6789', '~maria@egret.example|']) await assert.rejects(ask(value), /signature decodes to text/, value);
+});

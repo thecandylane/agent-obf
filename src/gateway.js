@@ -28,6 +28,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { scrub, restore, weakIds, parseTermList } from './node.js';
+import { readsAsText } from './engine.js';
 import { fold } from './fold.js';
 import { isNamePart, isOrdinaryWord } from './names.js';
 import { TYPES, wrongKind } from './guard.js';
@@ -236,7 +237,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     // byte offsets, and check each long run of plain text in it
     for (const [enc, run] of [['utf-8', TEXT_RUN_8], ['utf-16le', TEXT_RUN_16], ['utf-16be', TEXT_RUN_16]]) for (const o of enc === 'utf-8' ? [0] : [0, 1])
       for (const t of new TextDecoder(enc).decode(bytes.subarray(o)).match(run) ?? [])
-        if (holds(t, false)) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
+        if ((enc !== 'utf-8' || readsAsText(t)) && holds(t, false)) throw new Error(`a ${what} decodes to text that holds a value, so the request was not sent`);
   };
   const args = async (s) => { let j; try { j = JSON.parse(s); } catch { return one(s); } return JSON.stringify(await walk(j, true)); };
   // Every part that carries text is scrubbed, every key of it; a part that cannot be (an image, a PDF) stops the

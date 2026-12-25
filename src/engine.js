@@ -778,6 +778,9 @@ const utf8Text = (bytes) => { const t = new TextDecoder('utf-8', { fatal: true }
 // value shorter than 32 KB sits whole in one window. A window that is text throughout counts; otherwise each long
 // stretch of text in it does, so a few bytes that are not text around a value do not hide it.
 const TEXT_RUN = /(?:(?!\uFFFD)[\p{L}\p{N}\p{P}\p{S}\p{Zs}\n\r\t]){16,}/gu;
+// Ciphertext has stretches that read as text by chance ("LoSq~Va{P9hEkv"), and the gateway refused a real signature for
+// one now and then. A stretch under 24 characters counts only with a plain piece in it as long as an SSN.
+export const readsAsText = (stretch) => stretch.length >= 24 || /[\p{L}\p{N} .,:@'’-]{11}/u.test(stretch);
 function base64Text(s) {
   const c = s.replace(/[\s=]+/g, '').replace(/-/g, '+').replace(/_/g, '/');
   const out = [];
@@ -790,7 +793,7 @@ function base64Text(s) {
       let t = '';
       try { t = utf8Text(bytes); } catch { /* not UTF-8 throughout */ }
       if (t) { runs.length = 0; runs.push(t); break; }
-      runs.push(...(new TextDecoder().decode(bytes).match(TEXT_RUN) ?? []));
+      runs.push(...(new TextDecoder().decode(bytes).match(TEXT_RUN) ?? []).filter(readsAsText));
     }
     out.push(...runs);
     if (w + 65536 >= c.length) break;
