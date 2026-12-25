@@ -85,7 +85,7 @@ const QUERY = { beta: /^true$/, 'api-version': /^\d{4}-\d{2}-\d{2}(?:-preview)?$
 // headers sent on as written, each in the form of what it carries; anything else in them is refused
 const HEADERS = { 'anthropic-version': /^\d{4}-\d{2}-\d{2}$/, 'anthropic-beta': /^[a-z0-9.-]+(?:\s*,\s*[a-z0-9.-]+)*$/,
   'openai-organization': /^[\w-]{1,128}$/, 'openai-project': /^[\w-]{1,128}$/ };
-const PLACEHOLDER_TAIL = /\[[A-Za-z_]*[ _-]?\d*$|\b[A-Za-z][A-Za-z_]{0,15}[ _-]?\d*$/; // could still become a placeholder
+const PLACEHOLDER_TAIL = /\\?\[(?:[A-Za-z_]|\\_?)*[ -]?\d*\\?$|\\$|\b[A-Za-z](?:[A-Za-z_]|\\_?){0,15}[ -]?\d*$/; // could still become a placeholder
 const SPLIT_WINDOW = 300; // ponytail: a split value reaching further than this either side of the join is not seen
 const SPLIT_BACK = 4; // strings before one that it is joined with, while the strings between them are short
 // what a line break inside one string can cut: a number or an address, which a hard wrap breaks at a connector or a digit
@@ -489,7 +489,7 @@ export function streamRestorer(key, ctx = { raw: '' }) {
   let held = '';
   const out = (t) => {
     if (ctx.lost) return t; // a link longer than RAW_CAP never closed: nothing more is restored
-    const r = /[A-Za-z][ _-]\d/.test(t) ? restore(t, key, { before: ctx.raw }) : t;
+    const r = /[A-Za-z]\\?[ _-]\d/.test(t) ? restore(t, key, { before: ctx.raw }) : t;
     let raw = ctx.raw + t;
     // asked every 512 characters past the tail, not every piece: keeping more raw text only ever keeps more links
     if (raw.length >= (ctx.next ?? RAW_TAIL + 512)) {

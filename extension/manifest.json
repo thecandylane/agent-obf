@@ -8,7 +8,7 @@
   "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [{
-    "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*", "https://copilot.microsoft.com/*", "https://chat.mistral.ai/*"],
+    "matches": ["https://chatgpt.com/*", "https://claude.ai/*", "https://gemini.google.com/*", "https://copilot.com/*", "https://copilot.microsoft.com/*", "https://copilot.cloud.microsoft/*", "https://m365.cloud.microsoft/*", "https://chat.mistral.ai/*"],
     "js": ["content.js"],
     "run_at": "document_start",
     "all_frames": true,

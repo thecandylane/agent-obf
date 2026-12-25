@@ -217,7 +217,7 @@ if (cmd === 'restore') {
   if (opts.out) writeKey(opts.out, out); else write(null, out);
   if (!key.surrogates) {
     const known = placeholders(text).filter((id) => Object.hasOwn(key.map, id)), left = placeholders(out).filter((id) => Object.hasOwn(key.map, id));
-    const unknown = [...text.matchAll(/\[([A-Z][A-Z_]*_\d+)\]/g)].map((m) => m[1]).filter((id) => !Object.hasOwn(key.map, id));
+    const unknown = [...text.matchAll(/\[([A-Z][A-Z_\\]*_\d+)\\?\]/g)].map((m) => m[1].replace(/\\/g, '')).filter((id) => !Object.hasOwn(key.map, id));
     process.stderr.write([`restored ${new Set(known).size} placeholder(s)`, left.length && `left as they are, inside links: ${[...new Set(left)].join(', ')}`,
       unknown.length && `not in this key (the wrong key, or made up by the AI): ${[...new Set(unknown)].join(', ')}`].filter(Boolean).join('; ') + '\n');
   }

@@ -140,8 +140,20 @@ line. Before it is written it is read back, every part of it, and it is refused 
 does not. A picture whose bytes happen to spell a hidden name, which happens with a very short one such as Wu, is left
 empty. The review page's Download button makes the same copy.
 
+With the rules alone it was run on the 962 .docx files in the public test suites of Apache POI, LibreOffice and
+python-docx, about 775 of them saved by Microsoft Word: 932 gave a copy, 10 were refused and 20 were broken files that
+could not be read. No copy has an error against Word's file format that its original does not have. LibreOffice opens 925 of
+the copies, and it cannot open the originals of the other 7 either. A sample memo was also opened in Google Docs. No
+copy has been opened in Word itself. To try a folder of your own (the keys land in `out` too, so do not send that
+folder on):
+
+```sh
+mkdir -p out && for f in folder/*.docx; do agent-obf scrub "$f" --out "out/$(basename "$f")" --key "out/$(basename "$f").json"; done
+```
+
 - **Files:** .txt, .md, .csv, .json, .eml and .html; .docx, .xlsx and .pptx, including their author, company,
-  comments, tracked deletions, headers, footers, notes and link targets; .pdf through `pdftotext` (poppler).
+  comments, tracked deletions, headers, footers, notes and link targets; .pdf through `pdftotext` (poppler). A .doc,
+  .odt, .rtf or .pages file is refused with the type to save it as.
 - **Your words:** `--terms words.txt` (default `~/.config/agent-obf/terms.txt`), one a line, e.g. `Teche Consulting = ORG`.
   They are found in every spelling: any case, possessive, plural, hyphenated, inside identifiers, glued into a domain.
   `Teche Consulting = KEEP` leaves a word in, everywhere, unless another line hides it.
@@ -247,7 +259,7 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
   - Its content security policy allows no network requests at all.
   - Embed it with `review.html?parent=<your origin>`: your app sends `agent-obf:load` and receives
     `agent-obf:scrubbed`. The key never leaves the frame.
-- **Browser extension (Chrome, Edge):** `npm run build:extension`, then load `dist/extension` unpacked.
+- **Browser extension (Chrome, Edge; Firefox below):** `npm run build:extension`, then load `dist/extension` unpacked.
   - Text you paste or drag into ChatGPT, Claude, Gemini, Copilot or Le Chat is scrubbed before the site sees it.
   - The answer, with the real values back, appears only in the extension's side panel, where the site's scripts
     can't read it.
@@ -263,7 +275,8 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
     data, keeping it with no end date or training AI on what you post. The toolbar shows a count when a policy is new or has changed. It checks
     wording and is not legal advice. The list stays in the browser and leaves out private windows. A policy kept on
     another site is read only when you open it.
-- `npm run test:browser` checks both in Chromium. It needs `uv` and Playwright's browser.
+- `npm run test:browser` checks both in Chromium, and the extension in Firefox when it is installed. It needs `uv` and
+  Playwright's browser.
 
 **The local model in the browser:** the panel offers GLiNER-PII, the model the holdout measured, as an opt-in
 download: 197 MB, fetched once from Hugging Face at a pinned revision, checked against its SHA-256 and kept in the
@@ -278,8 +291,8 @@ cookies.
 **Firefox:** `npm run build:firefox` makes `dist/extension-firefox/`. To try it, open `about:debugging`, choose This
 Firefox, then Load Temporary Add-on, and pick its `manifest.json`. The toolbar button opens a sidebar in place of
 Chrome's side panel. Firefox 127 and later let people withhold site access; the sidebar then offers to allow it.
-Firefox 140 or later is required. Mozilla's linter (`npx web-ext lint`) passes; it has not yet run in automated
-Firefox.
+Firefox 140 or later is required. Mozilla's linter (`npx web-ext lint`) reports no errors, and `npm run test:browser`
+runs the extension and its sidebar in a real Firefox with an empty profile.
 
 ## Word add-in
 

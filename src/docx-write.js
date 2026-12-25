@@ -169,8 +169,12 @@ function dropHistory(xml) {
 // the parts that are copied, besides the pictures, fonts and recordings Word shows (MEDIA); anything else is left out
 const KEPT = /^(?:\[Content_Types\]\.xml|_rels\/\.rels|docProps\/(?:core|app|custom)\.xml|word\/(?:(?:document|styles|settings|numbering|fontTable|people|footnotes|endnotes|comments\w*|header\w*|footer\w*)\.xml|(?:charts|diagrams|drawings|theme|ink)\/[^/]+\.xml|(?:(?:charts|diagrams|drawings|theme)\/)?_rels\/[^/]+\.rels))$/;
 const isXml = (name) => /\.(?:xml|rels|vml)$/i.test(name);
-const MEDIA = /^word\/(?:media|fonts)\/[^/]+\.(?:png|jpe?g|jfif|gif|bmp|tiff?|emf|wmf|emz|wmz|svg|webp|wdp|jxr|ico|odttf|ttf|otf|fntdata|wav|mp3|m4a|wma|mp4|wmv|avi|mov)$/i;
-const dropped = (name) => !(KEPT.test(name) || MEDIA.test(name)) || (/[^/]\.rels$/.test(name) && dropped(name.replace(/_rels\/([^/]+)\.rels$/, '$1')));
+const MEDIA = /^(?:word\/)?(?:media|fonts)\/[^/]+$/i;
+const isMedia = (name) => MEDIA.test(name) && !isXml(name);
+// the types whose words the read-back can see as they stand; a picture of any other (Word for Mac's image1.pdf, a .tmp) is
+// copied empty: left out, it leaves a link to nothing, and Word calls the file corrupt
+const READABLE = /\.(?:png|jpe?g|jfif|gif|bmp|tiff?|emf|wmf|emz|wmz|svg|webp|wdp|jxr|ico|odttf|ttf|otf|fntdata|wav|mp3|m4a|wma|mp4|wmv|avi|mov)$/i;
+const dropped = (name) => !(KEPT.test(name) || isMedia(name)) || (/[^/]\.rels$/.test(name) && dropped(name.replace(/_rels\/([^/]+)\.rels$/, '$1')));
 // a rels file's target, as a name in the zip
 const partOf = (rels, target) => new URL(target, `http://x/${rels.replace(/_rels\/[^/]*$/, '')}`).pathname.slice(1);
 const STORY = /^word\/(?:document|header\d*|footer\d*|footnotes|endnotes|comments\w*)\.xml$/; // the parts a person reads
@@ -185,7 +189,10 @@ const PART_NAME = /^(?:\/|\.\.\/)?(?:\[Content_Types\]\.xml|_rels\/\.rels|docPro
 const FONTS = new RegExp(`^(?:${['Times(?: New Roman)?', 'Courier(?: New)?', 'Arial(?: Black| Narrow| Unicode MS)?', 'Helvetica(?: Neue)?', 'Calibri(?: Light)?', 'Cambria(?: Math)?', 'Aptos(?: Display| Narrow| Mono)?', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS',
   'Garamond', 'Century(?: Gothic| Schoolbook)?', 'Book Antiqua', 'Bookman Old Style', 'Palatino(?: Linotype)?', 'Candara', 'Consolas', 'Constantia', 'Corbel', 'Franklin Gothic (?:Book|Medium)', 'Gill Sans(?: MT)?', 'Segoe UI(?: Symbol| Emoji)?',
   'Symbol', 'Wingdings(?: [23])?', 'Webdings', 'Lucida (?:Console|Grande|Sans Unicode)', 'MS (?:Mincho|Gothic|PMincho|PGothic)', 'SimSun', 'Liberation (?:Sans|Serif|Mono)', 'Open Sans', 'Roboto', 'Lato'].join('|')})$`);
-const standard = (tag, name, v) => (STRUCTURAL.test(name) || /^(?:\w+:)?uri$/.test(name) ? STANDARD.test(v) || PART_NAME.test(v) || (name === 'Extension' && /^\w{2,5}$/.test(v)) || name === 'mc:Ignorable' || name === 'mc:Requires'
+// the format's own words that hold a name: Roman, Page, Asia, East and Back
+const FORMAT_WORD = /^(?:(?:upper|lower)(?:Roman|Letter)|(?:next|even|odd)Page|nextColumn|(?:major|minor)(?:HAnsi|EastAsia|Bidi|Ascii)|_GoBack)$/;
+const GUID = /^\{?[\dA-F]{8}-(?:[\dA-F]{4}-){3}[\dA-F]{12}\}?$/i; // drawn at random: one in thousands spells Ada
+const standard = (tag, name, v) => FORMAT_WORD.test(v) || (STRUCTURAL.test(name) || /^(?:\w+:)?uri$/.test(name) ? STANDARD.test(v) || PART_NAME.test(v) || (name === 'Extension' && /^\w{2,5}$/.test(v)) || name === 'mc:Ignorable' || name === 'mc:Requires'
   : /^<Relationship\s/.test(tag) ? name === 'Target' && PART_NAME.test(v)
   : /^<w:(?:lsdException|name|style|pStyle|rStyle|tblStyle|basedOn|next|link|styleLink|numStyleLink|clickAndTypeStyle|defaultTableStyle)\s/.test(tag) ? builtIn(v)
   : /^w:(?:rsid\w*|fill)$|^w14:(?:paraId|textId)$/.test(name) || /^<(?:w:color|w:nsid|w:tmpl|w:rsid\w*|a:srgbClr|a:sysClr)\s/.test(tag) ? /^(?:[\dA-Fa-f]{6}(?:[\dA-Fa-f]{2})?|window(?:Text)?)$/.test(v)
@@ -200,14 +207,20 @@ const standard = (tag, name, v) => (STRUCTURAL.test(name) || /^(?:\w+:)?uri$/.te
  * and so is what is the same in anyone's document, always.
  */
 const MEASURE = /^-?\d{1,6}(?:\.\d+)?(?:pt|in|cm|mm|pc|px|%)?$/;
+// one lower-case word where nobody reads it is a setting ("paragraph", "before"): Word will not open a file with another
+// word there. The writer leaves it, and the read-back, which sees it, refuses the copy if it is a hidden word
+const KEYWORD = /^[a-z][A-Za-z\d]*$/;
 function eachValue(xml, text, attr, all = false) {
+  let last = '';
   return xml.replace(/(<(?:[^<>"']|"[^<"]*"|'[^<']*')*>)|([^<]+)/g, (m, tag, t) => {
+    if (t && !all && /^<wp(?:14)?:/.test(last)) return m; // where a picture stands: "center", or a number
     if (t) { const v = unesc(t), out = text(v); return out === v ? m : esc(out); }
+    last = tag;
     if (/^<[!?]/.test(tag)) { text(tag); return tag; } // CDATA is seen by the read-back, never rewritten
     return tag.replace(/(\s([\w:.-]+)\s*=\s*)(?:"([^"]*)"|'([^']*)')/g, (a, pre, name, dq, sq) => {
       if (!all && STRUCTURAL.test(name)) return a;
       const v = unesc(dq ?? sq);
-      if (standard(tag, name, v) || (MEASURE.test(v) && !shown(tag, name))) return a;
+      if (standard(tag, name, v) || (all && GUID.test(v)) || ((MEASURE.test(v) || (!all && KEYWORD.test(v))) && !shown(tag, name))) return a;
       const out = attr(v);
       return out === v ? a : `${pre}"${escAttr(out)}"`;
     });
@@ -310,7 +323,7 @@ export async function scrubDocx(bytes, result) {
   const short = needles.flatMap(([, , v]) => [enc.encode(v), utf16le(v), utf16be(v)]).filter((b) => b.length < 4).map(latin1);
   const files = [];
   // a picture's file name is one someone gave it, unless it is the format's own (image1.png)
-  const renamed = new Map([...entries.keys()].filter((n) => MEDIA.test(n) && !PART_NAME.test(n)).map((n, i) => [n, n.replace(/[^/]+(\.\w+)$/, `image${90000 + i}$1`).toLowerCase()]));
+  const renamed = new Map([...entries.keys()].filter((n) => isMedia(n) && !PART_NAME.test(n)).map((n, i) => [n, n.replace(/[^/]+?(\.\w+)?$/, `image${90000 + i}$1`).toLowerCase()]));
   // bookmarks: Word's own (_Toc123, _Ref123) keep their names; one name in two parts is one bookmark
   const marks = new Map();
   const mark = (s) => { const k = s.toLowerCase(); if (/^_(?:toc|ref|hlk|hlt|goback)\w*$/.test(k)) return s; if (!marks.has(k)) marks.set(k, `Bm${marks.size + 1}`); return marks.get(k); };
@@ -319,11 +332,11 @@ export async function scrubDocx(bytes, result) {
   for (const [name, read] of entries) {
     if (dropped(name)) continue;
     let data = await read();
-    if (!isXml(name)) { const raw = latin1(data); files.push([renamed.get(name) ?? name, short.some((b) => raw.includes(b)) ? new Uint8Array(0) : data]); continue; }
+    if (!isXml(name)) { const raw = latin1(data); files.push([renamed.get(name) ?? name, !READABLE.test(name) || short.some((b) => raw.includes(b)) ? new Uint8Array(0) : data]); continue; }
     // read in the part's own encoding, written back as UTF-8: the declaration says so
     let xml = xmlPart(data).replace(/^(<\?xml[^>]*?\bencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"').replace(/<!--(?:(?!<!--)[\s\S])*?-->/g, '');
     // the embedded object, control, chart workbook or custom XML is gone: drop what pointed at it
-    xml = without(xml, 'o:OLEObject', 'c:externalData', 'w:control', 'w:altChunk', 'w:dataBinding', 'w15:dataBinding', 'w:smartTagPr', 'w:customXmlPr',
+    xml = without(xml, 'o:OLEObject', 'c:externalData', 'cx:externalData', 'w:control', 'w:altChunk', 'w:dataBinding', 'w15:dataBinding', 'w:smartTagPr', 'w:customXmlPr',
       'w:placeholder', 'w:docPartCategory', 'w15:sectionTitle', 'w:fldData', 'w:permStart', 'w:permEnd', 'w:entryMacro', 'w:exitMacro', 'c:pivotSource', 'o:signatureline', 'w:printerSettings')
       .replace(/\s(?:w:fullDate|o:gfxdata)=(?:"[^"]*"|'[^']*')/g, '')
       // a picture's name is often its file's; its alt text is read, and stays
@@ -359,14 +372,15 @@ export async function scrubDocx(bytes, result) {
       xml = without(xml, 'w15:presenceInfo').replace(/\b(w|w15):author\s*=\s*(?:"[^"]*"|'[^']*')/g, '$1:author="Reviewer"');
     } else if (/\.rels$/.test(name)) {
       xml = xml.replace(/<Relationship\b[^<>]*>/g, (rel) => {
-        const t = attrOf(rel, 'Target') ?? '';
-        if (attrOf(rel, 'TargetMode') !== 'External') { const to = partOf(name, t); return dropped(to) ? '' : renamed.has(decodeURIComponent(to)) ? rel.replace(/\bTarget\s*=\s*(?:"[^"]*"|'[^']*')/, `Target="/${renamed.get(decodeURIComponent(to))}"`) : rel; }
+        const t = attrOf(rel, 'Target') ?? '', to = (target) => rel.replace(/\bTarget\s*=\s*(?:"[^"]*"|'[^']*')/, () => `Target="${escAttr(target)}"`);
+        if (/^#./.test(t)) return to(`#${mark(t.slice(1))}`); // a picture that links to a bookmark
+        if (attrOf(rel, 'TargetMode') !== 'External') { const part = partOf(name, t), as = renamed.get(decodeURIComponent(part)); return dropped(part) ? '' : as ? to(`/${as}`) : rel; }
         // outside the file, only a link in the text to the web or a mailbox stays: a linked workbook, picture or template
         // is a path on someone's computer
-        return /^word\/_rels\//.test(name) && /hyperlink$/.test(attrOf(rel, 'Type') ?? '') && /^(?:https?:|mailto:|tel:|#)/i.test(t) ? rel : rel.replace(/\bTarget\s*=\s*(?:"[^"]*"|'[^']*')/, 'Target="#"');
+        return /^word\/_rels\//.test(name) && /hyperlink$/.test(attrOf(rel, 'Type') ?? '') && /^(?:https?:|mailto:|tel:)/i.test(t) ? rel : to('#');
       })
         // a link to mailto:maria@… or a client's site points nowhere in the copy
-        .replace(/\bTarget="([^"]*)"/g, (m, t) => (needles.some(([re]) => (re.lastIndex = 0, re.test(unesc(t)))) ? 'Target="#"' : m));
+        .replace(/\bTarget="([^"]*)"/g, (m, t) => (!PART_NAME.test(t) && needles.some(([re]) => (re.lastIndex = 0, re.test(unesc(t)))) ? 'Target="#"' : m));
     } else if (name === '[Content_Types].xml') {
       xml = xml.replace(/<Override\b[^<>]*>/g, (m) => { const p = m.match(/\bPartName="\/?([^"]*)"/)?.[1]; return p != null && dropped(p) ? '' : renamed.has(p) ? m.replace(p, renamed.get(p)) : m; });
     } else if (name === 'docProps/core.xml') {
@@ -377,7 +391,10 @@ export async function scrubDocx(bytes, result) {
     }
     if (name === 'docProps/custom.xml') xml = xml.replace(/\slinkTarget=(?:"[^"]*"|'[^']*')/g, '');
     // then every text node and attribute value in every part: alt text, titles of parts, SmartArt, chart labels
-    files.push([name, enc.encode(eachValue(xml, swap, swap))]);
+    xml = eachValue(xml, swap, swap);
+    // a property that was a number or a date is text once a placeholder stands in it
+    if (name === 'docProps/custom.xml') xml = xml.replace(/<vt:(?!lpw?str\b)(\w+)>([^<]*\[[^<]*)<\/vt:\1>/g, '<vt:lpwstr>$2</vt:lpwstr>');
+    files.push([name, enc.encode(xml)]);
   }
   const out = await zip(files);
   // read the copy back the way an AI tool would, and every part of it raw; refuse it if any value is still there
@@ -389,7 +406,7 @@ export async function scrubDocx(bytes, result) {
     let xml;
     if (isXml(name)) xml = xmlPart(raw);
     else {
-      binary.push(latin1(raw));
+      binary.push(latin1(raw).replace(/Copyright \(c\) 1998 Hewlett-Packard Company/g, '')); // in the sRGB profile most photos carry
       // a picture that is text (an SVG) is read as XML too: '&#77;aria' or <tspan>s are a name to whoever draws it
       try { xml = xmlPart(raw); } catch { continue; }
     }
@@ -411,7 +428,7 @@ export async function scrubDocx(bytes, result) {
     }
     // CDATA and instructions to a program, and in a part with names from outside the format, the names too
     seen.push(...(xml.match(/<!\[CDATA\[(?:(?!\]\]>)[\s\S])*|<(?:!(?!\[CDATA)|\?(?!xml\s))[^<>]*>/g) ?? []));
-    if ([...xml.matchAll(/\sxmlns(?::[\w.-]+)?\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].some((m) => !STANDARD.test(m[1] ?? m[2]))) seen.push(xml);
+    if ([...xml.matchAll(/\sxmlns(?::[\w.-]+)?\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].some((m) => !/^$/.test(m[1] ?? m[2]) && !STANDARD.test(m[1] ?? m[2]))) seen.push(xml);
   }
   // a picture or font with a value in its bytes (text after the image's end, metadata), as UTF-8 or UTF-16 either
   // way round
@@ -423,10 +440,13 @@ export async function scrubDocx(bytes, result) {
   // and everything read, folded as the text's leak gate folds it: another case or width, a look-alike letter, an
   // invisible mark, no space between the words (Word's styleId for a style named "Teche Partners" is TechePartners).
   // One pass over all of it, kept apart by a letter and more than three separators so nothing joins across.
-  const words = (s) => { const n = new Map(); for (const h of leaksIn(s, values)) { const w = h.text.replace(/[^\p{L}\p{N}]/gu, ''); n.set(w, (n.get(w) ?? 0) + 1); } return n; };
+  const idOfWord = new Map();
+  const words = (s) => { const n = new Map(); for (const h of leaksIn(s, values)) { const w = h.text.replace(/[^\p{L}\p{N}]/gu, ''); n.set(w, (n.get(w) ?? 0) + 1); idOfWord.set(w, values[h.entity]?.id); } return n; };
   const before = words(scrubbed), body = words(seen[0]);
   const folded = [...words(seen.join('\n\n\n\nx\n\n\n\n')).keys()].filter((w) => !before.has(w) || body.get(w) > before.get(w));
   if (result.edits && result.text != null) { const set = (t) => new Set(t.match(/[\p{L}\p{N}]{2,}/gu)), kept = set(result.text), now = set(seen[0]); for (const w of set(given)) if (!kept.has(w) && now.has(w)) folded.push(w); }
-  if (left.length || folded.length) throw new Error(`the edited copy still held ${left.length || folded.length} value(s), so it was not written`);
+  // by placeholder, never by value: an AI tool may be the one reading this message
+  const held = [...new Set([...left.map(([, p]) => p.slice(1, -1)), ...folded.map((w) => idOfWord.get(w))])].filter(Boolean);
+  if (left.length || folded.length) throw new Error(`the edited copy still held ${left.length || folded.length} value(s)${held.length ? ` (${held.slice(0, 8).join(', ')})` : ''}, so it was not written`);
   return out;
 }

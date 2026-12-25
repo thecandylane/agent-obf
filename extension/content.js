@@ -20,6 +20,13 @@ function toast(text, kind) {
   setTimeout(() => host.remove(), 4200);
 }
 
+/** Hands the editor the scrubbed text as a paste of its own; says whether the editor took it. */
+function pasteInto(target, text) {
+  // Chrome reads clipboardData; Firefox ignores it and takes dataType and data
+  const data = new DataTransfer(); data.setData('text/plain', text);
+  return !target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, dataType: 'text/plain', data: text, bubbles: true, cancelable: true, composed: true }));
+}
+
 /** Types the text in where the paste happened; says whether it got there. */
 function insert(target, text, range) {
   // no field the guard knows (a closed shadow root, an email or number input): type through the focused editor
@@ -34,6 +41,10 @@ function insert(target, text, range) {
     // (ProseMirror, Quill, Lexical all listen for it); a plain text node is the last resort
     const sel = getSelection();
     if (range && !target.contains(sel.anchorNode)) { sel.removeAllRanges(); sel.addRange(range); }
+    // Quill loses typed-in line breaks (Firefox) and Lexical takes typed-in text twice; their own paste handling gets
+    // both right. ProseMirror takes typing well, and ChatGPT and Claude turn a long paste into an attachment, whose
+    // text the panel could no longer change.
+    if (!target.closest('.ProseMirror') && pasteInto(target, text)) return true;
     const before = target.textContent;
     if (!document.execCommand('insertText', false, text) || target.textContent === before) {
       const r = sel.rangeCount ? sel.getRangeAt(0) : range;
@@ -169,6 +180,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (Object.hasOwn(BOX, msg.type)) { BOX[msg.type](msg).then(reply, () => reply(null)); return true; }
   if (msg.type !== 'latest-answer') return;
   const sel = String(getSelection() ?? '').trim();
-  const answers = document.querySelectorAll('[data-message-author-role="assistant"], .font-claude-response, .font-claude-message, message-content, [data-testid="assistant-message"]');
+  const answers = document.querySelectorAll('[data-message-author-role="assistant"], [data-assistant-markdown-root], .font-claude-response, .font-claude-message, message-content, [data-testid="assistant-message"]');
   reply({ text: sel || (answers.length ? answers[answers.length - 1].innerText : '') , from: sel ? 'selection' : answers.length ? 'answer' : 'none' });
 });

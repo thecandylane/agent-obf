@@ -265,19 +265,19 @@ Still to build in the evaluation:
 
 ## 10. Milestones
 
-| | What | Status (2026-11-25) |
+| | What | Status (2026-12-24) |
 |---|---|---|
 | M0 | Evaluation: frozen splits, leak rate with Wilson intervals, entity split and merge scoring, baseline check | done; plus a placeholder-survival check against a local model (`eval/survival.js`) |
 | M1 | Stages, worker pool, fuse with evidence | the model detectors run in worker threads, and a daemon keeps them loaded between runs. The TypeScript port is dropped: Node runs this JavaScript as it is, and a port changes nothing a user sees. `tsc --checkJs` can add type checking if contributors want it |
 | M2 | Model detectors, entity resolution | done for privacy-filter and GLiNER-PII (base), with the holdout run (README). GLiNER's score cut-off (0.3) chosen on dev, then checked on the holdout |
 | M3 | Review UI, daemon, MCP server, agent hook | done |
-| M4 | Browser extension and Word add-in | Chrome/Edge and Firefox builds, with GLiNER-PII in the browser as an opt-in download; Word add-in with HTTPS serving for sideloading. Tested in Chromium and against an office.js stand-in; real Word, automated Firefox and store submissions are open |
+| M4 | Browser extension and Word add-in | Chrome/Edge and Firefox builds, with GLiNER-PII in the browser as an opt-in download; Word add-in with HTTPS serving for sideloading. Tested in Chromium and Firefox, and against an office.js stand-in; real Word and store submissions are open |
 | M5 | Gateway, Helm chart | done, with the review policy: held requests, a review page behind an OIDC proxy or a token, and decisions that grow the firm's word list |
 | M6 | Modes | done: surrogates, redaction (text, Word, PDF), streaming, folders, table k-anonymity, the repository scanner, transcripts and local speech-to-text |
 | M7 | Releases | a tag-triggered workflow: npm trusted publishing with provenance, attested release files and gateway image. Not run yet: the repository is not public |
 
 Still to do before a firm relies on it:
 
-- Run the Word add-in in real Word and the Firefox build in Firefox; submit to the stores.
+- Run the Word add-in in real Word and open an edited copy there; submit to the stores.
 - Get an independent security review and pen test of the gateway, the extension and the add-in.
 - Publish the first release from the workflow.

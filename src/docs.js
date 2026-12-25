@@ -389,6 +389,9 @@ function htmlText(html) {
     .replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
 }
 
+// older Office, LibreOffice and Apple files, and what each program can save them as
+const SAVE_AS = { doc: 'docx', rtf: 'docx', odt: 'docx', pages: 'docx', xls: 'xlsx', ods: 'xlsx', numbers: 'xlsx', ppt: 'pptx', odp: 'pptx' };
+
 /**
  * A document's text, ready to scrub: { text, kind, notes }. `bytes` is the file's content; `name` picks the reader.
  * Plain text, Markdown, CSV, JSON, email and HTML are read as text (HTML without its tags). PDF is not read here
@@ -415,8 +418,10 @@ export async function extract(bytes, name = '') {
     return { text: [...sections, props.length ? `--- File properties ---\n${props.join('\n')}` : ''].filter(Boolean).join('\n\n'), kind, notes };
   }
   if (ext === 'pdf' || (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46)) throw new Error('PDF: use the agent-obf CLI (it reads PDFs with pdftotext), or copy the text out and paste it');
-  if (['doc', 'xls', 'ppt'].includes(ext)) throw new Error(`.${ext} is the old binary Office format: save it as .${ext}x first`);
+  // read as text, these would be noise, or a name split up by codes ("Jos\'e9") that no check sees
+  if (SAVE_AS[ext]) throw new Error(`.${ext} files are not read: save it as .${SAVE_AS[ext]} first`);
   let { text, note } = decodeText(b);
+  if (/^\s*\{\\rtf/.test(text)) throw new Error('an RTF file: save it as .docx first');
   const notes = note ? [note] : [];
   if (ext === 'eml') text = unQuotedPrintable(text);
   if (ext === 'html' || ext === 'htm' || /^\s*<(?:!doctype html|html)/i.test(text)) {

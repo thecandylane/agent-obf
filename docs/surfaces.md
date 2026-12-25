@@ -61,8 +61,8 @@ these APIs move.
 **What the platform gives** (Chrome extension docs, MDN):
 
 - Content scripts run in an isolated world that shares only the DOM with the page.
-- The `paste` event can be cancelled; the extension then inserts its own text. A synthetic paste event does not
-  change the page.
+- The `paste` event can be cancelled; the extension then inserts its own text. A synthetic paste event has no
+  default action, but an editor that handles paste itself (Quill, Lexical, Slate) reads the text it carries.
 - A capturing listener sees the send click or Enter before the page's own handlers.
 - `chrome.storage.session` lives in memory only and is cleared on restart. It is not exposed to content scripts by
   default, and Firefox cannot expose it (`setAccessLevel` is unsupported there).
@@ -84,9 +84,9 @@ these APIs move.
 
   Content scripts never hold the key. They send text to scrub and receive placeholders, or send an answer and
   receive the restored text to display.
-- **Paste:** cancel the real paste, scrub, then insert the scrubbed text through the page's editor. Each supported
-  site (ChatGPT, Claude, Gemini, Copilot) gets an adapter tested against that site's editor. A site without an
-  adapter gets the side panel: scrub there, then copy.
+- **Paste:** cancel the real paste, scrub, then insert the scrubbed text through the page's editor. One path serves
+  every site: a paste event of its own, or typed-in text for ProseMirror (ChatGPT, Claude), which turns a long paste
+  into an attachment. Any other site gets the side panel: scrub there, then copy.
 - **Restore:** in the extension's side panel only. Writing real values back into the chat page would hand them to
   the site's own scripts (analytics, session recording), so the page only ever holds placeholders.
 - **Terms and privacy policies** (off by default): a content script registered for every site once the person allows

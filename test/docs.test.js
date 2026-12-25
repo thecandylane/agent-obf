@@ -86,7 +86,10 @@ test('xlsx: shared strings, inline strings and numbers become CSV; identifying c
 test('unzip refuses what it cannot read safely', async () => {
   assert.throws(() => unzip(new Uint8Array(100)), /not a zip/);
   await assert.rejects(extract(new TextEncoder().encode('%PDF-1.7 ...'), 'a.pdf'), /pdftotext/);
-  await assert.rejects(extract(new Uint8Array(4), 'old.doc'), /old binary Office format/);
+  await assert.rejects(extract(new Uint8Array(4), 'old.doc'), /save it as \.docx/);
+  await assert.rejects(extract(new Uint8Array([0x50, 0x4b, 3, 4]), 'libreoffice.odt'), /save it as \.docx/);
+  // RTF read as text would hide José from every check
+  for (const name of ['memo.rtf', 'memo.txt']) await assert.rejects(extract(new TextEncoder().encode("{\\rtf1\\ansi Jos\\'e9 Guidry}"), name), /save it as \.docx/);
 });
 
 test('pptx and xlsx: chart labels, SmartArt and text boxes come out too', async () => {

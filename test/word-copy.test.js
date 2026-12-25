@@ -99,3 +99,38 @@ test('what only looks like a value stays: measures, bookmarks, styles, printer s
   const b = await check('printer settings', p('Terms follow.') + '<w:sectPr><w:printerSettings r:id="rId7"/></w:sectPr>', [], { parts: { 'word/_rels/document.xml.rels': rels(`<Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings" Target="${settings}"/>`), [`word/${settings}`]: png } });
   assert.equal(/r:id="rId7"/.test(b.xml['word/document.xml']), /rId7/.test(b.xml['word/_rels/document.xml.rels'] ?? ''), 'a relationship is named that the file does not have');
 });
+
+test('the format\'s own words stay as they are: a copy Word cannot open is no copy', async () => {
+  const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  // a hidden word that is also the name of a part: the package still leads to the document
+  const a = await check('document', p('The document follows.'), [], { terms: 'document = ORG', parts: { '_rels/.rels': rels(`<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/>`) } });
+  assert.match(a.xml['_rels/.rels'], /Target="word\/document\.xml"/);
+  // people and firms called what the markup, a theme or a photo's color profile says: no reason to refuse the copy
+  const markup = p('<w:bookmarkStart w:id="0" w:name="_GoBack"/><w:bookmarkEnd w:id="0"/>', 'Signed today.') + '<w:sectPr><w:type w:val="nextPage"/><w:pgNumType w:fmt="upperRoman"/></w:sectPr>';
+  const styles = part('styles', '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:eastAsiaTheme="minorEastAsia"/></w:rPr></w:rPrDefault></w:docDefaults>');
+  for (const who of ['Roman Guidry', 'Asia Fields', 'Olive Page', 'Karen Back'])
+    await check(who, p(`${who} called. ${who.split(' ')[0]} and ${who.split(' ')[1]} agreed.`) + markup, [who], { terms: `${who} = PERSON\n${who.split(' ').join(' = PERSON\n')} = PERSON`, parts: { 'word/styles.xml': styles } });
+  await check('Microsoft', p('Microsoft Azure called.'), ['Microsoft Azure'], { terms: 'Microsoft Azure = ORG', parts: { 'word/theme/theme1.xml': '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="x"><a:ext uri="{05A4C25C-085E-4340-85A3-A5531E510DB2}"><thm15:themeFamily xmlns:thm15="http://schemas.microsoft.com/office/thememl/2012/main" xmlns="" name="Office"/></a:ext></a:theme>' } });
+  await check('Hewlett-Packard', p('Hewlett-Packard called.', PIC), [], { terms: 'Hewlett-Packard = ORG', parts: { 'word/media/image1.png': new Uint8Array([...png, ...new TextEncoder().encode('Copyright (c) 1998 Hewlett-Packard Company')]) } });
+  await check('Ada in an id drawn at random', p('Ada called.') + p('Signed.', `<w:r><w:drawing><wp:inline><wp:docPr id="1" name="x"/><a:graphic><a:ext uri="{28A0092B-C50C-407E-A947-70E740481C1C}"><x:id xmlns:x="${REL}" val="{0ADA4C25-ADA0-4340-ADA3-A5531E51ADA2}"/></a:ext></a:graphic></wp:inline></w:drawing></w:r>`), ['Ada called'], { terms: 'Ada = PERSON' });
+  // a setting is never rewritten; if it is a word that was hidden there is no copy, and the message names the placeholder
+  for (const [word, body] of [['paragraph', p('One paragraph.')], ['right', p('All right.', PIC)]])
+    await assert.rejects(edited(body, { terms: `${word} = ORG`, parts: { 'word/styles.xml': part('styles', sty('Clause', 'Clause Text')) } }), (e) => e.message.includes('still held 1 value(s) (ORG_1)') && !e.message.includes(word));
+  // a property that held a number holds text once the number is hidden
+  const custom = (v) => `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property pid="2" name="Matter">${v}</property><property pid="3" name="Pages"><vt:i4>12</vt:i4></property></Properties>`;
+  const c = await check('number as a property', p('Employee ID: 48213377'), ['48213377'], { parts: { 'docProps/custom.xml': custom('<vt:i4>48213377</vt:i4>') } });
+  assert.match(c.xml['docProps/custom.xml'], /<vt:lpwstr>\[ACCOUNT_1\]<\/vt:lpwstr>.*<vt:i4>12<\/vt:i4>/);
+  // every link in the document still leads somewhere: a picture that links to a bookmark, and pictures of any type or folder
+  const d = await check('links', p('Terms follow.', '<w:bookmarkStart w:id="0" w:name="Heron_terms"/><w:bookmarkEnd w:id="0"/>'), ['Heron_terms', 'Olive Marchetti'], { parts: {
+    'word/_rels/document.xml.rels': rels(`<Relationship Id="rId1" Type="${REL}/hyperlink" Target="#Heron_terms"/>`, `<Relationship Id="rId2" Type="${IMG}" Target="media/image1.pdf"/>`, `<Relationship Id="rId3" Type="${IMG}" Target="../media/uid7.jpeg"/>`),
+    'word/media/image1.pdf': '%PDF-1.7 Olive Marchetti', 'media/uid7.jpeg': png } });
+  const to = [...d.xml['word/_rels/document.xml.rels'].matchAll(/Id="(\w+)"[^<>]*Target="([^"]*)"/g)].map((m) => m[2]);
+  assert.equal(to[0], `#${d.xml['word/document.xml'].match(/w:bookmarkStart[^<>]*w:name="(\w+)"/)[1]}`);
+  assert.equal(d.xml[`word/${to[1]}`], '', 'a picture that cannot be read is copied empty');
+  assert.ok(d.xml[to[2].slice(1)], `no ${to[2]} in the copy`);
+  // a chart of the newer kinds (waterfall, treemap) names its workbook too; the workbook is not copied, so the link goes
+  const cx = await check('a newer chart', p('Terms follow.'), [], { parts: {
+    'word/charts/chart1.xml': `<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:r="${REL}"><cx:chartData><cx:externalData r:id="rId1" cx:autoUpdate="0"/><cx:data id="0"/></cx:chartData></cx:chartSpace>`,
+    'word/charts/_rels/chart1.xml.rels': rels(`<Relationship Id="rId1" Type="${REL}/package" Target="../embeddings/Book1.xlsx"/>`), 'word/embeddings/Book1.xlsx': 'PK' } });
+  assert.doesNotMatch(cx.xml['word/charts/chart1.xml'], /externalData|r:id/);
+});

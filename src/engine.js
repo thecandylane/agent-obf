@@ -1102,11 +1102,13 @@ export function linkZones(text, before = '') {
   const whole = before + text;
   // found in the folded text, so an escaped scheme (&#104;ttp:) or a look-alike letter still opens a zone
   const f = fold(whole);
-  const zones = [...LINK_ZONES.flatMap((re) => [...f.folded.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(f.folded), ...bareHosts(f.folded)];
+  const made = (k) => k < f.folded.length && whole.slice(f.from[k], f.to[k]) !== f.folded[k];
+  // read once more with the escaped breaks filled in: a line break and &#10; are no blank line, so they end no link
+  const filled = f.folded.replace(/[\s"'`>)]/g, (c, k) => (made(k) ? '_' : c));
+  const zones = [...new Set([f.folded, filled])].flatMap((t) => [...LINK_ZONES.flatMap((re) => [...t.matchAll(re)].map((m) => [m.index, m.index + m[0].length])), ...markdownTargets(t), ...bareHosts(t)]);
   // An escape that folds to a space, a line break, a quote or a ")" (&#10; %20 &nbsp; &#41;) ends a match in the fold
   // where the text as written goes on: the reader's renderer keeps one address there. So a zone that ends at or just
   // after such a character runs on to the end of that token as written. next[i]: the first break at or after i.
-  const made = (k) => k < f.folded.length && whole.slice(f.from[k], f.to[k]) !== f.folded[k];
   let next = null;
   const reach = (e) => {
     if (!next) {
@@ -1170,25 +1172,45 @@ function markdownTargets(t) {
   return out;
 }
 
-// `before`: the raw text just before this piece, when an answer is restored as it streams, so a link opened in an
-// earlier piece still counts.
-const ANY_FORM = /\[?\b([A-Za-z][A-Za-z_]*?)[ _-](\d+)\b\]?/g;
+// Markdown writers (Google Docs' export, some models) escape it: \[PERSON\_1\]. The first backslash goes only with the last
+// one: in C:\Users\[PERSON_1]\ it belongs to the path.
+const ANY_FORM = /(?:\\(?=\[[A-Za-z_\\ -]+\d+\\\]))?\[?\b([A-Za-z](?:[A-Za-z_]|\\_)*?)(?:\\?_|[ -])(\d+)\b(?:\\?\])?/g;
+const idOf = (type, n) => `${type.replace(/\\/g, '').toUpperCase()}_${n}`;
 // address_1 and person-1 without brackets are a variable, a column, a file name: no model writes a placeholder so
-const isCode = (m) => /^[a-z][A-Za-z_]*[_-]\d/.test(m);
-export function restore(answer, keyObj, { links = false, before = '' } = {}) {
-  const map = keyObj?.map ?? keyObj ?? {};
-  const ids = new Set(Object.keys(map));
-  const text = String(answer);
-  const inLink = inZones(links ? [] : linkZones(text, before));
-  return text.replace(ANY_FORM, (m, type, n, at) => {
-    const id = `${type.toUpperCase()}_${n}`;
-    if (inLink(at) || !ids.has(id) || isCode(m)) return m;
-    return map[id];
+const isCode = (m) => /^[a-z][A-Za-z_\\]*[_-]\d/.test(m);
+// The answer as it will stand, for its links: a value comes without the placeholder's brackets, so "[PERSON_1]: will call"
+// is no link definition, and "[x [PERSON_1]]: //host" becomes one. "[Note]: ask her" is none either: its address would be
+// one plain word. Every offset holds. Before "(" the brackets stay: that is a link's text.
+const PROSE = /\](?=:[ \t]+\p{L}+[,;.!?]?[ \t]+(?!\d))/gu;
+const settled = (text, map) => text.replace(PROSE, '_').replace(ANY_FORM, (m, type, n, at, t) => {
+  const v = map[idOf(type, n)];
+  return v === undefined || /[[\]]/.test(v) || t[at + m.length] === '(' ? m : m.replace(/[[\]]/g, '0');
+});
+
+/**
+ * Every placeholder in an answer, in order: where it stands (at), as written (as), its id, and the value to put there.
+ * No value: the key has no such id, or it stands in a link (link: true), where the placeholder stays.
+ * `before`: the raw text just before this piece, when an answer is restored as it streams, so a link opened in an
+ * earlier piece still counts.
+ */
+export function findPlaceholders(text, keyObj, { links = false, before = '' } = {}) {
+  const map = keyObj?.map ?? keyObj ?? {}, whole = links ? '' : settled(before + text, map);
+  const inLink = inZones(links ? [] : linkZones(whole.slice(before.length), whole.slice(0, before.length)));
+  return [...text.matchAll(ANY_FORM)].filter(([m]) => !isCode(m)).map((m) => {
+    const id = idOf(m[1], m[2]), link = inLink(m.index);
+    return { at: m.index, as: m[0], id, link, value: !link && Object.hasOwn(map, id) ? map[id] : undefined };
   });
 }
 
+export function restore(answer, keyObj, opts) {
+  const text = String(answer);
+  let out = '', at = 0;
+  for (const p of findPlaceholders(text, keyObj, opts)) if (p.value !== undefined) { out += text.slice(at, p.at) + p.value; at = p.at + p.as.length; }
+  return out + text.slice(at);
+}
+
 /** The ids an answer may use, as restore() reads them ([PERSON_1], Person 1): "Section 2" is one too, so ask the key. */
-export const placeholders = (text) => [...String(text).matchAll(ANY_FORM)].filter(([m]) => !isCode(m)).map((m) => `${m[1].toUpperCase()}_${m[2]}`);
+export const placeholders = (text) => [...String(text).matchAll(ANY_FORM)].filter(([m]) => !isCode(m)).map((m) => idOf(m[1], m[2]));
 
 const THIN = new Set(['first-name', 'camel', 'said', 'model']);
 /**

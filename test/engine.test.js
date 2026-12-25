@@ -37,9 +37,12 @@ test('restore puts every value back exactly, however the model wrote the placeho
   for (const e of r.entities) assert.ok(e.values.includes(r.key.map[e.id]) || e.values.some((v) => r.key.map[e.id].includes(v.replace(/['’]s$/, ''))), e.id);
   assert.equal(r.key.map[r.entities.find((e) => e.values.includes('Maria Thibodeaux')).id], 'Maria Thibodeaux', 'the fullest form, not "Maria\'s"');
   const [p] = r.entities.filter((e) => e.type === 'PERSON');
-  for (const form of [`[${p.id}]`, p.id, p.id.replace('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()), `[${p.id.toLowerCase()}]`, p.id.replace('_', '-')]) {
+  for (const form of [`[${p.id}]`, p.id, p.id.replace('_', ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()), `[${p.id.toLowerCase()}]`, p.id.replace('_', '-'),
+    // as Google Docs writes it when a document leaves as Markdown
+    `\\[${p.id.replace('_', '\\_')}\\]`, `[${p.id.replace('_', '\\_')}]`, `\\[${p.id}\\]`, p.id.replace('_', '\\_')]) {
     assert.equal(restore(`Ask ${form} today.`, r.key), `Ask ${r.key.map[p.id]} today.`, form);
   }
+  assert.equal(restore(`C:\\Users\\[${p.id}]\\Docs`, r.key), `C:\\Users\\${r.key.map[p.id]}\\Docs`, 'a path keeps its backslashes');
   assert.equal(restore('See Table 1 and PERSON_99.', r.key), 'See Table 1 and PERSON_99.', 'ids not in the key stay');
 });
 

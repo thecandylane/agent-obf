@@ -41,6 +41,10 @@ with sync_playwright() as p:
     shown = pg.locator('#restored').inner_text()
     assert 'egret-energy' not in shown and 'p.png?n=[EMAIL_1]' in shown and 'Maria Thibodeaux' in shown, shown
     print('r7 #12 restored:', shown)
+    # the page restores by the engine's own rules: escaped placeholders, a line that starts with one, an invented id
+    pg.locator('#answer').fill('\\[PERSON\\_1\\]: will call. [ORG_77] too.')
+    shown = pg.locator('#restored').inner_text()
+    assert shown == 'Maria Thibodeaux: will call. [ORG_77] too.' and '[ORG_77] is not in the key' in pg.locator('#invented').inner_text(), shown
     assert not [u for u in reqs if not u.startswith('file://')] and not csp and not errs, (reqs, csp, errs)
     print('requests beyond the page:', [u for u in reqs if not u.startswith('file://')], '| CSP violations:', csp[:3], '| errors:', errs)
     # 2. embedded, cross-origin, with a locked block policy

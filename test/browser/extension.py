@@ -8,6 +8,8 @@ PASTE = """([sel, text]) => { const el = document.querySelector(sel); el.focus()
 def paste(pg, sel, text):
     pg.bring_to_front(); pg.click(sel)  # a click, not focus(): the focus may have been in a frame that is gone
     pg.evaluate('t => navigator.clipboard.writeText(t)', text); pg.focus(sel); pg.keyboard.press('ControlOrMeta+V')
+# what the page's own scripts saw of the original; the scrubbed text may reach them, as a paste
+real = lambda f: [x for x in f.evaluate('window.pageSaw') if 'Thibodeaux' in x or '4471920385' in x]
 with sync_playwright() as p:
     ctx = p.chromium.launch_persistent_context(tempfile.mkdtemp(), executable_path=chrome, headless=True,
         args=['--headless=new', f'--disable-extensions-except={ext}', f'--load-extension={ext}'])
@@ -33,6 +35,11 @@ with sync_playwright() as p:
     assert pg.locator('#ta').input_value() == '[PERSON_1] wants [ORG_1] numbers; call [PHONE_1].'
     assert not any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']), 'a real value is in the page'
     print('real values anywhere in the page DOM?', any(v in pg.content() for v in ['Thibodeaux', 'Egret Energy', '4471920385']))
+    # an editor that takes a paste itself: the scrubbed text goes in once, with its lines
+    paste(pg, '#own', 'Dear Maria Thibodeaux,\n\nEgret Energy LLC pays.\n- soon')
+    pg.wait_for_function("document.querySelector('#own').textContent.length > 0", timeout=30000); pg.wait_for_timeout(200)
+    print('own editor now:', repr(pg.evaluate("document.querySelector('#own').textContent")))
+    assert pg.evaluate("document.querySelector('#own').textContent") == 'Dear [PERSON_1],\n\n[ORG_1] pays.\n- soon'
     # r5 #10 (fifth pentest): text dragged in and dropped is scrubbed like a paste; the page never sees the drop
     pg.evaluate("() => { document.querySelector('#box').innerHTML = ''; window.pageSaw = []; }")
     at = pg.evaluate("() => { const b = document.querySelector('#box').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }")
@@ -41,7 +48,7 @@ with sync_playwright() as p:
     for t in ('dragEnter', 'dragOver', 'drop'): cdp.send('Input.dispatchDragEvent', {'type': t, **at, 'data': drag})
     pg.wait_for_function("document.querySelector('#box').innerText.length > 0", timeout=30000)
     print('dropped text:', pg.locator('#box').inner_text())
-    assert pg.locator('#box').inner_text() == 'Memo for Dr. [PERSON_1], acct [ACCOUNT_1]' and not pg.evaluate('window.pageSaw'), pg.evaluate('window.pageSaw')
+    assert pg.locator('#box').inner_text() == 'Memo for Dr. [PERSON_1], acct [ACCOUNT_1]' and not real(pg), real(pg)
     # #9 (fourth pentest): HTML whose only value is in an attribute is stopped; its scrubbed text goes in, never the HTML
     pg.evaluate("() => { document.querySelector('#box').innerHTML = ''; window.pageSaw = []; }")
     pg.evaluate("""() => navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob(['<img alt="Dr. Maria Thibodeaux" src="x.gif">'], { type: 'text/html' }),
@@ -49,7 +56,7 @@ with sync_playwright() as p:
     pg.focus('#box'); pg.keyboard.press('ControlOrMeta+V')
     pg.wait_for_function("document.querySelector('#box').innerText.trim().length > 0", timeout=30000)
     print('attribute-only HTML paste:', pg.locator('#box').inner_html())
-    assert 'Thibodeaux' not in pg.locator('#box').inner_html() and '<img' not in pg.locator('#box').inner_html() and not pg.evaluate('window.pageSaw')
+    assert 'Thibodeaux' not in pg.locator('#box').inner_html() and '<img' not in pg.locator('#box').inner_html() and not real(pg)
     # r7 #1 (seventh pentest): the guard runs in every frame, the site's own and one the page writes itself (srcdoc)
     for how in ("f.src = 'chat.html'", "f.srcdoc = '<div id=box contenteditable=true></div><script>window.pageSaw = []; document.addEventListener(\\'paste\\', (e) => pageSaw.push(e.clipboardData.getData(\\'text/plain\\')))</script>'"):
         h = pg.evaluate_handle("() => new Promise((ok) => { document.querySelectorAll('iframe').forEach((x) => x.remove()); const f = document.createElement('iframe'); f.onload = () => ok(f); %s; document.body.append(f); })" % how)
@@ -57,7 +64,7 @@ with sync_playwright() as p:
         pg.focus('#ta'); pg.evaluate('t => navigator.clipboard.writeText(t)', 'Memo for Dr. Maria Thibodeaux, acct 4471920385'); fr.focus('#box'); pg.keyboard.press('ControlOrMeta+V')
         fr.wait_for_function("document.querySelector('#box').innerText.length > 0", timeout=30000)
         print('pasted in a frame (%s):' % how[:12], fr.locator('#box').inner_text())
-        assert fr.locator('#box').inner_text() == 'Memo for Dr. [PERSON_1], acct [ACCOUNT_1]' and not fr.evaluate('window.pageSaw'), fr.evaluate('window.pageSaw')
+        assert fr.locator('#box').inner_text() == 'Memo for Dr. [PERSON_1], acct [ACCOUNT_1]' and not real(fr), real(fr)
     tab_id = sw.evaluate("async () => +Object.keys(await chrome.storage.session.get(null)).find(k => k.startsWith('tab:')).slice(4)")
     panel = ctx.new_page(); panel.goto(f'chrome-extension://{ext_id}/panel.html')
     res = panel.evaluate("(tabId) => chrome.runtime.sendMessage({ type: 'restore', tabId, text: 'Draft for [PERSON_1] at [ORG_1]: Person 1 should confirm, and [PERSON_9] signs.' })", tab_id)

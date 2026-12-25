@@ -74,6 +74,13 @@ test('the stream restorer holds back only what could still become a placeholder'
   assert.equal(r.push('Hi [PERS'), 'Hi ');
   assert.equal(r.push('ON_1], how'), 'Ann Lee, ');
   assert.equal(r.flush(), 'how');
+  // Markdown writers escape it; wherever the pieces are cut, the value comes back whole
+  for (const t of ['Hi \\[PERSON\\_1\\], how', 'Hi PERSON\\_1, how', 'Hi [PERSON\\_1], how']) {
+    for (let i = 1; i < t.length; i++) {
+      const s = streamRestorer({ map: { PERSON_1: 'Ann Lee' } });
+      assert.equal(s.push(t.slice(0, i)) + s.push(t.slice(i)) + s.flush(), 'Hi Ann Lee, how', `${t} cut at ${i}`);
+    }
+  }
 });
 
 test('block policy holds a request with a guess in it, and says why', async () => {
