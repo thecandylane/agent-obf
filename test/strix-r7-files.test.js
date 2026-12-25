@@ -5,12 +5,13 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { background } from './fake-browser.js';
 import { scrub } from '../src/node.js';
 import { extract, unzip } from '../src/docs.js';
 import { scrubDocx, zip } from '../src/docx-write.js';
 
-const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname;
+const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url));
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-r7-'));
 const run = (args, input) => spawnSync('sh', ['-c', 'umask 022 && exec node "$@"', 'sh', cli, ...args], { input, encoding: 'utf8', env: { ...process.env, HOME: t } });
 

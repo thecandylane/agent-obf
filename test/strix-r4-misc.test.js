@@ -8,14 +8,15 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { extract, unzip } from '../src/docs.js';
 import { scrubDocx, zip } from '../src/docx-write.js';
 import { scrub } from '../src/node.js';
 import { protectedBy } from '../src/guard.js';
 
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-r4m-'));
-const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname;
-const hook = new URL('../bin/agent-obf-hook.js', import.meta.url).pathname;
+const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url));
+const hook = fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url));
 const enc = new TextEncoder();
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const BODY = 'Client memo: Maria Thibodeaux, 337-555-0142, SSN 123-45-6789.';

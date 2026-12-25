@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { feedbackReport } from '../src/feedback.js';
 import { scrub } from '../src/node.js';
 
@@ -18,7 +19,7 @@ test('the CLI sends the report it showed, and nothing without --yes when not on 
   const got = [];
   const srv = createServer(async (req, res) => { const c = []; for await (const x of req) c.push(x); got.push(JSON.parse(Buffer.concat(c))); res.end('{}'); });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  const run = (args) => new Promise((r) => { const p = spawn('node', [new URL('../bin/agent-obf.js', import.meta.url).pathname, 'feedback', ...args], { env: { ...process.env, AGENT_OBF_FEEDBACK_URL: `http://127.0.0.1:${srv.address().port}/` }, stdio: ['ignore', 'pipe', 'pipe'] }); p.on('close', r); });
+  const run = (args) => new Promise((r) => { const p = spawn('node', [fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url)), 'feedback', ...args], { env: { ...process.env, AGENT_OBF_FEEDBACK_URL: `http://127.0.0.1:${srv.address().port}/` }, stdio: ['ignore', 'pipe', 'pipe'] }); p.on('close', r); });
   assert.equal(await run(['Dr. Maria Thibodeaux was missed', '--kind', 'missed']), 1);
   assert.equal(got.length, 0);
   assert.equal(await run(['Dr. Maria Thibodeaux was missed', '--kind', 'missed', '--yes', '--no-diag']), 0);

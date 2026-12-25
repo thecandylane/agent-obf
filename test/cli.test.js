@@ -6,8 +6,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, linkSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname;
+const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url));
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-cli-'));
 const run = (args, input) => spawnSync('node', [cli, ...args], { input, encoding: 'utf8', env: { ...process.env, HOME: t } });
 
@@ -197,7 +198,7 @@ test('restore says what it restored and what it did not, reads an Office answer,
   const r = run(['restore', ans, '--key', key]);
   assert.equal(r.stdout, 'Maria Thibodeaux of Egret Energy LLC and [PERSON_9]. [x](https://a.example/?q=[PERSON_1])\n');
   assert.match(r.stderr, /restored 2 placeholder\(s\); left as they are, inside links: PERSON_1; not in this key .*: PERSON_9/);
-  const doc = new URL('./browser/fixture.docx', import.meta.url).pathname;
+  const doc = fileURLToPath(new URL('./browser/fixture.docx', import.meta.url));
   const d = run(['restore', doc, '--key', key]); assert.equal(d.status, 0, d.stderr); assert.match(d.stdout, /Lafourche/); assert.doesNotMatch(d.stdout, /^PK/);
   assert.match(run(['restore', ans, '--key', key, '--out', join(t, 'r.docx')]).stderr, /is text/);
   assert.match(run(['restore', ans, '--key', ans]).stderr, /could not read the key/);

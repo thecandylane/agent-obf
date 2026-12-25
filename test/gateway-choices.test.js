@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createGateway } from '../src/gateway.js';
 import { createAdmin } from '../src/gateway-admin.js';
 
@@ -66,7 +67,7 @@ test('a policy or a field the gateway does not know stops the start, and so does
   assert.throws(() => createGateway({ upstreams: { openAI: upstream } }), /upstreams\.openAI/);
   // a switch written as a word is always true: "strict": "false" would turn it on, "restoreToolCalls": "false" too
   for (const wrong of [{ strict: 'false' }, { restoreToolCalls: 'false' }, { categories: { emails: 'false' } }, { detectors: 'gliner-pii' }, { terms: 7 }]) assert.throws(() => createGateway(wrong), new RegExp(Object.keys(wrong)[0]));
-  const bin = new URL('../bin/agent-obf-gateway.js', import.meta.url).pathname, cfg = join(t, 'g.json');
+  const bin = fileURLToPath(new URL('../bin/agent-obf-gateway.js', import.meta.url)), cfg = join(t, 'g.json');
   for (const [text, why] of [['{"terms": "firm.csv"}', /word list firm\.csv/], ['{"upstream": {}}', /does not know: upstream/], ['{oops', /could not read .*g\.json/]]) {
     writeFileSync(cfg, text);
     const r = spawnSync('node', [bin, cfg], { encoding: 'utf8', timeout: 10_000 });

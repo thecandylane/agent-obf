@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { scrub, restore } from '../src/node.js';
 import { protectedBy } from '../src/guard.js';
 import { createGateway } from '../src/gateway.js';
@@ -65,7 +66,7 @@ test('strict mode stays linear on long hostile runs', () => {
 });
 
 test('CLI --strict', () => {
-  const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname;
+  const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url));
   const home = mkdtempSync(join(tmpdir(), 'agent-obf-strict-'));
   const run = (args) => spawnSync('node', [cli, 'scrub', '-', '--key', join(home, `k${args.length}.json`), ...args], { input: 'Sent by Okonkwo.', encoding: 'utf8', env: { ...process.env, HOME: home } });
   assert.equal(run([]).stdout, 'Sent by Okonkwo.\n');

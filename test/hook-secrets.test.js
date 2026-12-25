@@ -5,13 +5,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-hooksec-'));
 const token = 'ghp_' + Array.from({ length: 36 }, () => 'aB3x'[Math.floor(Math.random() * 4)]).join('');
 writeFileSync(join(t, '.env.local'), `# owner: Maria Thibodeaux\nGITHUB_TOKEN=${token}\nDB_HOST=db.corp.acme.internal\nPORT=8080\n`);
 writeFileSync(join(t, 'notes.txt'), 'Maria Thibodeaux wrote this.\n');
 const hook = (ev) => {
-  const out = execFileSync('node', [new URL('../bin/agent-obf-hook.js', import.meta.url).pathname], { input: JSON.stringify({ session_id: 's', cwd: t, ...ev }), env: { ...process.env, AGENT_OBF_HOME: join(t, 'home') } }).toString();
+  const out = execFileSync('node', [fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url))], { input: JSON.stringify({ session_id: 's', cwd: t, ...ev }), env: { ...process.env, AGENT_OBF_HOME: join(t, 'home') } }).toString();
   return out ? JSON.parse(out).hookSpecificOutput : null;
 };
 

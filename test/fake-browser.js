@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const event = (list = []) => ({ addListener: (f) => list.push(f) });
@@ -14,7 +14,7 @@ const event = (list = []) => ({ addListener: (f) => list.push(f) });
  */
 export async function background({ managed = async () => ({}), firefox = false, page = () => null, granted = () => false, permissions = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-obf-bg-')), file = join(dir, 'background.mjs');
-  await build({ entryPoints: [new URL('../extension/background.js', import.meta.url).pathname], outfile: file, bundle: true, format: 'esm', platform: 'browser', loader: { '.json': 'json' },
+  await build({ entryPoints: [fileURLToPath(new URL('../extension/background.js', import.meta.url))], outfile: file, bundle: true, format: 'esm', platform: 'browser', loader: { '.json': 'json' },
     define: { FIREFOX: String(firefox), AGREE_SITES: '["https://*/*"]' }, external: ['onnxruntime-node'], logLevel: 'error' });
   const local = new Map(), session = new Map(), rejected = [], listeners = [], scripts = [], badge = { text: '' };
   const store = (m) => ({

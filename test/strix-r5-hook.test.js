@@ -8,11 +8,12 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { protectedBy, withSession, sessionDir, copyPath } from '../src/guard.js';
 import { MODELS, loadDetector } from '../src/detect/models.js';
 
-const hookBin = new URL('../bin/agent-obf-hook.js', import.meta.url).pathname;
-const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname;
+const hookBin = fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url));
+const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url));
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-r5-hook-'));
 const BODY = 'Dr. Maria Thibodeaux, maria@egret-energy.example, 337-555-0142, SSN 123-45-6789\n';
 const hook = (ev, cwd, home = join(t, 'home')) => {

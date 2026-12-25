@@ -64,7 +64,7 @@ with sync_playwright() as p:
     print('scrubbed text:', [g for g in got if g['type'] == 'agent-obf:scrubbed'][0]['text'][:90])
     print('embed requests outside the two origins:', [u for u in reqs if '127.0.0.1:41' not in u])
     # 3. a page that is not on the build's list of hosts frames it and names itself: no channel either way
-    open(sys.argv[1] + '/impostor.html', 'w').write('<!doctype html><iframe id="f" src="http://127.0.0.1:4190/review.html?parent=http://127.0.0.1:4192"></iframe>'
+    open(sys.argv[1] + '/impostor.html', 'w').write('<!doctype html><iframe id="f" src="http://127.0.0.1:4194/review.html?parent=http://127.0.0.1:4192"></iframe>'
       "<script>window.got=[];addEventListener('message',(e)=>{window.got.push(e.data);});setTimeout(()=>f.contentWindow.postMessage({type:'agent-obf:load',name:'Planted.txt',text:'Planted text'},'*'),800)</script>")
     pg.goto('http://127.0.0.1:4192/impostor.html'); pg.wait_for_timeout(1500)
     got = pg.evaluate('window.got'); planted = pg.frame_locator('#f').locator('#fname').inner_text()

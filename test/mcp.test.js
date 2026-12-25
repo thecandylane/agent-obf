@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const MEMO = 'Dr. Maria Thibodeaux, maria@egret-energy.example, SSN 123-45-6789, works on Zephyrine.';
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-obf-mcp-')));
@@ -13,7 +14,7 @@ const file = (path, text) => { mkdirSync(join(root, path, '..'), { recursive: tr
 
 /** The server over stdio, as an agent's program runs it: call(tool, arguments) gives { text, isError }. */
 function start() {
-  const child = spawn(process.execPath, [new URL('../bin/agent-obf-mcp.js', import.meta.url).pathname], { cwd: root, env: { ...process.env, AGENT_OBF_HOME: home, AGENT_OBF_DETECTORS: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../bin/agent-obf-mcp.js', import.meta.url))], { cwd: root, env: { ...process.env, AGENT_OBF_HOME: home, AGENT_OBF_DETECTORS: '' }, stdio: ['pipe', 'pipe', 'inherit'] });
   const waiting = new Map(); let id = 0;
   createInterface({ input: child.stdout }).on('line', (l) => { const m = JSON.parse(l); waiting.get(m.id)?.(m.result ?? m.error); waiting.delete(m.id); });
   const send = (method, params) => new Promise((done) => { waiting.set(++id, done); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });

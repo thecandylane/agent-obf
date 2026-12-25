@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { extract } from '../src/docs.js';
 import { zip } from '../src/docx-write.js';
 import { withSession, sessionDir } from '../src/guard.js';
@@ -21,7 +22,7 @@ test('#15: no part of the original path reaches the hook\'s output or the copy\'
   writeFileSync(join(dir, '.agent-obf.json'), '{}');
   const doc = join(dir, 'Maria_Thibodeaux_intake.txt');
   writeFileSync(doc, 'Dr. Maria Thibodeaux, SSN 123-45-6789.\n');
-  const out = execFileSync('node', [new URL('../bin/agent-obf-hook.js', import.meta.url).pathname], {
+  const out = execFileSync('node', [fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url))], {
     input: JSON.stringify({ session_id: 's1', cwd: t, tool_name: 'Read', tool_input: { file_path: doc } }),
     env: { ...process.env, AGENT_OBF_HOME: join(t, 'home') },
   }).toString();
@@ -35,7 +36,7 @@ test('#16: scan reports a file it cannot read and does not pass the gate', () =>
   const repo = join(t, 'scan');
   mkdirSync(repo);
   writeFileSync(join(repo, 'notes.docx'), 'Client: Teche Partners. Dr. Maria Thibodeaux\n');
-  const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname;
+  const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url));
   const r = spawnSync('node', [cli, 'scan', repo], { encoding: 'utf8', env: { ...process.env, HOME: t } });
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /could not read .*notes\.docx/);

@@ -7,7 +7,12 @@ import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { home } from '../guard.js';
+
+// Node has no Unix sockets on Windows, and who owns a named pipe there cannot be checked: no daemon, each command loads
+// the models itself.
+const WINDOWS = process.platform === 'win32';
 
 // A Unix socket path holds at most 104 bytes on macOS (108 on Linux). A long home folder moves the socket to a
 // folder of this user's own under the temp folder; either way the folder must be this user's, mode 0700.
@@ -29,6 +34,7 @@ function ownSocket(path) {
 const alive = (path) => new Promise((r) => { const c = connect(path); c.on('connect', () => { c.end(); r(true); }); c.on('error', () => r(false)); });
 
 export async function serveDaemon({ idleMinutes = 30, pool = null } = {}) {
+  if (WINDOWS) throw new Error('the daemon does not run on Windows; each command loads the models itself');
   const createPool = pool ?? ((names) => import('./pool.js').then((m) => m.createPool(names)));
   mkdirSync(socketDir(), { recursive: true, mode: 0o700 });
   if (lstatSync(socketDir()).uid !== process.getuid?.() && process.getuid) throw new Error(`${socketDir()} belongs to someone else`);
@@ -90,11 +96,11 @@ function ask(detectors, text) {
  * else load the models in this process for this one call.
  */
 export async function findWith(detectors, text, { start = false, waitMs = 120_000 } = {}) {
-  try { return await ask(detectors, text); } catch (e) {
+  if (!WINDOWS) try { return await ask(detectors, text); } catch (e) {
     if (!['ENOENT', 'ECONNREFUSED'].includes(e.code)) throw e;
   }
-  if (start) {
-    const bin = new URL('../../bin/agent-obf.js', import.meta.url).pathname;
+  if (start && !WINDOWS) {
+    const bin = fileURLToPath(new URL('../../bin/agent-obf.js', import.meta.url));
     spawn(process.execPath, [bin, 'daemon'], { detached: true, stdio: 'ignore' }).unref();
     for (const t0 = Date.now(); Date.now() - t0 < waitMs;) {
       await new Promise((r) => setTimeout(r, 200));

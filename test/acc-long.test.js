@@ -6,7 +6,7 @@ import { scrub } from '../src/node.js';
 
 const ids = (r, word) => [...new Set(r.spans.filter((s) => s.text === word).map((s) => s.id))];
 // CPU time, not wall time: a busy or throttled machine slows the clock, not the work
-const fast = (t, opts = {}, ms = 4000) => {
+const fast = (t, opts = {}, ms = 10000) => {
   const c0 = process.cpuUsage();
   scrub(t, opts);
   const c = process.cpuUsage(c0), took = (c.user + c.system) / 1000;

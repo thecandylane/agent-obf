@@ -5,10 +5,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { protectedBy, withOwnTerms, CATEGORY } from '../src/guard.js';
 import { CATEGORIES } from '../src/patterns.js';
 
-const hook = new URL('../bin/agent-obf-hook.js', import.meta.url).pathname;
+const hook = fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url));
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-guard-'));
 mkdirSync(join(t, 'client'));
 writeFileSync(join(t, 'client/.agent-obf.json'), '{"terms": "Cypress Point = ORG"}');

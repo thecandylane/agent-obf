@@ -9,7 +9,7 @@ model="${AGENT_OBF_MODELS:-$HOME/.cache/agent-obf/models}/knowledgator/gliner-pi
 [ -f "$model" ] && ln -s "$model" "$work/model.onnx"
 cd "$work"
 python3 -m http.server 4189 --bind 127.0.0.1 >/dev/null 2>&1 & a=$!
-python3 -m http.server 4190 --bind 127.0.0.1 >/dev/null 2>&1 & b=$!
+python3 -m http.server 4194 --bind 127.0.0.1 >/dev/null 2>&1 & b=$!
 python3 -m http.server 4192 --bind 127.0.0.1 >/dev/null 2>&1 & c=$!
 trap 'kill $a $b $c' EXIT
 sleep 1

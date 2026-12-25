@@ -4,8 +4,9 @@ import { createServer } from 'node:https';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
 import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../dist/office/', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../dist/office/', import.meta.url));
 const i = process.argv.indexOf('--port');
 const port = i > 0 ? +process.argv[i + 1] : 3000;
 const certs = join(homedir(), '.office-addin-dev-certs');

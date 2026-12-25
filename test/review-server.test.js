@@ -6,6 +6,7 @@ import { chmodSync, mkdtempSync, readFileSync, statSync, symlinkSync, lstatSync,
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { serveReview, wordSaver } from '../src/review-server.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'agent-obf-review-'));
@@ -81,7 +82,7 @@ test('a word left in is remembered, and hiding it again takes its line out', () 
 });
 
 test('review refuses stdin and a key already there', () => {
-  const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname, memo = join(dir, 'memo.txt');
+  const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url)), memo = join(dir, 'memo.txt');
   writeFileSync(memo, 'Hello.'); writeFileSync(`${memo}.key.json`, '{}');
   const run = (...a) => spawnSync('node', [cli, 'review', ...a, '--no-open'], { encoding: 'utf8', input: '', timeout: 20_000, env: { PATH: process.env.PATH, HOME: dir } });
   assert.match(run().stderr, /needs a file/);

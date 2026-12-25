@@ -22,13 +22,14 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { scrub, CATEGORIES } from '../src/node.js';
 import { findWithModel } from '../src/llm.js';
 import { createPool } from '../src/detect/pool.js';
 import { MODELS } from '../src/detect/registry.js';
 import { scoreDoc, summarize, wilson, isDepartment } from './score.js';
 
-const here = new URL('.', import.meta.url).pathname;
+const here = fileURLToPath(new URL('.', import.meta.url));
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i === -1 ? dflt : args.splice(i, 2)[1]; };
 const flag = (name) => { const i = args.indexOf(name); if (i !== -1) args.splice(i, 1); return i !== -1; };

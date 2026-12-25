@@ -9,10 +9,11 @@
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { MODELS } from '../src/detect/registry.js';
 import { modelsDir } from '../src/detect/models.js';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const firefox = process.argv.includes('--firefox');
 const test = process.argv.includes('--test');
 const out = `${root}dist/extension${firefox ? '-firefox' : ''}`;

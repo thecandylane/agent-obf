@@ -8,6 +8,7 @@ import { linkSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'n
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { extract, unzip } from '../src/docs.js';
 import { scrubDocx, zip } from '../src/docx-write.js';
 import { scrub } from '../src/node.js';
@@ -42,7 +43,7 @@ test('#0: UTF-16 (with or without a BOM) and Windows-1252 text files are read wi
 test('#0: the CLI reads a UTF-16 table and word list', () => {
   const csv = join(t, 'survey.csv');
   writeFileSync(csv, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('name,email,notes\nJosé Muñoz,jose@example.com,ok\n', 'utf16le')]));
-  const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname;
+  const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url));
   const out = execFileSync('node', [cli, 'table', csv, '--k', '1'], { env: { ...process.env, HOME: t }, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
   assert.ok(!out.includes('jose@example.com') && !out.includes('\0'), out);
   const terms = join(t, 'terms.txt');
@@ -60,7 +61,7 @@ test('#1: a hard link outside a protected folder to a file inside one asks first
   writeFileSync(join(dir, 'intake.txt'), SAMPLE);
   const link = join(t, 'Cocodrie-notes.txt');
   linkSync(join(dir, 'intake.txt'), link);
-  const hook = (file_path) => execFileSync('node', [new URL('../bin/agent-obf-hook.js', import.meta.url).pathname], {
+  const hook = (file_path) => execFileSync('node', [fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url))], {
     input: JSON.stringify({ session_id: 's1', cwd: t, tool_name: 'Read', tool_input: { file_path } }),
     env: { ...process.env, AGENT_OBF_HOME: join(t, 'home') },
   }).toString();
@@ -130,7 +131,7 @@ test('#10: the local model gets a time limit and a reply-size cap per piece', as
   } finally { server.closeAllConnections(); server.close(); }
 });
 
-const chart = new URL('../deploy/helm/agent-obf-gateway/', import.meta.url).pathname;
+const chart = fileURLToPath(new URL('../deploy/helm/agent-obf-gateway/', import.meta.url));
 const read = (f) => readFileSync(join(chart, f), 'utf8');
 
 test('#12: the chart can pin the image by digest, and the release prints it', () => {

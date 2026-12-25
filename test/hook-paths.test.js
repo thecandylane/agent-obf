@@ -7,8 +7,9 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const hook = new URL('../bin/agent-obf-hook.js', import.meta.url).pathname;
+const hook = fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url));
 const t = realpathSync(mkdtempSync(join(tmpdir(), 'agent-obf-paths-')));
 const put = (name, text) => { mkdirSync(dirname(join(t, name)), { recursive: true }); writeFileSync(join(t, name), text); return join(t, name); };
 const repo = join(t, 'repo');

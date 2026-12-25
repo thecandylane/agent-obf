@@ -3,8 +3,9 @@
 import { build } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const i = process.argv.indexOf('--host');
 const host = (i > 0 ? process.argv[i + 1] : 'https://localhost:3000').replace(/\/$/, '');
 if (!/^https:\/\//.test(host)) throw new Error('--host must be an https:// address');

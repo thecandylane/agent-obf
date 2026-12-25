@@ -6,9 +6,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { protectedBy, protectsBelow } from '../src/guard.js';
 
-const hook = new URL('../bin/agent-obf-hook.js', import.meta.url).pathname;
+const hook = fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url));
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-reach-'));
 mkdirSync(join(t, 'work/client-a'), { recursive: true });
 mkdirSync(join(t, 'work/open'));

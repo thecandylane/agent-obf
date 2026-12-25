@@ -9,6 +9,7 @@ import { deflateRawSync } from 'node:zlib';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createGateway } from '../src/gateway.js';
 import { createAdmin } from '../src/gateway-admin.js';
 import { protectedBy } from '../src/guard.js';
@@ -67,7 +68,7 @@ writeFileSync(join(t, 'client/memo.txt'), `Memo for Cocodrie Holdings: ${REAL}.\
 mkdirSync(join(t, 'elsewhere'));
 symlinkSync(join(t, 'client/memo.txt'), join(t, 'elsewhere/link.txt'));
 const hook = (ev) => {
-  const out = execFileSync('node', [new URL('../bin/agent-obf-hook.js', import.meta.url).pathname], { input: JSON.stringify({ session_id: 's', cwd: t, ...ev }), env: { ...process.env, AGENT_OBF_HOME: join(t, 'home') } }).toString();
+  const out = execFileSync('node', [fileURLToPath(new URL('../bin/agent-obf-hook.js', import.meta.url))], { input: JSON.stringify({ session_id: 's', cwd: t, ...ev }), env: { ...process.env, AGENT_OBF_HOME: join(t, 'home') } }).toString();
   return out ? JSON.parse(out).hookSpecificOutput : null;
 };
 
@@ -88,7 +89,7 @@ test('a nested config adds words but never turns a category off', () => {
 });
 
 test('scan skips links (they can lead out of the folder); scrub-dir refuses to write over its own folder', () => {
-  const cli = new URL('../bin/agent-obf.js', import.meta.url).pathname;
+  const cli = fileURLToPath(new URL('../bin/agent-obf.js', import.meta.url));
   const scan = spawnSync('node', [cli, 'scan', join(t, 'elsewhere')], { encoding: 'utf8' });
   assert.equal(scan.status, 0, scan.stdout);
   assert.notEqual(spawnSync('node', [cli, 'scrub-dir', join(t, 'client'), '--out', join(t, 'client')]).status, 0);

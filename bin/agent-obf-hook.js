@@ -32,6 +32,9 @@ import { protectedBy, withOwnTerms, protectsBelow, sessionDir, withSession, copy
 
 const out = (o) => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...o } })); process.exit(0); };
 const deny = (reason) => out({ permissionDecision: 'deny', permissionDecisionReason: reason });
+// Paths with "\" and a drive letter, and PowerShell's own commands, are not known to the checks below. On Windows the hook
+// refuses every call instead of missing some; in WSL, which is Linux, it works.
+if (process.platform === 'win32') deny('agent-obf: the folder guard does not work on Windows itself, so every call is refused. Run the agent in WSL, or remove this hook.');
 
 let ev;
 try { ev = JSON.parse(readFileSync(0, 'utf8')); } catch { deny('agent-obf could not read the hook event; refused.'); }

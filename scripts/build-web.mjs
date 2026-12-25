@@ -5,8 +5,9 @@
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const { outputFiles } = await build({ entryPoints: [`${root}web/entry.js`], bundle: true, format: 'iife', globalName: 'AgentObf', minify: true, write: false, platform: 'browser', target: 'es2022' });
 const safe = (s) => s.replace(/<\/(script)/gi, '<\\/$1');
 let html = readFileSync(`${root}web/review.html`, 'utf8')
