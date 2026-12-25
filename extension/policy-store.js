@@ -52,7 +52,7 @@ export async function policyMessage(msg, sender, fromPage) {
       for (const l of policyLinks((msg.links ?? []).map((x) => ({ text: x.title, url: x.url })))) {
         if (new URL(l.url).origin === here.origin) { if (isDue(all[l.url], at)) due.push(l); }
         // another site's page can't be read from this one: listed, and read when it is opened
-        else all[l.url] ??= noted(null, { ...l, site: here.hostname, at });
+        else all[l.url] ??= noted(null, { ...l, site: here.hostname, at: 0 });
       }
     });
     return { due };

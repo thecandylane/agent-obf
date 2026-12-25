@@ -41,17 +41,21 @@ function addressEnd(text, start, end) {
   return sure;
 }
 
-// what a company's name goes on with: "Bank of Teche, N.A.", "Egret Limited and Subsidiaries", "SocioSpark Insights"
-const ORG_MORE = /^(?:,?[ \t]+N\.?A\.?(?![\p{L}\p{N}])|[ \t]+(?:and|&)[ \t]+(?:Subsidiaries|Affiliates|Associates|Partners|Company|Co|Sons|Brothers)\b|(?:[ \t]+(?:Advertising|Advisors|Advisory|Analytics|Associates|Capital|Consulting|Foundation|Group|Holdings|Industries|Insights|International|Labs|Media|Partners|Services|Solutions|Studios|Technologies|Ventures)\b)+)/u;
+// what a company's name goes on with: "Bank of Teche, N.A.", "Egret Limited and Subsidiaries", "SocioSpark Insights";
+// not the word in the next column of a table
+const ORG_MORE = /^(?:,?[ \t]+N\.?A\.?(?![\p{L}\p{N}])|[ \t]+(?:and|&)[ \t]+(?:Subsidiaries|Affiliates|Associates|Partners|Company|Co|Sons|Brothers)\b|(?: (?:Advertising|Advisors|Advisory|Analytics|Associates|Biotech|Capital|Cent(?:er|re)|Consulting|Environmental(?![ \t]+\p{Lu})|Foundation|Group|Holdings|Industries|Insights|International|Labs|Media|Partners|Services|Solutions|Studios|Tech|Technologies|Ventures)\b)+)/u;
+
+/** Where a company's name found up to `end` ends. */
+export const companyEnd = (text, end) => end + (ORG_MORE.exec(text.slice(end, end + 120))?.[0].length ?? 0);
 
 /** Each span stretched over the rest of its value. `code` marks a name that turned out to be a piece of a code. */
 export function widen(spans, text) {
   for (const s of spans) {
     if (s.type === 'ADDRESS') {
-      s.start -= /(?<![\p{L}\p{N}.,$€£])\d{1,5}[A-Za-z]?,?[ \t]+$/u.exec(text.slice(Math.max(0, s.start - 12), s.start))?.[0].length ?? 0; // the number of a street found by its name
+      if (!/\d/.test(text[s.start])) s.start -= /(?<![\p{L}\p{N}.,$€£])\d{1,5}[A-Za-z]?,?[ \t]+$/u.exec(text.slice(Math.max(0, s.start - 12), s.start))?.[0].length ?? 0; // the number of a street found by its name
       s.end = addressEnd(text, s.start, s.end);
     }
-    if (s.type === 'ORG') s.end += ORG_MORE.exec(text.slice(s.end, s.end + 120))?.[0].length ?? 0;
+    if (s.type === 'ORG') s.end = companyEnd(text, s.end);
     while (s.end < text.length && /\p{L}/u.test(text[s.end]) && /\p{L}/u.test(text[s.end - 1])) s.end++; // never half a word
     if (s.type === 'URL') { const m = /^%[0-9a-f]{2}[^\s"'<>)\]]*/i.exec(text.slice(s.end, s.end + 2000)); if (m) s.end += m[0].length; }
     // numbers joined to a hidden prefix, or hidden letters inside a code: the whole code

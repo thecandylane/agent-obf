@@ -2,7 +2,7 @@
 // agent-obf: scrub a document before an AI model sees it, and put the real values back into the answer.
 // Nothing leaves this machine unless you ask for it: text to the Ollama URL you give (--model), and a scrubbed note you
 // confirm (feedback). `models pull` downloads from Hugging Face and sends no text.
-import { readFileSync, writeFileSync, existsSync, statSync, lstatSync, readdirSync, mkdirSync, realpathSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync, lstatSync, readdirSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { extname, join, basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
@@ -90,8 +90,8 @@ for (let i = 0; i < argv.length; i++) {
   if (!takes.includes(name)) die(Object.values(TAKES).some(([, t]) => t.split(' ').includes(name)) ? `${cmd} does not take ${a}` : `unknown option: ${a} (agent-obf --help)`);
   if (FLAGS.includes(a)) { opts[name] = true; continue; }
   const v = argv[++i];
-  if (v == null || v.startsWith('--')) die(`${a} needs a value`);
-  if (Array.isArray(opts[name])) opts[name].push(v); else opts[name] = v;
+  if (!v?.trim() || v.startsWith('--')) die(`${a} needs a value`);
+  if (Array.isArray(opts[name])) opts[name].push(v); else if (name in opts) die(`${a} is given twice`); else opts[name] = v;
 }
 if (pos.length > most) die(`${cmd} takes ${most ? `${most} at most` : 'none'}, so nothing was done with ${pos.slice(most).join(', ')}${cmd === 'scrub' ? ' (scrub-dir takes a folder)' : ''}`);
 const categories = {};
@@ -138,8 +138,11 @@ if (opts.out && cmd !== 'scrub-dir') {
   if (!existsSync(dirname(resolve(opts.out)))) die(`no such folder: ${dirname(resolve(opts.out))}`);
   if (statSync(opts.out, { throwIfNoEntry: false })?.isDirectory()) die(`--out is a folder: ${opts.out}; name a file in it`);
 }
-// the original is never written over
-const notOver = (file) => { if (opts.out && file && existsSync(opts.out) && existsSync(file) && realpathSync(opts.out) === realpathSync(file)) die(`--out is ${file} itself; name another file, so the original stays`); };
+// one file under two names: a link, a hard link, another case
+const same = (a, b) => { const [x, y] = [a, b].map((f) => statSync(f, { throwIfNoEntry: false })); return x && y ? x.dev === y.dev && x.ino === y.ino : realPath(resolve(a)).toLowerCase() === realPath(resolve(b)).toLowerCase(); };
+// no output is the original, the key or another output
+const outs = [opts.out, opts.report, opts.sarif, opts.jsonl, cmd !== 'restore' && (opts.key ?? (cmd === 'scrub' && !opts.redact && pos[0] ? `${pos[0]}.key.json` : ''))].filter(Boolean);
+outs.forEach((o, i) => { for (const f of [...pos, cmd === 'restore' && opts.key, ...outs.slice(0, i)]) if (f && f !== '-' && same(o, f)) die(`${o} is ${f} itself; --out, --key and the reports each need a file of their own`); });
 // a key that is there may be the only way back for answers still to come
 const keyFree = (file) => { if (existsSync(file) && !opts.force) die(`${file} exists; pass --force to replace it (the old key can't restore answers after that)${takes.includes('key') ? ', or --key to name another' : ''}`); };
 // the key (the real values) never goes through a link someone planted: it is written to a new file beside the
@@ -209,7 +212,6 @@ if (cmd === 'restore') {
   const office = /\.(?:docx|xlsx|pptx|pdf)$/i;
   if (office.test(opts.out ?? '')) die('the restored answer is text: name a .txt or .md file with --out');
   const { text } = !pos[0] || pos[0] === '-' || office.test(pos[0]) ? await input(pos[0]) : existsSync(pos[0]) ? decodeText(readFileSync(pos[0])) : die(`no such file: ${pos[0]}`);
-  notOver(pos[0]);
   const out = key.surrogates ? (await import('../src/surrogate.js')).restoreSurrogates(text, key.surrogates, key) : restore(text, key);
   // the restored answer holds the real values: written as the key is, readable only by its owner
   if (opts.out) writeKey(opts.out, out); else write(null, out);
@@ -227,7 +229,6 @@ if (cmd === 'table') {
   const { anonymizeTable } = await import('../src/node-table.js');
   const list = (v) => (v ? v.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
   if (!existsSync(pos[0])) die(`no such file: ${pos[0]}`);
-  notOver(pos[0]);
   const [k, maxSuppress] = [+(opts.k ?? 5), +(opts.suppress ?? 0.05)];
   if (!Number.isInteger(k) || k < 1) die('--k needs a whole number, such as 5');
   if (!(maxSuppress >= 0 && maxSuppress <= 1)) die('--suppress needs a share from 0 to 1, such as 0.05');
@@ -237,7 +238,7 @@ if (cmd === 'table') {
   write(opts.out, csv);
   if (opts.report) writeFileSync(opts.report, JSON.stringify(report, null, 2) + '\n');
   process.stderr.write(`k=${report.achievedK} (asked ${report.k}) · ${report.rowsSuppressed} of ${report.rows} rows suppressed · ${report.cellsGeneralized} cells coarsened\n`
-    + `dropped: ${report.directColumns.map((c) => c.column).join(', ') || 'none'} · scrubbed: ${report.scrubbedColumns.join(', ') || 'none'} · coarsened: ${report.quasiColumns.map((c) => `${c.column} (${c.level})`).join(', ') || 'none'}\nleft as written, look them over: ${report.keptAsIs.join(', ') || 'none'}\n${report.warning}\n`);
+    + `dropped: ${report.directColumns.map((c) => c.column).join(', ') || 'none'} · scrubbed: ${report.scrubbedColumns.join(', ') || 'none'} · coarsened: ${report.quasiColumns.map((c) => `${c.column} (${c.level})`).join(', ') || 'none'}\nleft as written or only scrubbed, look them over: ${[...report.keptAsIs, ...report.scrubbedColumns].join(', ') || 'none'}\n${report.warning}\n`);
   process.exit(report.achievedK >= report.k ? 0 : 1);
 }
 
@@ -305,6 +306,8 @@ if (cmd === 'scrub-dir') {
   if (!existsSync(src0)) die(`no such folder: ${src0}`);
   if (!statSync(src0).isDirectory()) die(`${src0} is a file (agent-obf scrub)`);
   const keyFile = opts.key ?? `${resolve(opts.out)}.key.json`;
+  if (within(realPath(resolve(keyFile)), realOut)) die('--key must be outside --out: it holds the real values');
+  if (opts.jsonl && within(realPath(resolve(opts.jsonl)), realSrc)) die('--jsonl must be outside the folder being scrubbed');
   keyFree(keyFile);
   const over = [], docs = [], notes = [];
   const files = walk(src0, over, /^(?:\.git|node_modules|\.venv)$/);
@@ -387,7 +390,6 @@ if (reviewing) {
 }
 if (/\.(?:docx|xlsx|pptx|pdf)$/i.test(opts.out ?? '') && !(/\.docx$/i.test(opts.out) && /\.docx$/i.test(src)) && !(opts.redact && /\.pdf$/i.test(opts.out) && /\.pdf$/i.test(src)))
   die('--out is text (.txt, .md), a .docx made from a .docx, or with --redact a .pdf made from a .pdf');
-notOver(src);
 if (cmd === 'scrub' && !opts.redact) keyFree(opts.key ?? (src === '-' ? die('scrubbing stdin needs --key <file> for the key') : `${src}.key.json`));
 if (reviewing) keyFree(resolve(opts.key ?? `${src}.key.json`));
 if (reviewing && !detectors.length) process.stderr.write('no local model reads this, so the rules work alone and will list little to check (agent-obf models pull gliner-pii)\n');
@@ -439,7 +441,7 @@ if (reviewing) {
     `the key is written to ${keyFile} when you copy or download`, 'press Ctrl-C here when you are done'].join('\n') + '\n');
   await new Promise(() => {}); // the server runs until then
 }
-const r = scrub(text, { ...asked, found });
+const r = { ...scrub(text, { ...asked, found }) }; // a copy: `key` is only a getter in the result
 
 const summary = Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ') || 'nothing';
 const lines = [`replaced: ${summary}`];

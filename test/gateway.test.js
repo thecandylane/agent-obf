@@ -52,7 +52,7 @@ test('Anthropic: system and content blocks scrubbed; a later turn keeps the same
     messages: [{ role: 'user', content: [{ type: 'text', text: MSG }] }, { role: 'assistant', content: 'Noted, Maria Thibodeaux.' }, { role: 'user', content: 'And Teche Consulting Group?' }] };
   const j = await (await fetch(`${base}/v1/messages`, { method: 'POST', headers: { 'x-api-key': 'k', 'anthropic-version': '2023-06-01' }, body: JSON.stringify(body) })).json();
   const sent = seen.at(-1).body;
-  assert.equal(sent.system[0].text, 'Client: [ORG_1]'); // "LLC." keeps its period
+  assert.equal(sent.system[0].text, 'Client: [ORG_1].'); // the period stays, so it comes back
   assert.equal(sent.messages[0].content[0].text, 'Dr. [PERSON_1] at [ORG_1] wants it; call her at [PHONE_1].');
   assert.equal(sent.messages[1].content, 'Noted, [PERSON_1].');
   assert.equal(sent.messages[2].content, 'And [ORG_2]?');

@@ -3,14 +3,14 @@
 // every number is looked for again in the output, through the same folding, and replaced if it survived (the leak gate).
 // restore(): put the real values back into an answer that uses the placeholders. The key never leaves the caller.
 
-import { fold, deepFold, span, key, digitFold } from './fold.js';
-import { CATEGORIES, detectPatterns, isRole } from './patterns.js';
-import { detectNames, detectHandles, detectStrict, nameParts, isNamePart, isOrdinaryWord, beforePlace } from './names.js';
-import { isHeadingWord } from './patterns.js';
+import { fold, deepFold, span, key, digitFold, columnGaps } from './fold.js';
+import { CATEGORIES, detectPatterns, isHeadingWord, isPlace, isRole } from './patterns.js';
+import { detectNames, detectHandles, detectStrict, nameParts, companyWords, shortNames, isCompany, isFirstName, isGenericWord, isNamePart, isOrdinaryWord, beforePlace, beginsAt, endsSentence } from './names.js';
+import { inPhrase } from './phrases.js';
 import { termMatcher, parseTermList } from './terms.js';
 import { detectStructured, transcriptSpeakers } from './structure.js';
 import { NICKNAMES } from './nicknames.js';
-import { widen } from './widen.js';
+import { widen, companyEnd } from './widen.js';
 
 export { CATEGORIES };
 
@@ -27,6 +27,7 @@ const PLACEHOLDER = /\[([A-Z][A-Z_]*?)_(\d+)\]/g;
 
 // a job title written in capitals: CFO, CIO, SVP, AVP. Not GM, MD or PA: Renata Fields (GM) works for General Mills
 const ROLE = /^(?:C[A-Z]O|[A-Z]{0,2}VP|CPA|ESQ|PHD|MBA)$/;
+const DEPARTMENT = /^(?:HR|IT|QA|PR|AP|AR|US|UK|EU)$/;
 // Acronyms a model takes for a person's name (Pay by ACH), and a bare number (the 14 of "14 March"). Only these: any other short capitals may be a company's
 // (RJ for Raymond James), and a model's find is never dropped for being short.
 const NOT_NAME = new Set('ACH APR ATM EIN EOD ETA FAQ FYI IRS ITIN KPI LLC LLP NDA PDF PIN ROI SOW SSN USD VAT'.split(' '));
@@ -46,7 +47,7 @@ const typeOf = (t) => String(t || 'PRIVATE').toUpperCase().replace(/[^A-Z_]/g, '
 const digitsOf = (s) => s.replace(/[^0-9]/g, '');
 
 // legal forms at the end of a company name: "Teche Marine" and "Teche Marine LLC" are one company
-const LEGAL_FORM = /(?:[,\s]+(?:inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|co|lp|llp|lllp|pllc|plc|gmbh|ag|sa|nv|bv)\.?)+$/i;
+const LEGAL_FORM = /(?:(?<![,\s])[,\s]+(?:inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|co|lp|llp|lllp|pllc|plc|p\.?c|p\.a|n\.a|gmbh|ag|sa|nv|bv)\.?)+$/i;
 
 // A part of a name of two or more words that is not an ordinary word (thibodeaux of Maria Thibodeaux, cocodrie of
 // Cocodrie Holdings) is that name in any case. A part that is one (will, hunter, holdings), or a one-word name (May,
@@ -58,7 +59,7 @@ const shapeOf = (v) => v.replace(/\s|\.$/g, '');
 const anyCase = (part, value) => !isOrdinaryWord(part) && wordCount(value) >= 2;
 
 function canonical(type, value) {
-  if (type === 'ORG') return `w:${key(value.replace(/['’]s\b/gi, '').replace(LEGAL_FORM, ''))}`;
+  if (type === 'ORG') return `w:${key(value.replace(/['’]s\b/gi, '').replace(LEGAL_FORM, '').replace(/(?<=\p{L}{2})[ \t]+and[ \t]+/giu, ' '))}`; // Dorsey and Hale is Dorsey & Hale
   if (type === 'SECRET') return `SECRET:${value.trim()}`; // case matters: two tokens that differ only in case are two secrets
   const host = /^(?:https?:\/\/)?(?:www\.)?([^\/\s]+?)\/?$/i.exec(value.trim())?.[1];
   if ((type === 'URL' || type === 'DOMAIN') && host) return `HOST:${host.toLowerCase()}`; // https://egret.example and egret.example
@@ -66,6 +67,13 @@ function canonical(type, value) {
   if (NUMERIC.has(type)) return `#${key(value)}`; // the same number is one entity whatever it was taken for
   return `w:${key(value.replace(/['’]s\b/gi, ''))}`; // words: Teche Consulting, TECHE CONSULTING, teche-consulting and Teche Consulting's are one
 }
+
+/** A company's name with an "and", as it may also be written: Dorsey and Hale for Dorsey & Hale LLP. */
+const andForms = (v) => {
+  const t = v.replace(/['’]s$/, '').replace(LEGAL_FORM, '');
+  if (!/\p{L}{2}[ \t]*(?:&|[ \t]and[ \t])[ \t]*\p{L}{2}/iu.test(t)) return [];
+  return [t.replace(/[ \t]*&[ \t]*/g, ' and '), t.replace(/[ \t]+and[ \t]+/gi, ' & ')].map((word) => ({ word, anySep: /,/.test(t) }));
+};
 
 /** Every canonical key a value may have, whatever it is taken for: how "Heartland Freight = KEEP" finds its entity. */
 export const keepKeys = (v) => new Set(['ORG', 'PERSON', 'URL', 'EMAIL', 'DOMAIN', 'ACCOUNT', 'SECRET'].map((t) => canonical(t, v)));
@@ -77,48 +85,119 @@ export const keepKeys = (v) => new Set(['ORG', 'PERSON', 'URL', 'EMAIL', 'DOMAIN
 export const keepWord = (e) => e.values.map((v) => v.replace(/['’]s$/, '').replace(/(?<=\w{2})\.$/, '').trim())
   .filter((v) => keepKeys(v).has(e.key)).sort((a, b) => b.length - a.length)[0] ?? null;
 
-/** Overlapping or touching spans become one, named after the stronger type. */
-function merge(spans) {
-  const sorted = spans.filter((s) => s.end > s.start).sort((a, b) => a.start - b.start || b.end - a.end);
-  const out = [];
-  for (const s of sorted) {
-    const cur = out[out.length - 1];
+/** Overlapping spans become one, named after the stronger type. But a number and the street read on from its last digits
+ *  (555-0142, and Main Street on the next line) stay two: the stronger one keeps the digits. */
+function merge(spans, text) {
+  const byStart = (a, b) => a.start - b.start || b.end - a.end;
+  const todo = spans.filter((s) => s.end > s.start).sort(byStart), out = [];
+  const own = (s) => ({ ...s, at: [s.start, s.end], sources: new Set(s.sources ?? [s.source]) }); // `at`: where the find stood that gave the entity
+  const cut = (s, start, end) => ({ ...s, start, end, entity: canonical(s.type, text.slice(start, end)) });
+  for (let i = 0; i < todo.length; i++) {
+    const s = todo[i], cur = out.at(-1);
     if (cur && s.start < cur.end) {
-      if (s.end > cur.end) cur.end = s.end;
       const ps = PRIORITY[s.type] ?? 5, pc = PRIORITY[cur.type] ?? 5;
+      const over = s.end > cur.end && s.start > cur.start, first = s.start === cur.start && s.end < cur.end; // cur goes on in s, or begins with it
+      if ((over || (first && ps > pc)) && !/\p{L}/u.test(text.slice(s.start, Math.min(s.end, cur.end)))) {
+        const [long, from] = over ? [s, cur.end] : [cur, s.end], before = text.slice(cur.start, s.start), after = text.slice(from, long.end);
+        const words = /^[,;.:)]*\s+(?=.*\p{L})/su.exec(after);
+        // the digits are the house number: 985 555 0142 12 Quay Street
+        if (over && /\s$/.test(before) && ((words && /^[ \t]/.test(after)) || (ps > pc && /\p{L}/u.test(before)))) {
+          const a = before.replace(/[\s,;(]+$/, '');
+          if (a) out[out.length - 1] = own(cut(cur, cur.start, cur.start + a.length)); else out.pop();
+          out.push(own(s));
+          continue;
+        }
+        if (words) {
+          if (first) out[out.length - 1] = own(s);
+          const rest = cut(long, from + words[0].length, long.end), j = todo.findIndex((x, k) => k > i && byStart(rest, x) < 0);
+          if (long.type !== 'ADDRESS' || /\p{Lu}/u.test(after)) todo.splice(j < 0 ? todo.length : j, 0, rest);
+          continue;
+        }
+      }
+      if (s.end > cur.end) cur.end = s.end;
       // same strength: what the user listed, then what an earlier document of the session found, wins over a rule
       // a name inside a company's own name is the company's (Johnson & Johnson Inc., Ernst & Young LLP)
-      const inOrg = cur.source === 'org-suffix' && s.end <= cur.end && s.type === 'PERSON';
+      const inOrg = s.type === 'PERSON' && s.end <= cur.end && (cur.source === 'org-suffix' || (cur.type === 'ORG' && (cur.source === 'alias' || cur.source === 'company' || cur.source === 'session' || (cur.source === 'model' && !KNOWN[s.source])) && s.end - s.start < cur.end - cur.start));
+      const same = s.start === cur.start && s.end === cur.end;
+      const isOrg = same && s.firm && cur.type === 'PERSON' && !KNOWN[cur.source]; // by and between Teche Partners LP
+      const wasOrg = same && cur.firm && cur.type === 'ORG' && s.type === 'PERSON' && !KNOWN[s.source];
       // a name part found inside a longer value is that value's: "dave" in @U02DAVE_OKAFOR is not Dave Reinhardt
-      const inside = s.source === 'alias' && cur.source !== 'alias' && s.end <= cur.end && s.end - s.start < cur.end - cur.start;
-      if (!inOrg && !inside && (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0)))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity });
+      // nor is a session's Thibodeaux (Maria) the whole of Paul Thibodeaux: linkSession decides who that is
+      const inside = ((s.source === 'session' && WORDY.has(cur.type) && (s.part || cur.source !== 'session')) || (s.source === 'alias' && cur.source !== 'alias')) && s.end <= cur.end && s.end - s.start < cur.end - cur.start;
+      const inLink = s.end <= cur.end && NUMERIC.has(s.type) && /^(?:URL|EMAIL|DOMAIN)$/.test(cur.type); // the number in a link is the link's
+      if (isOrg || (!inOrg && !wasOrg && !inside && !inLink && (ps > pc || (ps === pc && (KNOWN[s.source] ?? 0) > (KNOWN[cur.source] ?? 0))))) Object.assign(cur, { type: s.type, category: s.category, source: s.source, entity: s.entity, firm: s.firm, at: [s.start, s.end] });
       cur.sources.add(s.source);
-    } else out.push({ ...s, sources: new Set([s.source]) });
+    } else out.push(own(s));
+  }
+  for (const s of out) {
+    const t = text.slice(s.start, s.end);
+    if (/\w{2}\.$/.test(t) || (s.type !== 'SECRET' && /^[^[(]*[\])]$/.test(t))) s.end--; // a sentence's full stop and the bracket around a value stay
+    else if (WORDY.has(s.type) && /[\p{L}\d.]['’]s$/iu.test(t)) s.end -= 2; // and so does the 's of "Maria's file"
+    // a number with more text around it is not that number: they would share a placeholder, and both restore as the longer
+    if (!WORDY.has(s.type) && (s.start !== s.at[0] || s.end !== s.at[1])) s.entity = canonical(s.type, text.slice(s.start, s.end));
   }
   return out;
 }
 
+// "Johnson, Mike" is Mike Johnson
+const firstNameFirst = (v) => v.replace(/^([^,&]+),[ \t]*(\p{Lu}[\p{L}'’.-]*(?:[ \t]+\p{Lu}[\p{L}'’.-]*)?)$/u, '$2 $1');
+/** A name as its words: `parts` (nameParts, the first name first), `kind` (company words), the `initial` of a first name
+ *  not given, a firm's `partners` that do not stand for it alone (the Hale and Baker of Dorsey, Hale & Baker), and whether it has
+ *  a legal form (`legal`) or is a well-known company's (`listed`) or a person's, given in full (`person`). */
+function nameOf(v, type) {
+  const org = type === 'ORG', cut = org ? v.search(/,|&|(?<=[ \t])and(?=[ \t])/i) : -1;
+  const parts = nameParts(type === 'PERSON' ? firstNameFirst(v) : v), first = cut < 0 ? [] : nameParts(v.slice(0, cut)), kind = companyWords(v);
+  const pair = first.length === 1 && parts.length === 2 && !kind.length && !LEGAL_FORM.test(v); // Dorsey & Hale: a lone Dorsey may be the person
+  return { parts, kind, legal: org && LEGAL_FORM.test(v.replace(/['’]s$/, '')), initial: /^(?:\p{Lu}\p{Ll}{1,3}\.?\s+)?(\p{Lu})\.\s*\p{Lu}/u.exec(v)?.[1].toLowerCase(),
+    partners: pair ? parts : first.length ? parts.filter((p) => !first.includes(p)) : [], listed: org && isCompany(v.replace(/['’]s$/, '').replace(LEGAL_FORM, '')),
+    person: type === 'PERSON' && parts.length >= 2 && isFirstName(parts[0]) && !/&|[ \t]and[ \t]/i.test(v) };
+}
 /**
- * Who owns each name part. A full name (one whose parts are not all inside a longer name) claims its parts; a part
- * claimed by one entity only is that entity's alias. A part two entities claim ("Teche" in Teche Consulting Group
+ * Whether one name may be a shorter way to write another: each of its words is in it (or a nickname for its first name,
+ * or its initial). Thibodeaux and M. Thibodeaux may be Maria Thibodeaux, and Teche Consulting Teche Consulting Group.
+ * Paul Thibodeaux is not Maria Thibodeaux, Heron Shipping not Heron Quay Holdings, Baker Consulting not Paul Baker, a
+ * company with its legal form not a longer one (Egret Energy LLC beside Egret Energy Partners LLC), and a well-known
+ * company not one of its departments: Boeing is The Boeing Company, not Boeing Capital Management.
+ */
+const SAME_FIRM = new Set('company group holding holdings bank corporation incorporated international financial stores'.split(' '));
+const apart = (a, b) => a.listed && !(b.parts.length === a.parts.length && b.kind.every((w) => a.kind.includes(w) || SAME_FIRM.has(w) || LEGAL_FORM.test(` ${w}`)));
+const shortOf = (a, b) => !apart(a, b) && !(a.legal && fuller(a, b)) && a.kind.every((w) => b.kind.includes(w)) && a.parts.every((p, i) => b.parts.includes(p) || (i === 0 && b.parts.length > 1 && shortForms(b.parts[0]).includes(p)))
+  && (!a.initial || a.initial === b.parts[0]?.[0]);
+const fuller = (a, b) => b.parts.length > a.parts.length || (b.parts.length === a.parts.length && b.kind.length > a.kind.length);
+/** A firm named after a person: Baker Consulting, next to Paul Baker. "Baker" alone is the person. */
+const namedAfter = (a, b, type) => type === 'PERSON' && a.kind.length > 0 && b.kind.length === 0 && a.parts.every((p) => b.parts.includes(p));
+/** A person named in full whose name a company has in its own: Derek Stanley, next to Derek Stanley Writing Services. */
+const holds = (org, name) => name.person && name.parts.every((p) => org.parts.includes(p));
+
+/**
+ * Who owns each name part. A full name (one that is not a shorter way to write a longer name here) claims its parts; a
+ * part claimed by one entity only is that entity's alias. A part two entities claim ("Teche" in Teche Consulting Group
  * and Teche Marine LLC; "Maria" with two Marias) belongs to neither: a lone mention of it is still hidden, as its
- * own placeholder, but never merged into one of them, so restore can't put the wrong name back.
+ * own placeholder, but never merged into one of them, so restore can't put the wrong name back. Nor does a firm claim
+ * the names of its later partners, or those of a person its name holds.
  */
 function partOwners(items) {
   const claims = new Map(); // part → Map(entity → longest span)
-  const byPart = new Map(); // part → the items that have it, so the "inside a longer name" test looks only there
-  // one entry per distinct list of parts: a document naming the same person thousands of times made this quadratic
-  const lists = new Map();
-  for (const it of items) { const k = it.parts.join('\u0000'); if (!lists.has(k)) lists.set(k, it.parts); }
-  for (const parts of lists.values()) for (const p of new Set(parts)) { if (!byPart.has(p)) byPart.set(p, []); byPart.get(p).push(parts); }
-  const subCache = new Map();
+  const byPart = new Map(); // part → the names that have it, so the "inside a longer name" test looks only there
+  // one entry per distinct name: a document naming the same person thousands of times made this quadratic
+  const names = new Map();
+  const id = (it) => `${it.s.type === 'PERSON'}\u0000${it.name.legal}\u0000${it.name.parts.join('\u0000')}\u0001${it.name.kind.join('\u0000')}`;
+  for (const it of items) { const k = id(it); if (!names.has(k)) names.set(k, { name: it.name, type: it.s.type }); }
+  for (const x of names.values()) for (const p of new Set(x.name.parts)) { if (!byPart.has(p)) byPart.set(p, []); byPart.get(p).push(x); }
+  const subCache = new Map(); // a name → the parts it does not claim, or true when it is a shorter way to write another
   for (const it of items) {
-    const k = it.parts.join('\u0000');
-    if (!subCache.has(k)) subCache.set(k, it.parts.length > 0 && (byPart.get(it.parts[0]) ?? []).some((o) => o.length > it.parts.length && it.parts.every((p) => o.includes(p))));
-    const sub = subCache.get(k);
-    if (sub || !it.parts.length) continue;
-    for (const p of it.parts) {
+    const k = id(it), n = it.name;
+    if (!n.parts.length) continue;
+    if (!subCache.has(k)) {
+      const sub = byPart.get(n.parts[0]).some((o) => (fuller(n, o.name) && !(n.person && o.type !== 'PERSON') && shortOf({ ...n, initial: null }, o.name)) || namedAfter(n, o.name, o.type));
+      const theirs = (p) => byPart.get(p).some((o) => holds(n, o.name));
+      subCache.set(k, sub || (it.s.type === 'ORG' ? new Set([...n.partners, ...n.parts.filter(theirs)]) : null));
+    }
+    const not = subCache.get(k);
+    if (not === true) continue;
+    for (const p of n.parts) {
       if (!claims.has(p)) claims.set(p, new Map());
+      if (not?.has(p)) continue;
       const m = claims.get(p);
       const cur = m.get(it.s.entity);
       if (!cur || it.s.end - it.s.start > cur.end - cur.start) m.set(it.s.entity, it.s);
@@ -137,21 +216,246 @@ function partOwners(items) {
 function linkMentions(spans, text, st, plain) {
   linkNicknames(spans, text);
   linkAddresses(spans, text, st);
-  const wordy = spans.filter((s) => WORDY.has(s.type)).map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) }));
+  const wordy = spans.filter((s) => WORDY.has(s.type)).map((s) => ({ s, name: nameOf(text.slice(s.start, s.end), s.type) }));
   const owner = partOwners(wordy);
-  // an initial says which first name: "B. Bodén" is not "Gunnar Bodén" (his brother, say), "G. Bodén" may be
-  const initialOf = (x) => /^(?:\p{Lu}\p{Ll}{1,3}\.?\s+)?(\p{Lu})\.\s*\p{Lu}/u.exec(text.slice(x.start, x.end))?.[1].toLowerCase();
-  for (const { s, parts } of wordy) {
+  for (const { s, name } of wordy) {
+    const { parts } = name;
     // "Revenue Management" is not "Corporate Revenue Analytics" in a text about revenue
     if (s.type === 'ORG' && parts.every((p) => plain(p, [0, 1], 'ORG'))) continue;
     const owners = new Set(parts.map((p) => owner.get(p)));
     if (parts.length && owners.size === 1) {
       const o = [...owners][0];
-      const i = o && o !== s && s.type === 'PERSON' && initialOf(s);
-      if (i && nameParts(text.slice(o.start, o.end))[0]?.[0] !== i) continue;
-      if (o && o !== s) Object.assign(s, { entity: o.entity, type: o.type });
+      // an initial says which first name: "B. Bodén" is not "Gunnar Bodén" (his brother, say), "G. Bodén" may be
+      if (o && o !== s && shortOf(name, nameOf(text.slice(o.start, o.end), o.type))) Object.assign(s, { entity: o.entity, type: o.type });
     }
   }
+  linkSession(wordy, text, st);
+}
+
+/**
+ * A name an earlier text of the session gave shorter or fuller is that entity's: "Maria", then "Maria Thibodeaux", then
+ * "Thibodeaux". Not "Paul Thibodeaux" after "Maria Thibodeaux", and not when two names here could be the one.
+ */
+function linkSession(wordy, text, st) {
+  if (!st.ents.size) return;
+  const full = new Map(); // an entity new to the session → its fullest name here
+  for (const { s, name } of wordy) if (!st.ents.has(s.entity) && name.parts.length) { const cur = full.get(s.entity); if (!cur || fuller(cur, name)) full.set(s.entity, name); }
+  const to = new Map(), from = new Map();
+  for (const [key, name] of full) {
+    const may = new Set(name.parts.map((p) => st.parts.get(p)).filter((e) => e?.full && !holds(e.full, name) && !holds(name, e.full) && (shortOf(name, e.full) || shortOf(e.full, name))));
+    if (may.size !== 1) continue;
+    const e = [...may][0];
+    to.set(key, e);
+    from.set(e, (from.get(e) ?? 0) + 1);
+  }
+  for (const { s } of wordy) { const e = to.get(s.entity); if (e && from.get(e) === 1) Object.assign(s, { entity: e.key, type: e.type }); }
+}
+
+/**
+ * A name does not run over the end of its sentence. "Daniel Morris. This", from "My name is Daniel Morris. This is about", is
+ * Daniel Morris; what follows stays a find when a word of it is no ordinary one. Restore writes a placeholder's fullest
+ * value at each of its mentions, so one find that is too long would spoil all of them.
+ */
+function cutSentences(spans, text) {
+  return spans.flatMap((s) => {
+    if (!WORDY.has(s.type) || KNOWN[s.source] || s.source === 'encoded') return [s];
+    const v = text.slice(s.start, s.end), out = [];
+    let at = 0;
+    for (const m of v.matchAll(/(?<![\p{L}'’-])(\p{L}[\p{L}'’-]*\.)\s+(?=(\S+))/gu)) {
+      if (!endsSentence(m[1], m[2])) continue;
+      out.push([at, m.index + m[1].length - 1]);
+      at = m.index + m[0].length;
+    }
+    if (!out.length) return [s];
+    out.push([at, v.length]);
+    return out.flatMap(([a, b], i) => {
+      if (i > 0) {
+        const w = [...v.slice(a, b).matchAll(/\p{Lu}\p{Ll}[\p{L}'’-]*/gu)].find((x) => !x[0].toLowerCase().split(/['’]s$|-/).every((p) => !p || isOrdinaryWord(p)));
+        if (!w) return [];
+        a += w.index;
+      }
+      return [{ ...s, start: s.start + a, end: s.start + b }];
+    });
+  });
+}
+
+/** Cuts a name that runs into the next column of a table ("Client: Maria Thibodeaux | Oncology", its two cells parted by a tab). */
+function cutColumns(spans, f, text) {
+  const gaps = [...columnGaps(f)].map(([a, b]) => [f.from[a], f.to[b - 1]]);
+  if (!gaps.length) return spans;
+  return spans.flatMap((s) => {
+    const inside = WORDY.has(s.type) && !KNOWN[s.source] && s.source !== 'encoded' && /\s{2}|\t/.test(text.slice(s.start, s.end)) ? gaps.filter(([a, b]) => a > s.start && b < s.end) : [];
+    if (!inside.length) return [s];
+    let at = s.start;
+    return [...inside, [s.end]].map(([a, b]) => { const p = { ...s, start: at, end: a }; at = b; return p; })
+      .filter((p) => text.slice(p.start, p.end).toLowerCase().split(/[^\p{L}'’]+/u).some((w) => w && !isGenericWord(w) && (isNamePart(w) || !isOrdinaryWord(w))));
+  });
+}
+
+/** A title is no part of a name: "Mr. Brian Munoz", from "Agent: Mr. Brian Munoz", would be restored at every "Brian Munoz". */
+const TITLES = new Set('mr mrs ms mx miss dr prof professor rev reverend hon sen rep gov capt lt sgt det atty sir madam judge'.split(' '));
+function offTitles(spans, text) {
+  for (const s of spans) {
+    if (s.type !== 'PERSON' || KNOWN[s.source] || s.source === 'encoded') continue;
+    for (let m; (m = /^(\p{L}+)\.?[ \t]+(?=\p{Lu})/u.exec(text.slice(s.start, s.end))) && TITLES.has(m[1].toLowerCase());) s.start += m[0].length;
+  }
+  return spans;
+}
+
+/**
+ * The first word of a sentence, a line or a list's item has a capital whatever it is, and so has every word of a line of
+ * capitals: "Confirmed Egret Energy LLC" is Egret Energy LLC when that is found after another word, by a model, or in an
+ * earlier text of the session. Not when the longer name also stands inside a sentence.
+ */
+function trimStarts(spans, text, st) {
+  const inside = new Map(), after = new Map(); // a name → whether it also stands inside a sentence; the words it stands after
+  const names = spans.filter((s) => WORDY.has(s.type) && s.source !== 'encoded');
+  const keyAt = (s, start) => canonical(s.type, text.slice(start, s.end));
+  const wordBefore = (at) => /[\p{L}'’-]*[ \t]*$/u.exec(text.slice(Math.max(0, at - 40), at))[0].trim().toLowerCase();
+  for (const s of names) {
+    const k = keyAt(s, s.start);
+    if (!inside.get(k)) inside.set(k, !beginsAt(text, s.start));
+    if (!after.has(k)) after.set(k, new Set());
+    after.get(k).add(s.source === 'model' ? '' : wordBefore(s.start));
+  }
+  for (const s of names) {
+    if (KNOWN[s.source] || s.name) continue;
+    const loud = /^[^\p{Ll}]+$/u.test(text.slice(s.start, s.end));
+    if (!loud && !beginsAt(text, s.start)) continue;
+    const key0 = keyAt(s, s.start);
+    if (!loud && inside.get(key0)) continue;
+    let start = s.start;
+    for (let i = 0; i < 4; i++) {
+      const m = /^(\p{Lu}[\p{L}'’-]*)[ \t]+(?=\p{Lu})/u.exec(text.slice(start, s.end));
+      if (!m || !isOrdinaryWord(m[1].toLowerCase()) || (s.type === 'PERSON' && isNamePart(m[1].toLowerCase()))) break;
+      start += m[0].length;
+      const k = keyAt(s, start);
+      const seen = after.get(k) && (after.get(k).size > 1 || !after.get(k).has(m[1].toLowerCase()));
+      if (k !== key0 && nameParts(text.slice(start, s.end)).length && (seen || st.ents.has(k))) { s.start = start; break; }
+    }
+  }
+}
+
+/** Quotes around a value are the text's own: {"address": "12 Main Street"} stays JSON. */
+function unquote(spans, text) {
+  for (const s of spans) {
+    const m = /^(["“]?)[^"“”]+(["”]?)$/.exec(text.slice(s.start, s.end));
+    if (m && ((m[1] && m[2]) || s.type !== 'SECRET')) { s.start += m[1].length; s.end -= m[2].length; }
+  }
+}
+
+/**
+ * A person found partly inside a well-known company's name is a slip of the name rules: "Locker Line" in "Foot Locker
+ * Line Review", "Fargo Senior" in "a Wells Fargo Senior Credit Officer". What stands after the company stays a find when
+ * a word of it is no ordinary one. The same where a label or a sentence names one ("contact XYZ Corporation's Logistics
+ * Department").
+ */
+function offCompanies(spans, text) {
+  const inside = new Map(); // where a word of a company's name starts → the company
+  for (const s of spans) if (s.source === 'org-suffix' && s.firm && LEGAL_FORM.test(text.slice(s.start, s.end).replace(/['’]s$/, ''))) inside.set(s.start, s);
+  for (const s of spans) if (s.source === 'company') for (const m of text.slice(s.start, s.end).matchAll(/[\p{L}\p{N}]\S*/gu)) inside.set(s.start + m.index, s);
+  return spans.flatMap((s) => {
+    const co = s.type === 'PERSON' && !KNOWN[s.source] ? inside.get(s.start) : null;
+    if (!co || s.end <= co.end) return [s];
+    const at = s.start === co.start, name = text.slice(co.start, co.end);
+    if (at && !/\s/.test(name) && isFirstName(name.toLowerCase())) return [s]; // Ford Thibodeaux is a person
+    const w = [...text.slice(co.end, s.end).matchAll(/\p{Lu}[\p{L}'’-]*/gu)].find((x) => !isOrdinaryWord(x[0].toLowerCase().replace(/['’]s$/, '')));
+    return !w ? [] : at && co.source === 'company' ? [s] : [{ ...s, start: co.end + w.index }];
+  });
+}
+
+/**
+ * A find that holds two parties is two finds: "Teche Marine LLC and Cocodrie Holdings LLC", taken as one name by a
+ * model or by the rule for a contract's defined terms, is cut where a company's own name starts right after the "and"
+ * (names.js decides that), or where each side was also found alone. "Remy Guidry, Teche Consulting Group" is a person
+ * and a company. Without a legal form to go by, "Heron Shipping and Pelican Foods" are two where one of them stands
+ * alone elsewhere, or where they end a list ("Egret Energy, Heron Shipping and Pelican Foods").
+ */
+function cutParties(spans, text, st) {
+  const starts = new Map(), ends = new Set(), firms = new Set(), alone = new Set(); // where names start and end, where companies end, every name found
+  const names = spans.filter((s) => WORDY.has(s.type));
+  const keyOf = (type, a, b) => canonical(type, text.slice(a, b));
+  for (const s of names) {
+    if (!starts.has(s.start)) starts.set(s.start, []);
+    starts.get(s.start).push(s); ends.add(s.end);
+    if (s.type === 'ORG') firms.add(s.end);
+    alone.add(keyOf(s.type, s.start, s.end));
+  }
+  const known = (a, b) => /[ \t]/.test(text.slice(a, b).replace(LEGAL_FORM, '')) && (alone.has(keyOf('ORG', a, b)) || st.ents.has(keyOf('ORG', a, b)));
+  const odd = (a, b) => nameParts(text.slice(a, b)).some((p) => !isOrdinaryWord(p));
+  return spans.flatMap((s) => {
+    if (!WORDY.has(s.type) || KNOWN[s.source] || s.whole || s.source === 'company') return [s];
+    const out = [];
+    let at = s.start;
+    for (const m of text.slice(s.start, s.end).matchAll(/(?:,|(?<![ \t,]))[ \t]+(?:and|AND|&)[ \t]+|(,)[ \t]+/g)) {
+      const a = s.start + m.index, b = a + m[0].length;
+      const next = (starts.get(b) ?? []).filter((x) => x.end <= s.end || x.source === 'org-suffix');
+      const firm = next.some((x) => x.source === 'org-suffix');
+      let two = m[1] ? firm && (s.type === 'PERSON' ? /\p{L}[ \t]+\p{L}/u.test(text.slice(at, a)) : ends.has(a)) : firm || (ends.has(a) && next.some((x) => x.end === s.end && (s.type !== 'ORG' || x.type === 'ORG' || /[ \t]/.test(text.slice(b, x.end)))));
+      if (!two && !m[1] && s.type === 'ORG' && nameParts(text.slice(at, a)).length && nameParts(text.slice(b, s.end)).length) {
+        const comma = /,[ \t]+$/.exec(text.slice(Math.max(0, at - 3), at)), long = (a, b) => /[ \t]/.test(text.slice(a, b));
+        const listed = comma && firms.has(at - comma[0].length) && long(at, a) && long(b, s.end);
+        two = listed || known(b, s.end) || (known(at, a) && odd(b, s.end));
+      }
+      if (!two) continue;
+      out.push({ ...s, start: at, end: a });
+      at = b;
+    }
+    return at === s.start ? [s] : [...out, { ...s, start: at }];
+  });
+}
+
+/**
+ * A company's short name is that company: Teche Consulting with Teche Consulting Group, Pelican Grove with Pelican
+ * Grove Foods, Inc. Only when the text names one longer company that starts so and goes on in nothing but words company
+ * names end in (names.js shortNames), and never when the short one has a legal form of its own (Egret Energy, Inc.
+ * beside Egret Energy Services LLC) or an earlier text of the session knows it.
+ */
+function linkShortNames(spans, text, st) {
+  const longer = new Map(), own = new Set(); // a short name's entity → the longer names' entities; entities with a legal form
+  for (const s of spans) {
+    if (s.type !== 'ORG') continue;
+    const v = text.slice(s.start, s.end);
+    if (LEGAL_FORM.test(v)) own.add(s.entity);
+    for (const short of shortNames(v)) {
+      const k = canonical('ORG', short);
+      if (k === s.entity || apart(nameOf(short, 'ORG'), nameOf(v, 'ORG'))) continue;
+      if (!longer.has(k)) longer.set(k, new Set());
+      longer.get(k).add(s.entity);
+    }
+  }
+  const roots = new Map();
+  const rootOf = (e) => {
+    if (roots.has(e)) return roots.get(e);
+    const up = own.has(e) || st.ents.has(e) ? [] : [...new Set([...(longer.get(e) ?? [])].map(rootOf))];
+    roots.set(e, up.length === 1 ? up[0] : e);
+    return roots.get(e);
+  };
+  for (const s of spans) {
+    if (!longer.has(s.entity) || KNOWN[s.source]) continue;
+    // a person's name is a company's short name only when it starts with no first name: Pelican Grove, not Henry Ford
+    if (s.type !== 'ORG' && !(s.type === 'PERSON' && !isFirstName(text.slice(s.start, s.end).split(/[^\p{L}]+/u)[0].toLowerCase()))) continue;
+    const to = rootOf(s.entity);
+    if (to !== s.entity) Object.assign(s, { entity: to, type: 'ORG', category: 'orgs' });
+  }
+}
+
+/** Pieces of one name side by side are one mention: Heron and Quay, of Heron Quay Holdings, give [ORG_1], not [ORG_1] [ORG_1]. */
+function joinPieces(spans, text) {
+  const out = [];
+  let before = new Set(); // the parts of the last one
+  for (const s of spans) {
+    const last = out.at(-1), parts = WORDY.has(s.type) ? nameParts(text.slice(s.start, s.end)) : [];
+    if (last && last.entity === s.entity && WORDY.has(s.type) && /^[ \u00a0]$/.test(text.slice(last.end, s.start)) && !parts.some((p) => before.has(p))) {
+      last.end = s.end;
+      for (const x of s.sources) last.sources.add(x);
+      for (const p of parts) before.add(p);
+      continue;
+    }
+    out.push(s);
+    before = new Set(parts);
+  }
+  return out;
 }
 
 /** The start of one address given in full, here or earlier in the session, is that address: 555 Eglinton Avenue. */
@@ -180,7 +484,7 @@ const shortForms = (f) => [...nicknamesOf(f), ...[3, 4].filter((k) => k < f.leng
  */
 function linkNicknames(spans, text) {
   const people = [];
-  for (const s of spans) if (s.type === 'PERSON') { const parts = nameParts(text.slice(s.start, s.end)); if (parts.length) people.push({ s, parts }); }
+  for (const s of spans) if (s.type === 'PERSON') { const parts = nameParts(firstNameFirst(text.slice(s.start, s.end))); if (parts.length) people.push({ s, parts }); }
   // a first name or a short form of one → the entities named in full it may stand for; the same with the surname,
   // so a text naming thousands of Johns looks each one up once
   const alone = new Map(), withLast = new Map();
@@ -216,15 +520,14 @@ function linkNicknames(spans, text) {
  */
 function abbreviationOf(type, v) {
   const ws = v.replace(LEGAL_FORM, '').split(/[\s/–—-]+/).filter((w) => /[\p{L}&]/u.test(w) && !/^(?:mr|mrs|ms|mx|dr|prof|sir)\.?$/i.test(w));
+  if (WORDY.has(type) && ws.length === 3 && /^(?:&|and)$/i.test(ws[1]) && /^\p{Lu}/u.test(ws[0]) && /^\p{Lu}/u.test(ws[2])) return `${ws[0][0]}&${ws[2][0]}`;
   if (type === 'PERSON') {
     if (ws.length < 2 || ws.length > 4 || ws.includes('&') || !ws.every((w) => /^\p{Lu}/u.test(w))) return null;
     return ws.map((w) => w[0]).join('.');
   }
   if (type !== 'ORG') return null;
-  const amp = ws.length === 3 && ws[1] === '&';
   const sig = ws.filter((w) => !/^(?:&|and|of|the|for|de|du|la|y)$/i.test(w));
   if (sig.length > 6 || !sig.every((w) => /^\p{Lu}/u.test(w))) return null;
-  if (amp) return `${ws[0][0]}&${ws[2][0]}`;
   return sig.length >= 3 ? sig.map((w) => w[0]).join('') : null;
 }
 
@@ -232,10 +535,11 @@ function abbreviationOf(type, v) {
 // A word of a longer name that the text itself also uses as a plain word does not stand for the name: after "Customer
 // Success Team", in a text about "the customer", the Customer of a heading is not that team. It still does next to
 // another word of the name (Customer Success). A person's own names always count: Grace Okonkwo is Grace, grace
-// period or not.
+// period or not. Nor does a word that is only a heading or a role (the Client of GestureTrade Client Services).
 const plainWords = (text) => {
   const lower = new Set(text.match(/(?<![\p{L}\p{N}@._/-])\p{Ll}[\p{Ll}'’]{2,}(?![.-]?[\p{L}\p{N}@_/])/gu)); // not the cam of cam.dubois@
-  return (p, parts, type) => parts.length > 1 && (lower.has(p) || lower.has(`${p}s`)) && isOrdinaryWord(p) && !(type === 'PERSON' && isNamePart(p));
+  // nor does the place in a firm's name: the America of Mercer North America, Inc.
+  return (p, parts, type) => parts.length > 1 && (type === 'ORG' && isPlace(p) || ((lower.has(p) || lower.has(`${p}s`) || isGenericWord(p)) && isOrdinaryWord(p) && !(type === 'PERSON' && isNamePart(p))));
 };
 
 // Rights, after Customer: one ordinary word that is nobody's name
@@ -254,22 +558,35 @@ function aliasesOf(spans, text, plain) {
   }
   // a model's number (an account, a phone) brings no parts: INV-2026-0418 is not found again as every 2026
   const parted = (s) => WORDY.has(s.type) || (s.source === 'model' && !NUMERIC.has(s.type));
-  const owner = partOwners(spans.filter(parted).map((s) => ({ s, parts: nameParts(text.slice(s.start, s.end)) })));
+  const owner = partOwners(spans.filter(parted).map((s) => ({ s, name: nameOf(text.slice(s.start, s.end), s.type) })));
   for (const s of spans) {
     const v = text.slice(s.start, s.end);
     if (parted(s)) {
       // a part two entities share is still found everywhere, but as its own entity. A person the text names in lower
       // case ("mike donnelly") is found in lower case too ("ask mike").
       const caps = s.type !== 'PRIVATE' && !(s.source === 'first-name' && /^\p{Ll}/u.test(v));
-      const parts = nameParts(v);
-      for (const p of parts) list.push({ word: p, plain: plain(p, parts, s.type), type: s.type, entity: owner.get(p) === null ? `w:${key(p)}` : s.entity, source: 'alias', category: s.category, capsOnly: caps && !anyCase(p, v) });
+      const parts = [...new Set(nameParts(v))];
+      for (const p of parts) {
+        const o = owner.get(p), to = o ?? s; // "Baker" of Baker Consulting is Paul Baker, when the text names him
+        list.push({ word: p, plain: plain(p, parts, s.type), type: to.type, entity: o === null ? `w:${key(p)}` : to.entity, source: 'alias', category: to.category, capsOnly: caps && !anyCase(p, v) });
+      }
+      // a company's first words, without the ones company names end in: Heron Quay, of Heron Quay Holdings, Inc
+      if (s.type === 'ORG') for (const short of shortNames(v)) {
+        if (apart(nameOf(short, 'ORG'), nameOf(v, 'ORG'))) continue;
+        const k = `short:${canonical('ORG', short)}`;
+        if (!abbr.has(k)) abbr.set(k, { item: { word: short, type: 'ORG', source: 'alias', category: s.category, capsOnly: true }, entities: new Set() });
+        abbr.get(k).entities.add(s.entity);
+      }
+      if (s.type === 'ORG') for (const x of andForms(v)) list.push({ ...x, type: 'ORG', entity: s.entity, source: 'alias', category: s.category, capsOnly: true });
       // an acronym in parentheses right after: Teche Consulting Group (TCG)
       const ac = text.slice(s.end, s.end + 12).match(/^\s*\(([A-Z]{2,6})\)/);
-      // ...but not a person's job title: Marguerite Thibodeaux (CFO), Gregory Tan (SVP)
-      if (ac && !(s.type === 'PERSON' && ROLE.test(ac[1]))) list.push({ word: ac[1], type: s.type, entity: s.entity, source: 'alias', category: s.category, capsOnly: true, exact: true });
+      // ...but not a person's job title: Marguerite Thibodeaux (CFO), Gregory Tan (SVP), nor a department (HR). Letters that
+      // are not the person's initials are a name of their own: Renata Fields (GM), of General Mills
+      const theirs = ac && (s.type !== 'PERSON' || abbreviationOf('PERSON', v)?.replaceAll('.', '') === ac[1]);
+      if (ac && (theirs || !(ROLE.test(ac[1]) || DEPARTMENT.test(ac[1])))) list.push({ word: ac[1], type: theirs ? s.type : 'ORG', entity: theirs ? s.entity : `w:${key(ac[1])}`, source: 'alias', category: s.category, capsOnly: true, exact: true });
       // the short name a table cell or a bracket gives right after a full name: Rajesh Iyer | Raj |, Wells Hartman
       // (Welly). In a cell it must be a short form of the first name; in brackets it must start like it.
-      const first = s.type === 'PERSON' && wordCount(v) >= 2 ? nameParts(v)[0] : null;
+      const first = s.type === 'PERSON' && wordCount(v) >= 2 ? nameParts(firstNameFirst(v))[0] : null;
       const nm = first && text.slice(s.end, s.end + 20).match(/^[ \t]*(?:\|[ \t]*|([("“]))(\p{Lu}\p{Ll}{1,11})(?=[ \t]*(?:\||[)"”]))/u);
       if (nm && (shortForms(first).includes(nm[2].toLowerCase()) || (nm[1] && nm[2].slice(0, 2).toLowerCase() === first.slice(0, 2)))) {
         const k = `nick:${nm[2].toLowerCase()}`;
@@ -278,7 +595,8 @@ function aliasesOf(spans, text, plain) {
       }
     }
     if (s.type === 'EMAIL' || s.type === 'URL' || s.type === 'DOMAIN') {
-      const host = (s.type === 'EMAIL' ? v.split(/@|\s+at\s+|\[at\]|\(at\)/i).pop() : v.replace(/^[a-z]+:\/\/|^www\./i, '').split(/[/?#:]/)[0]).toLowerCase();
+      const one = v.replace(/\s+/g, ' '); // a long blank in it would be read again from each of its places
+      const host = (s.type === 'EMAIL' ? one.split(/@|\s+at\s+|\[at\]|\(at\)/i).pop() : one.replace(/^[a-z]+:\/\/|^www\./i, '').split(/[/?#:]/)[0]).toLowerCase();
       const labels = host.split(/\s*(?:\.|\[dot\]|\(dot\)|\s+dot\s+)\s*/).filter(Boolean);
       const name = labels.length >= 2 ? labels[labels.length - 2] : '';
       if (name.length >= 4 && !MAIL_HOSTS.has(name)) list.push({ word: name, type: 'ORG', entity: `w:${key(name)}`, source: 'alias', category: 'orgs', capsOnly: false });
@@ -325,7 +643,7 @@ const wordHit = (f, h, item) => {
   const raw = f.text.slice(h.start, h.end);
   if (item?.exact) return raw === item.word;
   // initials and acronyms count only as written: D.K. or D. K. (not DK or dk), MGH, P&G
-  if (item?.shape) return shapeOf(raw) === item.word && !(/^[AP]\.M$/.test(item.word) && /\d\s*$/.test(f.text.slice(Math.max(0, h.start - 3), h.start))); // not 10 A.M.
+  if (item?.shape) return shapeOf(raw) === item.word && !(/\d\s*$/.test(f.text.slice(Math.max(0, h.start - 3), h.start)) && (/^[AP]\.M$/.test(item.word) || /^\.(?:\s?[\d§]|[A-Z]\.|\s[A-Z]\.\s?§)/.test(f.text.slice(h.end, h.end + 6)))); // not 10 A.M., not 347 U.S. 483 or 15 U.S.C.
   if ((item?.type === 'PERSON' || item?.source === 'alias') && beforePlace(f.text, h.end)) return false;
   return !item?.capsOnly || /^(?:\p{N}.*)?\p{Lu}/su.test(raw); // 3M and 23andMe start with a digit
 };
@@ -360,23 +678,34 @@ function value(st, e, v) {
   if (e.values.has(v)) return;
   e.values.set(v, ++st.seq);
   if (WORDY.has(e.type)) {
-    if (v.trim().length >= 2 && !ABBREV.test(v)) st.names.add([{ word: v, type: e.type, entity: e.key, source: 'session', category: 'session' }]);
+    if (v.trim().length >= 2 && !ABBREV.test(v)) st.names.add([{ word: v }, ...(e.type === 'ORG' ? andForms(v) : [])].map((x) => ({ ...x, type: e.type, entity: e.key, source: 'session', category: 'session' })));
     if (wordCount(v) >= 2) st.multi.add(e);
-    // a part is the entity's while no other entity has it
-    for (const p of nameParts(v)) {
-      if (!st.parts.has(p)) { st.parts.set(p, e); st.partWords.add([{ word: p, entity: p }]); } else if (st.parts.get(p) !== e) st.parts.set(p, null);
+    const name = nameOf(v, e.type);
+    if (name.parts.length && (!e.full || fuller(e.full, name))) e.full = name;
+    // a part is the entity's while no other entity has it, but for a firm named after a person. The Baker of Dorsey, Hale
+    // & Baker and the Boeing of Boeing Capital Management are no short names for those.
+    for (const p of name.parts) {
+      const had = st.parts.get(p), other = name.partners.includes(p) || (e.type === 'ORG' && ((!name.listed && apart(nameOf(p, 'ORG'), name)) || (had && holds(name, had.full))));
+      if (!st.parts.has(p)) { st.parts.set(p, other ? null : e); st.partWords.add([{ word: p, type: e.type, entity: p }]); } else if (other) continue;
+      else if (had && had !== e && (namedAfter(had.full, e.full, e.type) || (had.type === 'ORG' && holds(had.full, name)))) st.parts.set(p, e);
+      else if (had !== e && !(had && namedAfter(name, had.full, had.type))) st.parts.set(p, null);
     }
   }
   if (st.gate) gateAdd(st.gate, e, v);
 }
-// the parts of a session's earlier names ("Maria", "Thibodeaux"), each only if one earlier entity has it
+// the parts of a session's earlier names ("Maria", "Thibodeaux"): the entity's when one earlier entity has it, and otherwise
+// a name of its own, as in one document
 function sessionParts(f, st, plain) {
   const out = [];
   for (const h of st.partWords(f, span)) {
     const e = st.parts.get(h.word);
-    if (!e || e.plain.has(h.word) || plain(h.word, st.multi.has(e) ? [0, 1] : [0], e.type)) continue;
+    if (!e) {
+      if (!plain(h.word, [0, 1], h.type) && wordHit(f, h, { type: h.type, capsOnly: isOrdinaryWord(h.word) })) out.push({ ...h, entity: `w:${key(h.word)}`, source: 'session', part: true });
+      continue;
+    }
+    if (e.plain.has(h.word) || plain(h.word, st.multi.has(e) ? [0, 1] : [0], e.type)) continue;
     const item = { word: h.word, type: e.type, capsOnly: e.type !== 'PRIVATE' && e.type !== 'HANDLE' && !(st.multi.has(e) && !isOrdinaryWord(h.word)) };
-    if (wordHit(f, h, item)) out.push({ ...h, type: e.type, entity: e.key, source: 'session' });
+    if (wordHit(f, h, item)) out.push({ ...h, type: e.type, entity: e.key, source: 'session', part: true });
   }
   return out;
 }
@@ -531,7 +860,19 @@ export function scrub(text, opts = {}) {
     // escapes nested deeper than deepFold reads: not read, hidden
     ...f.deeper.map(([start, end]) => ({ start, end, type: 'SECRET', category: 'secrets', source: 'encoded' })),
   ];
-  for (const s of spans) s.entity ??= canonical(s.type, s.name ?? text.slice(s.start, s.end)); // a nickname's `name` is the full name
+  if (!opts.strict) { // Cash Flow, Health Insurance: no name, unless a person, a list, a model or a table's header says so
+    const phrase = inPhrase(text);
+    spans = spans.filter((s) => !(/^(?:PERSON|ORG)$/.test(s.type) && !KNOWN[s.source] && !/^(?:model|speaker|encoded|company|column|key)$/.test(s.source) && phrase(s.start, s.end)));
+  }
+  spans = offCompanies(offTitles(cutSentences(cutColumns(spans, f, text), text), text), text);
+  trimStarts(spans, text, st);
+  unquote(spans, text);
+  spans = cutParties(spans, text, st);
+  for (const s of spans) {
+    if (s.type === 'ORG') s.end = companyEnd(text, s.end); // first, so that "Teche Consulting" with its Group is Teche Consulting Group
+    s.entity ??= canonical(s.type, s.name ?? text.slice(s.start, s.end)); // a nickname's `name` is the full name
+  }
+  linkShortNames(spans, text, st);
 
   const plain = plainWords(text);
   spans = spans.concat(sessionParts(f, st, plain));
@@ -548,9 +889,12 @@ export function scrub(text, opts = {}) {
     const m = /(?<![\p{L}\p{N}.])(?:\p{Lu}\.[ \t]?){1,3}$/u.exec(before);
     if (m && !/\p{Lu}[\p{L}'’-]*[ \t]+$/u.test(before.slice(0, m.index))) s.start -= m[0].length;
   }
-  for (const s of widen(spans, text)) if (s.code && WORDY.has(s.type)) { s.type = 'ID'; s.entity = canonical('ID', text.slice(s.start, s.end)); }
-  spans = merge(spans);
+  widen(spans, text);
+  unquote(spans, text);
+  for (const s of spans) if (s.code && WORDY.has(s.type)) { s.type = 'ID'; s.entity = canonical('ID', text.slice(s.start, s.end)); }
+  spans = merge(spans, text);
   linkMentions(spans, text, st, plain);
+  spans = joinPieces(spans, text);
   // the list's KEEP words, but for a value that another word of the list hides
   if (terms.length < listed.length) {
     const hide = new Set([...terms.flatMap((t) => [...keepKeys(t.word)]), ...spans.filter((s) => s.sources.has('term')).map((s) => s.entity)]);
@@ -602,7 +946,7 @@ export function scrub(text, opts = {}) {
   const kept = (type, t) => keep.has(t) || keep.has(canonical(typeOf(type), t));
   const blank = out.replace(PLACEHOLDER, (m) => ' '.repeat(m.length));
   const fb = fold(blank, { markup: true });
-  const residual = merge([...detectPatterns(fb, on, span), ...detectNames(fb, on, span)])
+  const residual = merge([...detectPatterns(fb, on, span), ...detectNames(fb, on, span)], blank)
     .map((s) => ({ type: s.type, text: blank.slice(s.start, s.end) }))
     .filter((r) => r.text.trim() && !kept(r.type, r.text));
   // and what a model took for a name without being sure
@@ -630,11 +974,12 @@ export function scrub(text, opts = {}) {
     text: out,
     spans: spans.map(({ start, end, type, id, text: t, sources, category }) => ({ start, end, type, id, text: t, category, sources: [...sources] })),
     edits,
+    listed: terms.map((t) => ({ id: typeOf(t.type), type: typeOf(t.type), values: [t.word] })), // the caller's own words, found or not
     get entities() { return now(); },
     // each placeholder restores to its fullest form: "Maria Thibodeaux", not "Maria's" or "Maria"; a sentence's
     // full stop stays with the sentence ("Egret Energy LLC." restores as "Egret Energy LLC")
     get key() {
-      return (map ??= { version: 1, map: Object.fromEntries(now().map((e) => [e.id, e.values.map((v) => v.replace(/['’]s$/, '').replace(/(?<=\w{2})\.$/, '')).sort((a, b) => b.length - a.length)[0]])) });
+      return (map ??= { version: 1, map: Object.fromEntries(now().map((e) => [e.id, fullest(e.values)])) });
     },
     gate,
     residual,
@@ -643,6 +988,13 @@ export function scrub(text, opts = {}) {
     // pass this back as opts.session for the next document of the same session
     session,
   };
+}
+
+/** The fullest way a name was written, without a possessive. Its plural ("the two Daves") is not fuller. */
+function fullest(values) {
+  const all = new Set(values.map((v) => v.replace(/['’]s$/, '').replace(/(?<=\w{2})\.$/, '')));
+  const plural = (v) => (/s$/.test(v) && all.has(v.slice(0, -1))) || (/es$/.test(v) && all.has(v.slice(0, -2)));
+  return [...all].filter((v) => !plural(v)).sort((x, y) => y.length - x.length)[0];
 }
 
 /**
@@ -691,7 +1043,7 @@ function leakPass(out, st, g, aliases) {
   const holes = [...out.matchAll(PLACEHOLDER)].filter((m) => ids.has(`${m[1]}_${m[2]}`)).map((m) => [m.index, m.index + m[0].length]);
   hits = hits.filter((h) => !holes.some(([a, b]) => h.start < b && h.end > a));
   if (!hits.length) return { text: out, hits: [], at: [] };
-  const merged = merge(hits.map((h) => ({ ...h, source: 'gate' })));
+  const merged = merge(hits.map((h) => ({ ...h, source: 'gate' })), out);
   const put = merged.map((h) => ({ start: h.start, end: h.end, id: st.ents.get(h.entity)?.id ?? 'PRIVATE_0' }));
   let text = '';
   let at = 0;

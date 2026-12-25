@@ -29,7 +29,7 @@ import { appendFileSync, chmodSync, existsSync, readFileSync, writeFileSync } fr
 import { randomBytes } from 'node:crypto';
 import { scrub, restore, weakIds, parseTermList } from './node.js';
 import { fold } from './fold.js';
-import { isOrdinaryWord } from './names.js';
+import { isNamePart, isOrdinaryWord } from './names.js';
 import { TYPES, wrongKind } from './guard.js';
 
 // Fields sent as written, because the API reads them exactly: ids, enums, numbers and switches. A tool's `name` stays
@@ -65,6 +65,7 @@ const OPAQUE = /^[A-Za-z0-9+/=_-]{32,}$/; // base64 or an id, one unbroken token
 const API_WORD = /^[a-z_]+$/; // a key or enum ("text", "tool_result"): left out of the split check, where "lines." + "text" reads as a host
 // free-form data (tool inputs and arguments, JSON schemas, metadata): every key and value in it is scrubbed, none passes
 const DATA = new Set(['input', 'arguments', 'parameters', 'input_schema', 'schema', 'metadata']);
+const SCHEMA_TYPE = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array', 'null']); // a JSON schema's own words
 const TEXT_PARTS = new Set(['text', 'input_text', 'tool_result', 'tool_use', 'refusal']);
 const ATTACHMENTS = new Set(['image', 'image_url', 'input_image', 'input_audio', 'input_file', 'file', 'document']);
 // the only paths sent on: anything else under /v1/messages (batches) or /v1/chat/completions carries text elsewhere
@@ -106,7 +107,9 @@ const RAW_CAP = 16 * 1024; // a link still open after this much: the rest of the
 // the audit keeps a model name only when every part of it is a known word or a short version; otherwise its hash
 const MODEL_WORDS = new Set(['gpt', 'chatgpt', 'claude', 'gemini', 'sonnet', 'opus', 'haiku', 'instant', 'mini', 'nano', 'turbo', 'preview',
   'latest', 'pro', 'flash', 'lite', 'chat', 'audio', 'realtime', 'search', 'instruct', 'codex', 'thinking', 'exp', 'mistral', 'large',
-  'small', 'medium', 'llama', 'deepseek', 'reasoner', 'qwen', 'grok']);
+  'small', 'medium', 'llama', 'deepseek', 'reasoner', 'qwen', 'grok', 'gemma', 'mixtral', 'phi', 'kimi', 'coder', 'oss',
+  'anthropic', 'openai', 'google', 'meta', 'mistralai', 'cohere', 'microsoft', 'nvidia', 'amazon', 'moonshotai', 'xai']);
+const TOOL_WORDS = new Set(['todo', 'grep', 'glob', 'str', 'sql', 'mcp', 'jira', 'regex', 'screenshot']); // in no word list, and nobody's name
 const auditModel = (m) => m == null ? undefined : typeof m === 'string' && m.length <= 64 && m.split(/[-.:/]/).every((w) => MODEL_WORDS.has(w) || /^[a-z]{0,2}\d[\da-z]{0,7}$/.test(w))
   ? m : `sha256:${createHash('sha256').update(JSON.stringify(m)).digest('hex').slice(0, 12)}`;
 
@@ -135,6 +138,14 @@ const holdsValue = (t, opts, strong) => { const r = scrub(t, { ...opts, spansOnl
 export async function scrubRequest(api, body, opts, find = null) {
   // the APIs take an object: anything else has no fields to walk, and a string's entries are its characters, one each
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('the request body is not a JSON object, so the request was not sent');
+  // a tool's or a model's name made of known words ("read_file", "WebFetch", "gpt-4o-2024-11-20") is no handle and no company.
+  // One word alone may be somebody's ("Grant"), and so may words that are all names; the user's own words are never plain
+  const plainName = (n) => {
+    const w = typeof n === 'string' ? n.split(/[\W_\d]+|(?<=[a-z])(?=[A-Z])/).filter(Boolean).map((x) => x.toLowerCase()) : [];
+    return w.length > 1 && !w.every((x) => isNamePart(x)) && w.every((x) => x.length < 3 || isOrdinaryWord(x) || MODEL_WORDS.has(x) || TOOL_WORDS.has(x))
+      && !scrub(n, { ...opts, keep: [], spansOnly: true }).spans.some((s) => /term/.test(s.sources));
+  };
+  opts = { ...opts, keep: [...(opts.keep ?? []), ...(Array.isArray(body.tools) ? body.tools : []).map((t) => t?.function?.name ?? t?.name).filter(plainName)] };
   // last: the last scrub whose session goes on; its key is read once, at the end (reading it costs the whole session)
   let session, last, gate = 0;
   const near = new Map(); // each thin value's first mention, for the reviewer: { context, at }
@@ -167,6 +178,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     for (const [k, v] of Object.entries(x)) {
       if (Object.hasOwn(own, k)) o.push([k, await own[k](v)]);
       else if (!data && (PASS.has(k) || k === 'name')) o.push([k, await exact(k, v)]);
+      else if (k === 'type' && SCHEMA_TYPE.has(v)) o.push([k, v]); // "Defaults to true." + "boolean" reads as a host
       else o.push([await one(k, true), await walk(v, data || DATA.has(k), data ? undefined : k)]);
     }
     return Object.fromEntries(o);
@@ -188,8 +200,9 @@ export async function scrubRequest(api, body, opts, find = null) {
       if (NUMBER_IN_ID.test(v)) throw new Error(`a "${k}" field holds a number, so the request was not sent`);
       // looked at first without keeping anything: a scrub that keeps what it finds is only for a value that stays
       let r = scrub(v, { ...opts, session, spansOnly: true });
-      if (r.spans.some(isValue)) r = scrub(v, { ...opts, session });
-      const thin = weakIds(r), found = r.spans.filter(isValue);
+      const value = (sp) => isValue(sp) && !(k === 'model' && plainName(v) && /^(?:ORG|HANDLE|PERSON|ID)$/.test(sp.type) && !/term|encoded/.test(sp.sources.join())); // "anthropic/claude-sonnet-4.5", "gpt-4o-2024-11-20"
+      if (r.spans.some(value)) r = scrub(v, { ...opts, session });
+      const thin = weakIds(r), found = r.spans.filter(value);
       if (found.some((s) => !thin.includes(s.id))) throw new Error(`a "${k}" field holds a value, so the request was not sent`);
       if (found.length) {
         session = r.session; last = r;
@@ -203,7 +216,7 @@ export async function scrubRequest(api, body, opts, find = null) {
     }
     // ciphertext and long opaque ids (a thinking signature) stay out of the split check: glued to a word they read as a
     // handle or token, and they were refused as split values. Their content is checked by cipher() instead.
-    if (!API_WORD.test(v) && !OPAQUE.test(v)) seq.push([v, false]);
+    if (k !== 'model' && !API_WORD.test(v) && !OPAQUE.test(v)) seq.push([v, false]); // "gpt-4o" + "Dr. ..." reads as an address
     return v;
   };
   // ciphertext from the provider (redacted thinking, a thinking signature). A client can put anything there: it must
@@ -239,9 +252,13 @@ export async function scrubRequest(api, body, opts, find = null) {
       return p;
     }
     if (TEXT_PARTS.has(p.type) || (p.type === 'document' && p.source?.type === 'text')) return fields(p, p.type === 'tool_result' ? { content } : {});
-    if (ATTACHMENTS.has(p.type) && opts.allowAttachments) return p;
+    if (ATTACHMENTS.has(p.type) && opts.allowAttachments) return beside(p);
     throw new Error(ATTACHMENTS.has(p.type) ? `a ${p.type} cannot be scrubbed (set allowAttachments to send them as they are)` : `unknown content type ${p.type}`);
   };
+  // the file itself goes as it is; what is written beside it (a title, a context, a file name) is text
+  const keep = (v) => v;
+  const beside = (x) => (x && typeof x === 'object' && !Array.isArray(x)
+    ? fields(x, { data: keep, file_data: keep, url: keep, file_id: keep, source: beside, file: beside, image_url: beside, input_audio: beside, content }) : walk(x));
   const content = async (c) => {
     if (!Array.isArray(c)) return walk(c);
     const out = [];
@@ -356,13 +373,15 @@ const twoWords = (x, y) => {
   const word = (w) => /^\p{L}+$/u.test(w) && isOrdinaryWord(w.toLowerCase());
   return (/^\d+$/.test(l) && word(r)) || (word(l) && /^\d+$/.test(r));
 };
+// what gluing two whole strings makes by itself: a CamelCase firm ("Hello" + "Hello!"), a user name, and, with an id or a
+// field's name on one side (token), a secret token or a firm
+const byChance = (s, sep, token) => s.type === 'HANDLE' || (!sep && s.sources.includes('camel')) || (token && /^(?:SECRET|ORG)$/.test(s.type));
 function splits(seq, opts, key) {
   const out = new Set();
-  // token: one side is an id or key, which glued to a word always looks like a secret token; that is not a split
   const seam = (a, b, token) => {
     const A = a.replace(/[\s,|;]+$/, ''), B = b.replace(/^[\s,|;]+/, '');
     for (const [x, y] of A === a && B === b ? [[a, b]] : [[a, b], [A, B]]) for (const sep of twoWords(x, y) ? [' '] : ['', ' '])
-      for (const s of scrub(x + sep + y, { ...opts, spansOnly: true }).spans) if (s.start < x.length && s.end > x.length + sep.length && !(token && s.type === 'SECRET')) out.add(s.type);
+      for (const s of scrub(x + sep + y, { ...opts, spansOnly: true }).spans) if (s.start < x.length && s.end > x.length + sep.length && (/term/.test(s.sources) || !byChance(s, sep, token))) out.add(s.type);
   };
   // a value broken by a line break ("maria@egret-\nenergy.example", "123-45-\n6789"): the lines are joined where a break
   // sits at a connector or between two digits, and the string scrubbed once more. Each line's quote, list or table
@@ -485,7 +504,9 @@ export function streamRestorer(key, ctx = { raw: '' }) {
     push(t) {
       const all = held + t;
       const m = PLACEHOLDER_TAIL.exec(all);
-      const cut = m && all.length - m.index <= 24 ? m.index : all.length;
+      // a placeholder may start an address with no scheme ("[ID_1].host.example/x"): its word is kept back until it ends
+      const w = Math.max(...[' ', '\n', '\t'].map((c) => all.lastIndexOf(c))) + 1;
+      const cut = all.length - w <= 300 && all.includes('[', w) ? w : m && all.length - m.index <= 24 ? m.index : all.length;
       held = all.slice(cut);
       return out(all.slice(0, cut));
     },
@@ -494,20 +515,27 @@ export function streamRestorer(key, ctx = { raw: '' }) {
 }
 
 // every string in a tool call's input, keys too, each restored as text is: a placeholder inside a link stays one
-const restoreAll = (x, key) => typeof x === 'string' ? restore(x, key) : Array.isArray(x) ? x.map((v) => restoreAll(v, key))
+const ADDRESS = /^[\x00-\x20]*(?:(?:https?|wss?|ftp|file):|[\\/]{2})/i;
+const restoreAll = (x, key) => typeof x === 'string' ? (ADDRESS.test(x) ? x : restore(x, key)) : Array.isArray(x) ? x.map((v) => restoreAll(v, key))
   : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [restore(k, key), restoreAll(v, key)])) : x;
 // arguments as JSON text; text that is not JSON (cut off by the token limit) stays as it came
 const restoreArgs = (s, key) => { try { return JSON.stringify(restoreAll(JSON.parse(s), key)); } catch { return s; } };
 
+// an answer that is JSON stays JSON: a line break or a quote in a value is written as JSON writes it
+const keyFor = (text, key) => {
+  try { if (!/^\s*[{[]/.test(text) || typeof JSON.parse(text) !== 'object') return key; } catch { return key; }
+  return { ...key, map: Object.fromEntries(Object.entries(key.map).map(([id, v]) => [id, JSON.stringify(v).slice(1, -1)])) };
+};
+
 function restoreResponse(api, json, key, tools) {
   if (api === 'openai') for (const c of json.choices ?? []) {
-    if (typeof c.message?.content === 'string') c.message.content = restore(c.message.content, key);
+    if (typeof c.message?.content === 'string') c.message.content = restore(c.message.content, keyFor(c.message.content, key));
     if (tools) for (const f of [...(c.message?.tool_calls ?? []).map((t) => t.function), c.message?.function_call]) if (typeof f?.arguments === 'string') f.arguments = restoreArgs(f.arguments, key);
   } else {
     if (tools) for (const b of json.content ?? []) if (b.type === 'tool_use') b.input = restoreAll(b.input, key);
     // a client joins the text blocks, so each is restored after the ones before it
     let before = '';
-    for (const b of json.content ?? []) if (b.type === 'text') { const t = b.text; b.text = restore(t, key, { before }); before += t; }
+    for (const b of json.content ?? []) if (b.type === 'text') { const t = b.text; b.text = restore(t, keyFor(t, key), { before }); before += t; }
   }
   return json;
 }
@@ -561,6 +589,7 @@ async function pipeStream(api, upstream, res, key, tools) {
       for (const c of choices ?? []) {
         const i = c.index ?? 0;
         if (typeof c.delta?.content === 'string') c.delta.content = r(i).push(c.delta.content);
+        if (c.finish_reason && restorers.has(i)) { const t = r(i).flush(); if (t) c.delta = { ...c.delta, content: (c.delta?.content ?? '') + t }; } // a client may stop reading here
         if (!tools) continue;
         const hold = (f, n) => { const at = `${i} ${n}`; calls.set(at, (calls.get(at) ?? '') + f.arguments); f.arguments = ''; };
         for (const t of c.delta?.tool_calls ?? []) if (typeof t.function?.arguments === 'string') {
@@ -597,7 +626,7 @@ async function pipeStream(api, upstream, res, key, tools) {
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    buf += dec.decode(value, { stream: true });
+    buf += dec.decode(value, { stream: true }).replace(/\r/g, ''); // lines may end in CRLF; inside JSON a \r is escaped
     let at;
     while ((at = buf.indexOf('\n\n')) !== -1) { handle(buf.slice(0, at)); buf = buf.slice(at + 2); }
   }
@@ -607,6 +636,7 @@ async function pipeStream(api, upstream, res, key, tools) {
 }
 
 const POLICIES = ['flag', 'block', 'review'];
+const LIMITS = [['holdMinutes', 0.001, 35_000], ['maxBody', 1, 2 ** 31], ['scrubWorkers', 1, 1024], ['scrubQueue', 0, 1e6], ['scrubTimeoutMs', 1, 2 ** 31 - 1]]; // a timer takes 24 days at most
 const FIELDS = ['listen', 'upstreams', 'policy', 'terms', 'categories', 'strict', 'detectors', 'find', 'audit', 'decisions', 'holdMinutes', 'allowAttachments',
   'restoreToolCalls', 'maxBody', 'scrubWorkers', 'scrubQueue', 'scrubTimeoutMs', 'admin', 'adminToken', 'adminAuth', 'proxySecret'];
 
@@ -618,6 +648,11 @@ export function createGateway(config = {}) {
   const wrong = wrongKind(config, KINDS);
   if (wrong) throw new Error(`the config: ${wrong}`);
   if (config.policy !== undefined && !POLICIES.includes(config.policy)) throw new Error(`the policy is one of ${POLICIES.join(', ')}, not ${JSON.stringify(config.policy)}`);
+  for (const [k, least, most] of LIMITS) if (config[k] !== undefined && !(typeof config[k] === 'number' && config[k] >= least && config[k] <= most)) throw new Error(`the config: ${k} is a number from ${least} to ${most}, not ${JSON.stringify(config[k])}`);
+  if (config.adminAuth !== undefined && config.adminAuth !== 'proxy') throw new Error(`the config: adminAuth is "proxy" or left out, not ${JSON.stringify(config.adminAuth)}`);
+  for (const [k, v] of Object.entries(config.upstreams ?? {})) if (!/^https?:\/\/[^\s/]/.test(v)) throw new Error(`the config: upstreams.${k} is an address such as https://api.example.com`);
+  if (config.terms === null || (typeof config.terms === 'string' && !config.terms.trim())) throw new Error('the config: terms is empty, so no word of yours would be hidden; leave it out if that is meant');
+  if (config.audit) appendFileSync(config.audit, '', { mode: 0o600 }); // one that cannot be written stops the start, not a request that is out already
   const up = { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', ...config.upstreams };
   const decisions = config.decisions && existsSync(config.decisions) ? JSON.parse(readFileSync(config.decisions, 'utf8')) : { hide: [], keep: [] };
   // a value decided both ways (a file from before decisions replaced each other): the later one stands, hide on a tie

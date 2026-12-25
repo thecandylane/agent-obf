@@ -185,7 +185,7 @@ test('a session keeps each placeholder across documents, and its key restores an
 
 test('a person and their company stay apart; a name inside a company name is the company', () => {
   assert.equal(scrub('Dr. Maria Thibodeaux of Egret Energy LLC called.').text, 'Dr. [PERSON_1] of [ORG_1] called.');
-  assert.equal(scrub('She joined Bank of America Corp. and Johnson & Johnson Inc. then Ernst & Young LLP.').text, 'She joined [ORG_1] and [ORG_2]. then [ORG_3].');
+  assert.equal(scrub('She joined Bank of America Corp. and Johnson & Johnson Inc. then Ernst & Young LLP.').text, 'She joined [ORG_1]. and [ORG_2]. then [ORG_3].');
   assert.equal(scrub('John Smith Consulting LLC hired John Smith.').text, '[ORG_1] hired [PERSON_1].');
 });
 

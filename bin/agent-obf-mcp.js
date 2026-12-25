@@ -11,7 +11,7 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
 import { scrub, restore, placeholders } from '../src/node.js';
 import { extract } from '../src/docs.js';
-import { protectedBy, withOwnTerms, sessionDir, withSession, home, realPath, under } from '../src/guard.js';
+import { protectedBy, withOwnTerms, sessionDir, withSession, home, realPath, under, isConfig, CONFIG } from '../src/guard.js';
 
 const dir = sessionDir(`mcp-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}`);
 const detectors = (process.env.AGENT_OBF_DETECTORS ?? '').split(',').filter(Boolean);
@@ -29,11 +29,14 @@ async function run(input, path) {
     found = await pools.get(key).find(input);
     if (found.failed.length) throw new Error(`a model detector failed: ${found.failed.join('; ')}`);
   }
-  return withSession(dir, (state) => scrub(input, { terms: withOwnTerms(config.terms), categories: config.categories, strict: config.strict, found, session: state }));
+  // without a config every category is on, so one in a cloned folder may only add: what it turns off stays on here
+  const categories = Object.fromEntries(Object.entries(config.categories ?? {}).filter(([, on]) => on));
+  return withSession(dir, (state) => scrub(input, { terms: withOwnTerms(config.terms), categories, strict: config.strict, found, session: state }));
 }
 // one call at a time, in order, so a restore never runs ahead of the scrub it depends on
 let queue = Promise.resolve();
-const serial = (fn) => (args) => (queue = queue.then(() => fn(args), () => fn(args)));
+const mistake = (e) => fail(e.message.includes(CONFIG) ? `the ${CONFIG} that protects this has a mistake, so nothing was read; tell the user to fix it` : e.message);
+const serial = (fn) => (args) => (queue = queue.then(() => fn(args)).catch(mistake));
 const summary = (r) => Object.entries(r.counts).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ') || 'nothing';
 
 function server() {
@@ -45,6 +48,7 @@ function server() {
     if (!existsSync(path)) return fail(`no such file: ${resolve(path)}`);
     const file = realPath(resolve(path));
     if (under(file, realPath(resolve(home())))) return fail('that file is part of agent-obf\'s key store');
+    if (isConfig(file)) return fail('that file holds the protected words; it is never read by an agent');
     const { text: t, notes = [] } = await extract(readFileSync(file), file);
     const r = await run(t, file);
     return text(`${r.text}\n\n[agent-obf: replaced ${summary(r)}${notes.length ? `; ${notes.join('; ')}` : ''}]`);

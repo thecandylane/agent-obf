@@ -6,7 +6,10 @@
 
 import { CORE_WORDS, COMMON_WORDS } from './common-words.js';
 import { NAME_WORDS, MORE_FIRST, ORG_ENDS } from './name-words.js';
+import { NEW_WORDS } from './phrases.js';
 import { COMPANIES } from './companies.js';
+import { fieldOf, isAnswer, isHeadingWord, isPlace, isRole, maybePerson, namedBy, namesOne } from './patterns.js';
+import { columnGaps } from './fold.js';
 
 let LISTS = null;
 /** Give the name lists: { first: [...], last: [...] } (data/names.json). Node loads them itself; a browser passes them in. */
@@ -29,13 +32,20 @@ const AMBIGUOUS = words(`will may june april august march mark bill grant rose h
   tuesday wednesday thursday friday saturday january february september october november december christmas easter god lord jesus
   allah buddha mercy grace golden silver green brown white black gray grey red blue gold rich early late best happy merry star
   sunny stormy windy rain snow storm lucky bliss bless blessing eden zion heaven angel angels saint ace an the in on of to dear
-  sir madam lady gentleman sterling noble so said see do don ben al ed jo bo alia nan`);
+  sir madam lady gentleman sterling noble so said see do don ben al ed jo bo alia nan jan mac doc meta oral urban son`);
 // Names that are also ordinary English words (SCOWL): in lower case they are words
 const WORDISH = words(NAME_WORDS);
+// What a person is or does, written before the name: Controller Samuel Geller, Specialist Remy Guidry. No part of the name.
+const TITLE = words(`controller treasurer secretary chairman chairwoman chairperson chair accountant bookkeeper nurse surgeon adviser advisor clerk
+  owner founder cofounder co-founder developer designer planner lead head lawyer solicitor barrister paralegal auditor underwriter
+  adjuster magistrate principal teacher reviewer approver author editor contact colleague inspector sergeant commander deputy`);
 const PLACE_WORD = words('city county parish township borough beach springs heights falls island islands harbor harbour valley hills creek village junction station');
-const PLACE_ABBREV = /^(?:st|mt|ft|ste|bros)$/; // St. Louis, Mt. Hood, Warner Bros. Discovery
+const PLACE_ABBREV = /^(?:st|mt|ft|ste|bros|no|wm|geo|chas|thos|robt|benj)$/; // St. Louis, Mt. Hood, Warner Bros. Discovery, Local No. 4, Wm. Baker
 const ORG_ABBREV = /^(?:inc|co|corp|ltd|llc|llp|lp|plc|pc|pa|intl|assn|mfg)$/; // joins only another suffix: Co. Ltd
-const ORG_SUFFIX = words(`inc incorporated llc l.l.c lp llp lllp pllc pc p.c pa ltd limited corp corporation co company companies group
+// what a firm's people do or sell ends its name: Pierce Glynn Solicitors, Harper & Lane Advertising. Only after a name, not
+// Chartered Accountants, Digital Marketing or UX Design
+const PRACTICE = 'solicitors barristers advocates attorneys lawyers accountants surveyors realtors advertising marketing design environmental biotech tech center centre';
+const ORG_SUFFIX = words(`inc incorporated llc l.l.c lp llp lllp pllc pc p.c pa p.a ltd limited corp corporation co company companies group
   partners partnership associates holdings consulting consultants advisors advisory capital ventures bank bancorp credit union trust
   fund funds foundation institute university college school academy hospital clinic health healthcare medical agency department dept
   authority commission council board bureau office services solutions technologies technology systems labs laboratories studios
@@ -43,9 +53,20 @@ const ORG_SUFFIX = words(`inc incorporated llc l.l.c lp llp lllp pllc pc p.c pa 
   financial securities investments management media communications networks energy logistics manufacturing pharmaceuticals
   therapeutics biosciences analytics society association federation union church ministries shipyard shipyards offshore
   marine construction contractors builders fabrication engineering transport transportation trucking freight farms
-  ${ORG_ENDS}`);
+  firm ${ORG_ENDS} ${PRACTICE}`);
+// the end of a company's legal name: what comes after it and an "and" is another company
+const LEGAL = /^(?:inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|lp|llp|lllp|pllc|plc|gmbh|ag|sa|nv|bv)$/;
+const INCORPORATED = /^(?:inc|incorporated|llc|l\.l\.c|corp|corporation|llp|lllp|pllc|plc|gmbh)$/;
+// Master Services Agreement, Investment Management Agreement: what a contract is about, not a company
+const DOCUMENT = /^(?:agreements?|contracts?|orders?|addendum|amendments?|invoices?|fees?|proposals?|polic(?:y|ies)|statements?|terms)$/;
+const GENERIC = words(`master professional general managed consulting support maintenance software data shared financial legal administrative
+  transition transitional independent standard additional core subscription cloud hosting technical customer marketing staffing
+  engineering construction investment portfolio asset property advisory management employment payroll tax audit accounting cleaning
+  security training design development research testing equipment product joint framework local basic related other said the this`);
+const AND_SONS = /^(?:sons|daughters|brothers|bros|family|friends|affiliates|subsidiaries)$/; // ... and Sons Ltd is one company
 const PRODUCTS = words(`javascript typescript powerpoint onedrive sharepoint linkedin youtube github gitlab paypal wordpress
-  quickbooks fedex docusign hubspot mailchimp whatsapp facetime phd macos playstation openai chatgpt deepseek`);
+  quickbooks fedex docusign hubspot mailchimp whatsapp facetime phd macos playstation openai chatgpt deepseek
+  yoy qoq mom saas paas iaas revpar revops devops geojson`);
 const CONNECT = words('& and of the for de du la le von van der den da di y');
 const JOB = /^(?:officer|analyst|manager|director|engineer|specialist|coordinator|administrator|assistant|associate|representative|supervisor|technician|architect|counsel)s?$/;
 // Capitalized words that start a place or a phrase, never a person's first word
@@ -54,8 +75,43 @@ const NOT_FIRST = words(`one two three four five six seven eight nine ten twenty
   january february march april may june july august september october november december monday tuesday wednesday thursday friday
   saturday sunday section table figure exhibit appendix chapter article schedule part item note page total annual quarterly
   federal state national county city district court street avenue road us usa contact call email phone fax ask ask about see meet
-  send reply forward attach attached regarding re fw fwd subject cc bcc`);
+  send reply forward attach attached regarding re fw fwd subject cc bcc attn
+  between whereas when whenever where wherever whether while whilst because although though unless until lest than versus vs nor
+  under upon within without among amongst amid during despite against toward towards into onto concerning pursuant notwithstanding
+  who whom whose what which why how whichever whatever whoever`);
+// Of these, the ones a firm's name may start with, and the ones it may hold: Lake Egret LLC, MERCER NORTH AMERICA, INC., Heron Two LLC
+const REGION = /^(?:north|south|east|west|new|san|los|las|saint|st|fort|port|lake|mount|mt|great|united)$/;
+const WITHIN = /^(?:one|two|three|four|five|six|seven|eight|nine|ten|hundred|page|street|avenue|road|court|city|state|national|county|district|call|us|usa|sunday|monday|friday|saturday|january|march|april|may|june|july|august|september|october|november|december)$/;
+// Words that start a sentence, or stand in a line of capitals, and only seldom a name (Beyond Catering LLC). There a capital
+// says nothing, so they end a company's name: "Once Egret Energy LLC pays", "TECHE MARINE SHALL PAY COCODRIE HOLDINGS".
+const STARTER = words(`once after before since beyond above below over across along around behind beside besides near off out up down
+  through throughout till per via like unlike except excluding including following given
+  now then there here thus hence therefore however moreover furthermore additionally also only even just still yet already again always
+  never often sometimes usually generally currently recently previously formerly finally initially eventually today yesterday tomorrow
+  tonight soon later yes ok okay both either neither several many most some such other another same own few more less much very too so
+  is are was were be been being am do does did done has have had can could would should shall must might may will cannot
+  we i you he she it they me us him them someone anyone everyone nobody something anything everything nothing
+  unfortunately otherwise meanwhile nevertheless nonetheless accordingly consequently subsequently similarly specifically hereby
+  let lets make makes made pay pays paid owe owes owed get gets got give gives keep keeps take takes put puts use uses see says`);
+// Verbs an instruction or a note opens with, and words that seldom open a sentence: "Notify Egret Energy LLC", "Outside Egret
+// Energy LLC". Some are company names (Engage People LLC), so they count only where the rest is a name by itself.
+const VERB = words(`notify inform remind tell told hire hired engage engaged retain retained sue sued join joined visit visited email
+  emailed called sign signed confirm confirmed review reviewed update updated add added remove removed approve approved reject
+  rejected request requested need needs want wants require requires regarding submit submitted receive received deliver delivered
+  buy bought sell sold acquire acquired include includes included contact contacted invoice invoiced
+  outside inside alongside underneath beneath opposite past pending plus round save apart next nearby together instead perhaps likewise
+  thereafter afterwards earlier lately originally historically allegedly reportedly apparently actually basically certainly clearly
+  indeed obviously notably importantly particularly fortunately conversely alternatively typically normally legally technically
+  financially effectively jointly separately collectively respectively considering`);
+const CAPS_STARTER = words(`agreement agreements amendment addendum lease contract contracts order orders invoice event liable liability
+  agree agrees agreed party parties signed executed dated effective accepted acknowledged hereto herein hereof thereof warrants
+  disclaims represents indemnify indemnifies statement terms conditions attention notice confidential copyright`);
 const LABEL = String.raw`(?:name|full name|legal name|from|to|cc|bcc|attn|attention|contact|signed|signature|prepared by|prepared for|reviewed by|approved by|submitted by|written by|author|owner|employee|customer|client|client name|patient|recipient|sender|beneficiary|account holder|accountholder|cardholder|applicant|borrower|lender|guarantor|witness|tenant|landlord|insured|policyholder|payee|payer|buyer|seller|vendor|counterparty|plaintiff|defendant|respondent|petitioner|interviewee|respondent name|participant|member|spouse|parent|guardian|emergency contact|manager|supervisor|analyst|economist|consultant|partner|principal|director|officer|agent|broker|representative|rep)`;
+
+const isLabel = new RegExp(`^${LABEL}$`, 'i');
+
+// surnames that after a word that is no first name are only words: Oncology Sales
+const NOT_LAST = /^(?:sales|board|council|new|see|he|her|an|you|dear)$/;
 
 // what a person does in a sentence: "Thibodeaux said", "mike asked"
 const SAID_WORDS = 'said|says|asked|asks|wrote|writes|told|tells|noted|notes|mentioned|replied|added|explained|confirmed|agreed|emailed|called|texted|thinks|thought|wants|wanted';
@@ -63,7 +119,7 @@ const SAID = new RegExp(`^(?:${SAID_WORDS})$`);
 const CUE_BEFORE = /^(?:from|with|cc|ask|asked|ping|pinged|tell|told|thanks|thx|hey|hi|hello|yo|dear|w\/)$/;
 const DETERMINER = /^(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|each|every|any|some|no)$/i;
 
-const TOKEN = /[\p{L}][\p{L}'’.-]*/gu;
+const TOKEN = /\p{L}(?:[\p{L}'’.]|-(?!-))*/gu; // not over "--", typed for a dash
 const isCap = (t) => /^\p{Lu}/u.test(t);
 // trailing dots, apostrophes and hyphens, counted by a loop: a regex for them was quadratic on a long run of them
 const tail = (t) => { let k = t.length; while (k > 0 && ".'’-".includes(t[k - 1])) k--; return t.length - k; };
@@ -80,8 +136,17 @@ function tokens(f) {
   return out;
 }
 
+/** Whether what stands before text[at] makes any word there start with a capital: a sentence's or a line's start, a list's
+ *  mark, a table's cell, an opening quote or bracket. */
+const BEGINS = /(?:[.!?:;|][ \t]*|\n\s*)(?:(?:[-*+•–—>#]+|\(?(?:\p{N}{1,3}|\p{L})[.)])[ \t]+)*[*_"“”'‘’(\[]*$/u;
+export const beginsAt = (text, at) => BEGINS.test((at > 40 ? '' : '\n') + text.slice(Math.max(0, at - 40), at));
+
 /** Whether a document is mostly capitals, where capitalization says nothing. */
 const shouting = (toks) => toks.filter((x) => x.t.length > 2 && x.t === x.t.toUpperCase()).length > toks.filter((x) => x.t.length > 2).length * 0.6;
+
+/** Whether a word with a full stop ends its sentence, so that no name runs over it: not Dr., J.P., St., Bros. or the Co. of Co. Ltd. */
+export const endsSentence = (w, next) => /\.$/.test(w) && w.length > 2 && !/\..*\./.test(w) && !HONORIFIC.has(bare(w)) && !PLACE_ABBREV.test(bare(w)) &&
+  !(ORG_ABBREV.test(bare(w)) && ORG_SUFFIX.has(bare(next)));
 
 export function detectNames(f, on, spanOf) {
   if (!LISTS) throw new Error('name lists not loaded: call setNameLists(data/names.json)');
@@ -92,20 +157,65 @@ export function detectNames(f, on, spanOf) {
   const isLast = (t) => LISTS.last.has(bare(t)) || (/-/.test(t) && bare(t).split('-').some((p) => LISTS.last.has(p)));
   const capish = (t) => isCap(t) && !NOT_FIRST.has(bare(t));
   const push = (type, i, j, rule) => {
-    const [start, end] = spanOf(f, toks[i].a, toks[j].b - (/[.]$/.test(toks[j].t) && !initial(toks[j].t) ? 1 : 0));
+    let t = toks[j].t, q = 0;
+    while (/['’]/.test(t.at(-1 - q) ?? '')) q++; // a closing quote: ("Sam W.')
+    t = t.slice(0, t.length - q);
+    const [start, end] = spanOf(f, toks[i].a, toks[j].b - q - (/[.]$/.test(t) && !initial(t) ? 1 : 0));
     out.push({ start, end, type, category: type === 'ORG' ? 'orgs' : 'names', source: rule });
   };
-  // tokens i..j sit on one line, separated by spaces (or a comma for LAST, FIRST)
+  // a name goes no further: after a possessive (Alfred's SSN) or a closing quote
+  const ends = (k) => /['’]s?$/i.test(toks[k].t);
+  const gaps = columnGaps(f), starts = new Set(gaps.values());
+  // tokens i..j are all a table's cell holds
+  const alone = (i, j) => (starts.has(toks[i].a) || /(?:^|\n)[ \t]*$/.test(f.folded.slice(Math.max(0, toks[i].a - 40), toks[i].a))) &&
+    (gaps.has(toks[j].b) || /^[ \t]*(?:\n|$)/.test(f.folded.slice(toks[j].b, toks[j].b + 40)));
+  // tokens i..j sit on one line, separated by spaces (or a comma for LAST, FIRST), in one column of a table
   const joined = (i, j, sep = /^[ \t]+$/) => {
     for (let k = i; k < j; k++) {
-      if (!sep.test(f.folded.slice(toks[k].b, toks[k + 1].a))) return false;
+      if (!sep.test(f.folded.slice(toks[k].b, toks[k + 1].a)) || gaps.has(toks[k].b)) return false;
       // ...except titles, initials (J.P.), St., Mt., Ft., Bros., and a company abbreviation before another suffix (Co. Ltd).
       // Anything else ending a sentence ("Cocodrie Shipyards. Thibodeaux said", "Egret LLC. Maria") never joins the next one.
-      const w = toks[k].t;
-      if (/\.$/.test(w) && w.length > 2 && !/\..*\./.test(w) && !HONORIFIC.has(bare(w)) && !PLACE_ABBREV.test(bare(w)) &&
-        !(ORG_ABBREV.test(bare(w)) && ORG_SUFFIX.has(bare(toks[k + 1].t)))) return false;
+      if (endsSentence(toks[k].t, toks[k + 1].t)) return false;
     }
     return true;
+  };
+
+  // Two parties, or one company with an "and" in its name? Token k is the "and" (or the last word before a "&"), r the
+  // first word after it and i the suffix the name ends in. Teche Marine LLC and Cocodrie Holdings LLC, the Buyer and
+  // Egret LLC, Diego Ramos and Aster Ventures, Netflix and Meridian Studios, Harborline Freight Systems and Cascade
+  // Grocers Group are two: taken as one, a contract would read "[ORG_1] pays [ORG_1]". Ernst and Young LLP, White and
+  // Lopez Insurance, Teche Bank and Trust Company, Health and Human Services are one.
+  const nameWord = (x) => isCap(x.t) && !ORG_SUFFIX.has(bare(x.t)) && !CONNECT.has(bare(x.t)) && !AND_SONS.test(bare(x.t));
+  // a line of capitals: nothing there says which word is a name
+  const loudAt = (k) => /^[^\p{Ll}]{2,}$/u.test(toks[k].t) && !!toks[k + 1] && /^[^\p{Ll}]{3,}$/u.test(toks[k + 1].t);
+  const begins = (k) => toks[k].sentence || beginsAt(f.folded, toks[k].a);
+  // a word that is no part of the company named after it, up to its suffix i: When, SHALL, the Client of Client Egret Energy LLC
+  // (but Bayou Client Data Services is one name)
+  const stops = (k, i) => {
+    const w = bare(toks[k].t);
+    const mid = k > 0 && joined(k - 1, k) && isCap(toks[k - 1].t) && !isOrdinaryWord(bare(toks[k - 1].t));
+    const rest = toks.slice(k + 1, i);
+    return (STARTER.has(w) && (loudAt(k) || begins(k)) && rest.some(nameWord)) || (VERB.has(w) && begins(k) && rest.some((x) => nameWord(x) && !isOrdinaryWord(bare(x.t)))) || (CAPS_STARTER.has(w) && loudAt(k)) || (isRole(w) && !mid && rest.some(nameWord));
+  };
+  // whether a company's name starts at token k: a name word, then a suffix within three words
+  const firmAt = (k) => {
+    if (!toks[k] || !joined(k - 1, k) || !nameWord(toks[k]) || !capish(toks[k].t)) return false;
+    for (let j = k + 1; j < toks.length && j - k <= 3 && joined(j - 1, j) && isCap(toks[j].t); j++) if (ORG_SUFFIX.has(bare(toks[j].t))) return true;
+    return false;
+  };
+  const twoParties = (e, r, i) => {
+    const right = toks.slice(r, i + 1).filter(nameWord);
+    if (!right.length || e < 0) return false;
+    let l = e;
+    const last = bare(toks[e].t);
+    while (l > 0 && e - l < 6 && joined(l - 1, l, l === e && LEGAL.test(last) ? /^[ \t]*,?[ \t]+$/ : /^[ \t]+$/) && capish(toks[l - 1].t) && !stops(l - 1, e + 1)) l--;
+    const left = toks.slice(l, e + 1);
+    if (LEGAL.test(last) && left.some(nameWord)) return true;
+    if (r === e + 1) return false; // only a legal form ends a name before "&"
+    if (left.length === 1 && isRole(last)) return true;
+    if (left.length > 1 && isFirst(left[0].t) && isLast(toks[e].t) && nameWord(toks[e])) return true;
+    if (isCompany(f.folded.slice(left[0].a, toks[e].b))) return true;
+    return ORG_SUFFIX.has(last) && left.some(nameWord) && (right.length > 1 || !isOrdinaryWord(bare(right[0].t)));
   };
 
   for (let i = 0; i < toks.length; i++) {
@@ -113,16 +223,38 @@ export function detectNames(f, on, spanOf) {
     const lc = bare(t);
 
     // organizations: capitalized words (and connectors) ending in a suffix
-    if (on.orgs && ORG_SUFFIX.has(lc.replace(/\.$/, '')) && isCap(t) && i > 0) {
+    if (on.orgs && ORG_SUFFIX.has(lc.replace(/\.$/, '')) && isCap(t) && i > 0 && (lc !== 'firm' || bare(toks[i - 1].t) === 'law')) {
       let s = i;
       // "of", "for", "de" join only after a word that names an institution (Bank of, University of), never a person
       // ("Maria Thibodeaux of Egret Energy LLC" is a person and a company)
       const crosses = (k) => CONNECT.has(bare(toks[k].t)) && k - 1 >= 0 && isCap(toks[k - 1].t) &&
-        (/^(?:&|and|y)$/.test(bare(toks[k].t)) || ORG_SUFFIX.has(bare(toks[k - 1].t)) || /^(?:the)$/.test(bare(toks[k].t)));
-      while (s > 0 && joined(s - 1, s, s === i ? /^[ \t]*,?[ \t]+$/ : /^[ \t]+$|^[ \t]*&[ \t]*$/) && (capish(toks[s - 1].t) || crosses(s - 1)) && i - s < 6) s--;
+        (/^(?:&|and|y)$/.test(bare(toks[k].t)) || ORG_SUFFIX.has(bare(toks[k - 1].t)) || (/^the$/.test(bare(toks[k].t)) && !begins(k - 1)));
+      const parted = (k) => (/^and$/.test(bare(toks[k].t)) ? twoParties(k - 1, k + 1, i) : /&/.test(f.folded.slice(toks[k].b, toks[k + 1].a)) && twoParties(k, k + 1, i));
+      // a comma only before a legal form: Teche Marine, LLC, not Vincent Pagano, Medical or Territory Manager, Ag
+      const comma = (LEGAL.test(lc) && t !== 'Ag') || /^p\.[ac]$/.test(lc);
+      // what a company owns is another name: the Finance Group of "Egret Energy LLC's Finance Group" (Children's Hospital is one)
+      // nor is a part of the company named after its legal form: XYZ Corporation Logistics Department
+      const owner = (k) => (/['’]s$/i.test(toks[k].t) && ORG_SUFFIX.has(bare(toks[k].t))) ||
+        (INCORPORATED.test(bare(toks[k].t)) && k > 0 && nameWord(toks[k - 1]) && joined(k - 1, k) && toks.slice(k + 1, i + 1).some((x) => !LEGAL.test(bare(x.t)) && !/^(?:partnership|holdings?|group|bank)$/.test(bare(x.t))));
+      // the North of Mercer North America, Inc., the Two of Heron Two LLC
+      const inner = (k) => {
+        const w = bare(toks[k].t), p = k > 0 ? bare(toks[k - 1].t) : '';
+        return !!p && isCap(toks[k].t) && (REGION.test(w) || WITHIN.test(w)) && joined(k - 1, k) && !LEGAL.test(p) && !CONNECT.has(p) &&
+          (capish(toks[k - 1].t) ? !(begins(k - 1) && isOrdinaryWord(p)) : inner(k - 1));
+      };
+      while (s > 0 && joined(s - 1, s, s === i ? (comma ? /^[ \t]*,?[ \t]+$/ : /^[ \t]+$/) : /^[ \t]+$|^[ \t]*&[ \t]*$/) && (capish(toks[s - 1].t) || crosses(s - 1) || inner(s - 1)) && i - s < 6 && !parted(s - 1) && !stops(s - 1, i) && !owner(s - 1)) s--;
       while (s < i && CONNECT.has(bare(toks[s].t))) s++;
+      while (s < i && s > 0 && joined(s - 1, s) && isCap(toks[s - 1].t) && REGION.test(bare(toks[s - 1].t)) && !(begins(s - 1) && /^(?:new|great)$/i.test(toks[s - 1].t))) s--;
       // Chief Financial Officer, Senior Credit Analyst: a job, not a company
-      if (s < i && !(toks[i + 1] && joined(i, i + 1) && isCap(toks[i + 1].t) && JOB.test(bare(toks[i + 1].t)))) push('ORG', s, i, 'org-suffix');
+      const next = toks[i + 1] && joined(i, i + 1) && isCap(toks[i + 1].t) ? bare(toks[i + 1].t) : '';
+      const left = toks.slice(s, i).map((x) => bare(x.t));
+      if (PRACTICE.split(' ').includes(lc) && !left.some((w, k) => !isOrdinaryWord(w) && (loud || !/^\p{Lu}{2,4}$/u.test(toks[s + k].t))) && left.filter((w) => LISTS.last.has(w)).length < 2
+        && !(/^cent/.test(lc) && left.length > 1 && LISTS.first.has(left[0]) && !AMBIGUOUS.has(left[0]))) continue; // a first name before it: Taylor Service Center
+      if (lc === 'environmental' && next) continue; // California Environmental Quality Act
+      if (s < i && !JOB.test(next) && !(DOCUMENT.test(next) && toks.slice(s, i).every((x) => GENERIC.has(bare(x.t)) || ORG_SUFFIX.has(bare(x.t))))) {
+        push('ORG', s, i, 'org-suffix');
+        out.at(-1).firm = LEGAL.test(lc) || !isFirst(toks[s].t); // Teche Partners LP, not Charlotte Church
+      }
     }
     if (!on.names) continue;
 
@@ -131,8 +263,11 @@ export function detectNames(f, on, spanOf) {
       let j = i + 1;
       // the Office of the CFO. Steps 1 to 4
       if (/^\./.test(f.folded.slice(toks[i].b - (/\.$/.test(t) ? 1 : 0))) && !TITLE_ABBREV.test(lc.replace(/\.$/, ''))) continue;
-      while (j < toks.length && j - i <= 3 && joined(j - 1, j, /^\.?[ \t]+$/) && isCap(toks[j].t) && !NOT_FIRST.has(bare(toks[j].t))) j++;
-      if (j > i + 1 && !JOB.test(bare(toks[j - 1].t))) push('PERSON', i + 1, j - 1, 'honorific'); // Chief Hopper, not Chief Financial Officer
+      const next = (k) => joined(k - 1, k, /^\.?[ \t]+$/) || (k === i + 1 && TITLE_ABBREV.test(lc.replace(/\.$/, '')) && alone(i, i) && gaps.get(toks[i].b) === toks[k].a); // Dr. in a column of its own
+      while (j < toks.length && j - i <= 3 && next(j) && !(j > i + 1 && ends(j - 1)) && isCap(toks[j].t) && !NOT_FIRST.has(bare(toks[j].t))) j++;
+      // Chief Hopper, not Chief Financial Officer, Officer Details or Rev C of a drawing
+      const word = (x) => isOrdinaryWord(bare(x.t)) && !isFirst(x.t) && !isLast(x.t);
+      if (j > i + 1 && !JOB.test(bare(toks[j - 1].t)) && !(!TITLE_ABBREV.test(lc) && toks.slice(i + 1, j).every(word)) && !(t === 'Rev' && j === i + 2 && toks[i + 1].t.length === 1)) push('PERSON', i + 1, j - 1, 'honorific');
       continue;
     }
 
@@ -166,14 +301,24 @@ export function detectNames(f, on, spanOf) {
     // Morgan City, Lafayette Parish, San Antonio: a place, not a person
     if (beforePlace(f.text, toks[i].b) || (i && /^(?:San|Santa|Los|Las)$/.test(toks[i - 1].t) && joined(i - 1, i))) continue;
 
+    // Will Egret Energy LLC pay? Will is no one there
+    if (AMBIGUOUS.has(lc) && begins(i) && firmAt(i + 1)) continue;
+
+    // a job before a name is no part of it. Junior is a name only before a surname: not in Junior Oncology Specialist
+    const n = toks[i + 1];
+    const job = TITLE.has(lc) || JOB.test(lc) || isRole(lc) || (/^(?:junior|senior)$/.test(lc) && !(n && isLast(n.t) && !isOrdinaryWord(bare(n.t))));
+
     // First [M.] Last
     // in a text that is not all capitals, EDI and ROI are acronyms, not Edi and Roi
-    if (isFirst(t) && (loud ? isLast(toks[i + 1]?.t ?? '') : !/^\p{Lu}{2,4}\.?$/u.test(t))) {
+    if (isFirst(t) && !job && (loud ? isLast(toks[i + 1]?.t ?? '') : !/^\p{Lu}{2,4}\.?$/u.test(t))) {
       let j = i + 1;
       if (j < toks.length && initial(toks[j].t) && joined(i, j)) j++;
       let k = j;
-      while (k < toks.length && k - j < 2 && joined(k - 1, k) && isCap(toks[k].t) && !NOT_FIRST.has(bare(toks[k].t)) && !ORG_SUFFIX.has(bare(toks[k].t))) k++;
+      while (k < toks.length && k - j < 2 && joined(k - 1, k) && !ends(k - 1) && isCap(toks[k].t) && (!NOT_FIRST.has(bare(toks[k].t)) || /^Page(?![ \t]*\d)/.test(f.folded.slice(toks[k].a, toks[k].b + 6))) && !ORG_SUFFIX.has(bare(toks[k].t))) k++;
       if (k > j && PLACE_WORD.has(bare(toks[k - 1].t))) { i = k - 1; continue; } // Grand Isle Beach
+      if (k - j === 2 && isLast(toks[j].t) && !isLast(toks[j + 1].t) && !isFirst(toks[j + 1].t) && isOrdinaryWord(bare(toks[j + 1].t))) k--; // Maria Thibodeaux Report
+      // Grace Period, Frank Discussion: nothing after a first name that is also a word is a surname, so it is a word here too
+      if (j === i + 1 && isOrdinaryWord(lc) && toks.slice(j, k).every((x) => isOrdinaryWord(bare(x.t)) && !isFirst(x.t) && !isLast(x.t))) k = j;
       if (k > j) {
         push('PERSON', i, k - 1, 'first-last');
         i = k - 1;
@@ -184,20 +329,47 @@ export function detectNames(f, on, spanOf) {
       continue;
     }
     // Xiomara Ruiz: any capitalized word before a known surname; Hansjürgen O. Ebert, with a middle initial between
-    const n = toks[i + 1];
     const mid = n && /^\p{Lu}\.$/u.test(n.t) && toks[i + 2] && joined(i, i + 2) && !/^\p{Lu}+$/u.test(t);
     const sn = mid ? toks[i + 2] : n;
-    // at a sentence's start capitalization says nothing, so the first word must then be a known first name
-    if (sn && (mid || joined(i, i + 1)) && isCap(sn.t) && isLast(sn.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(sn.t)) && !AMBIGUOUS.has(bare(sn.t)) && !JOB.test(bare(sn.t)) && !ORG_SUFFIX.has(bare(sn.t)) && lc.length > 1 && !loud && (!toks[i].sentence || isFirst(t))) {
-      push('PERSON', i, mid ? i + 2 : i + 1, 'surname');
-      i += mid ? 2 : 1;
+    // at a sentence's start capitalization says nothing, so the first word must then be a known first name or no ordinary word
+    if (sn && (mid || joined(i, i + 1)) && isCap(sn.t) && isLast(sn.t) && !/^(?:parish|county|city|township|borough)$/.test(bare(sn.t)) && !AMBIGUOUS.has(bare(sn.t)) && !JOB.test(bare(sn.t)) && !ORG_SUFFIX.has(bare(sn.t)) && (isFirst(t) || !NOT_LAST.test(bare(sn.t))) && lc.length > 1 && !loud && !ends(i) && (isFirst(t) || !isOrdinaryWord(lc) || !begins(i))
+      && !(HONORIFIC.has(bare(sn.t)) && toks[i + 2] && joined(i + 1, i + 2) && capish(toks[i + 2].t))) { // His Honour Judge Hammond
+      const from = job && !mid ? i + 1 : i;
+      let to = mid ? i + 2 : i + 1;
+      // Xiomara Ruiz Geller, Controller Samuel Baker
+      for (const w = () => bare(toks[to + 1].t), max = to + (from > i ? 2 : 1); to < max && toks[to + 1] && joined(to, to + 1) && !ends(to) && capish(toks[to + 1].t);) {
+        if (ORG_SUFFIX.has(w()) || JOB.test(w()) || (isOrdinaryWord(w()) && !(from > i && isLast(w()))) || firmAt(to + 1)) break;
+        to++;
+      }
+      push('PERSON', from, to, 'surname');
+      i = to;
       continue;
     }
-    // RUIZ, XIOMARA and Ruiz, Xiomara
-    if (n && joined(i, i + 1, /^[ \t]*,[ \t]*$/) && isLast(t) && isFirst(n.t) && isCap(n.t)) {
+    // RUIZ, XIOMARA and Ruiz, Xiomara; not "an offer for You, Joseph", a sheet's "Lawyer,Stone", nor two people: Patricia "Trish" Boland, Nicholas Alvarado
+    if (n && joined(i, i + 1, /^[ \t]*,[ \t]*$/) && isLast(t) && !STARTER.has(lc) && isFirst(n.t) && isCap(n.t) && (joined(i, i + 1, /[ \t]$/) || !fieldOf(t)) && !/\p{Lu}\p{Ll}+["”'’)][ \t]+$/u.test(f.folded.slice(Math.max(0, toks[i].a - 40), toks[i].a))) {
       push('PERSON', i, i + 1, 'last-first');
       i++;
     }
+  }
+
+  // the columns of a table: a first name and a surname in cells of their own are two values, so that the table keeps its
+  // shape, and a company is found by the legal form or trade beside it (Teche Marine | LLC, Broussard | Insurance)
+  for (let i = 0; gaps.size && i + 1 < toks.length; i++) {
+    if (gaps.get(toks[i].b) !== toks[i + 1].a) continue;
+    const [l, r] = [toks[i], toks[i + 1]], [x, y] = [bare(l.t), bare(r.t)];
+    if (!isCap(l.t) || !isCap(r.t)) continue;
+    if (on.orgs && ORG_SUFFIX.has(y) && alone(i + 1, i + 1)) {
+      let s = i;
+      while (s > 0 && i - s < 5 && joined(s - 1, s, /^[ \t]+$|^[ \t]*&[ \t]*$/) && (capish(toks[s - 1].t) || CONNECT.has(bare(toks[s - 1].t)))) s--;
+      const ws = toks.slice(s, i + 1).map((k) => bare(k.t)).filter((w) => !CONNECT.has(w));
+      if (alone(s, i) && !NOT_FIRST.has(ws[0]) && !isPlace(f.folded.slice(toks[s].a, l.b)) && !ws.every(isGenericWord)
+        && (ws.some((w) => !isOrdinaryWord(w)) || /^(?:inc|incorporated|llc|l\.l\.c|ltd|corp|lp|llp|lllp|pllc|plc|gmbh)$/.test(y))) push('ORG', s, i, 'org-suffix');
+    }
+    if (!on.names || [x, y].some((w) => NOT_FIRST.has(w) || isGenericWord(w) || ORG_SUFFIX.has(w) || JOB.test(w)) || (!loud && [l.t, r.t].some((t) => /^\p{Lu}{1,4}\.?$/u.test(t)))) continue;
+    if (fieldOf(l.t)) continue; // Lawyer | Stone
+    const both = alone(i, i) && alone(i + 1, i + 1);
+    if ((isFirst(l.t) && isLast(r.t) && (both || !isOrdinaryWord(y))) || (both && !loud && ((isLast(l.t) && isFirst(r.t) && !AMBIGUOUS.has(y))
+      || (isLast(r.t) && !AMBIGUOUS.has(y) && !isOrdinaryWord(x))))) for (const k of [i, i + 1]) push('PERSON', k, k, 'first-last');
   }
 
   // a name written for a machine: Maria_Thibodeaux, Maria-Thibodeaux, Maria.Thibodeaux, THIBODEAUX_MARIA,
@@ -236,13 +408,14 @@ export function detectNames(f, on, spanOf) {
   // nicknames: Camille "Cam" Dubois, Rajesh (Raj) Patel, Camille Dubois (Cam), Jennifer Park (goes by Jen). The nickname
   // is the same person, so it takes the full name's placeholder (`name`) and is found again on its own. The first name
   // must be a known one, and the nickname a known first name or start with the same two letters, so "Kendall Square
-  // (Cambridge)" and "Sam Okafor (Sportswear)" stay.
+  // (Cambridge)" and "Sam Okafor (Sportswear)" stay. In quotes before a surname any word is one: Patrick 'Nobby' Clarke.
   if (on.names) {
     const W = String.raw`\p{Lu}[\p{Ll}'’-]+(?:\p{Lu}[\p{Ll}'’-]+)?`; // DiMartino, McLeod
     const nick = (first, n) => (isFirst(n) && !AMBIGUOUS.has(bare(n))) || bare(first).slice(0, 2) === bare(n).slice(0, 2);
     const add = (a, b, name) => { const [start, end] = spanOf(f, a, b); out.push({ start, end, type: 'PERSON', category: 'names', source: 'nickname', name }); };
-    for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’-])(?<a>${W})[ \t]+["“'‘(](?<n>\p{Lu}\p{Ll}+)["”'’)][ \t]+(?<b>${W})(?![\p{L}])`, 'dgu'))) {
-      if (isFirst(m.groups.a) && nick(m.groups.a, m.groups.n)) add(m.index, m.index + m[0].length, `${m.groups.a} ${m.groups.b}`);
+    for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’-])(?<a>${W})[ \t]+(?<q>["“'‘(])(?:The[ \t]+)?(?<n>\p{Lu}\p{Ll}+)(?:[ \t]+\p{Lu}\.?)?["”'’)][ \t]+(?<b>${W})(?![\p{L}])`, 'dgu'))) {
+      const { a, q, n, b } = m.groups;
+      if ((isFirst(a) && nick(a, n)) || (q !== '(' && isLast(b) && (isFirst(a) || !isOrdinaryWord(bare(a))))) add(m.index, m.index + m[0].length, `${m.groups.a} ${m.groups.b}`);
     }
     for (const m of f.folded.matchAll(new RegExp(String.raw`(?<![\p{L}'’-])(?<a>${W}(?:[ \t]+${W}){1,2})[ \t]+\((?:goes by[ \t]+)?["“]?(?<n>\p{Lu}\p{Ll}+)["”]?\)`, 'dgu'))) {
       const a = m.groups.a;
@@ -254,14 +427,16 @@ export function detectNames(f, on, spanOf) {
 
   // label lines, greetings and sign-offs: the capitalized words after them, whatever they are
   const after = [
-    new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})`, 'dgiu'),
+    new RegExp(String.raw`(?:^|\n)[ \t>*-]*${LABEL}[ \t]*[:\-–][ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+(?:[\p{Lu}][\p{L}'’.-]*|&|and|of)){0,5})(?![\p{L}\p{N}])`, 'dgiu'),
     // a greeting starts the text, a line or a sentence (only spaces after the full stop: \s* there was quadratic on blank lines)
-    /(?:^|[\n.!?][ \t]*)[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
+    /(?:^|[\n.!?])[*_#> \t]*(?:dear|hi|hello|hey|good morning|good afternoon|thanks|thank you|attn:?)[ \t]+(?<v>[\p{Lu}][\p{L}'’-]+(?:[ \t]+[\p{Lu}][\p{L}'’-]+){0,2})[ \t]*[,:!\n]/dgiu,
     // "Thibodeaux said": a known surname alone, as the one who said or did something (Mr. and Ms. are caught above)
     new RegExp(String.raw`(?<![\p{L}'’.-])(?<v>[\p{Lu}][\p{Ll}'’][\p{L}'’-]*)(?=[ \t]+(?:${SAID_WORDS})\b)`, 'dgu'),
-    /(?:sincerely|regards|best|best regards|kind regards|warm regards|warmly|thanks|thank you|cheers|respectfully|yours truly|cordially)[ \t]*,?[ \t]*\n+[ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+[\p{Lu}][\p{L}'’.-]*){0,3})[ \t]*(?=\n|$)/dgiu,
+    /(?:sincerely|regards|best|best regards|kind regards|warm regards|warmly|thanks|thank you|cheers|respectfully|yours truly|cordially)[ \t]*(?:,[ \t]*)?\n+[ \t]*(?<v>[\p{Lu}][\p{L}'’.-]*(?:[ \t]+[\p{Lu}][\p{L}'’.-]*){0,3})[ \t]*(?=\n|$)/dgiu,
     // "my name is Maria Thibodeaux", "a client named Remy"
     /(?<![\p{L}])(?:[Nn]ame[ \t]+is|[Nn]ame['’]s)[ \t]+(?<v>\p{L}[\p{L}'’-]+(?:[ \t]+\p{L}[\p{L}'’-]+){0,2})/dgu,
+    // "Lead attorney: Stone", "2. Bill to:" with Stone on the line below: any label that names people or firms above a column
+    /(?:^|\n)[ \t>*_#•·▪-]*(?:\(?(?:\d{1,2}|[a-z]|[ivx]{2,4})[.)][ \t]+)?(?<k>\p{L}[\p{L}\d'’\/ .,&#()-]{0,48}[\p{L}\d'’\/.)#-])(?:[*_ \t]*:[*_ \t]*(?:\n[ \t>*_-]*)?|[*_]*[ ]{3,})(?<v>\p{Lu}[\p{L}'’.-]*(?:[ \t]+\p{Lu}[\p{L}'’.-]*){0,3})(?=[ \t*_]*(?:[\n,;(|]|$))/dgu,
   ];
   for (const re of after) {
     for (const m of f.folded.matchAll(re)) {
@@ -272,7 +447,6 @@ export function detectNames(f, on, spanOf) {
       if (title && HONORIFIC.has(title[1].toLowerCase())) [a, v] = [a + title[0].length, v.slice(title[0].length)];
       if (!v.trim() || HONORIFIC.has(v.trim().replace(/\.$/, '').toLowerCase())) continue; // a title alone names no one
       if (NOT_FIRST.has(bare(v.split(/\s+/)[0]))) continue;
-      if (re === after[4] && /^\p{Lu}/u.test(v)) { v = v.match(/^\p{Lu}[\p{L}'’-]*(?:[ \t]+\p{Lu}[\p{L}'’-]*)*/u)[0]; b = a + v.length; }
       // in lower case ("hi team", "hey there") only a known name counts: "hi maria", "cc: remy"; the words after it
       // count while they are surnames and not words ("my name is maria thibodeaux and i ...")
       if (/^\p{Ll}/u.test(v)) {
@@ -283,9 +457,26 @@ export function detectNames(f, on, spanOf) {
         v = ws.slice(0, k - 1).join('');
         b = a + v.length;
       }
-      if (re === after[2] && !isLast(v)) continue; // the "said" rule needs a known surname
+      // one with capitals ends where they do: "Client: Hartley denied the claim". Not at the "de la" of Maria de la Cruz, nor
+      // at a surname typed small
+      else {
+        const ws = v.split(/([ \t]+)/), up = (k) => /^[\p{Lu}&]/u.test(ws[k] ?? '');
+        let k = 2;
+        for (let j = k; j < ws.length; j += 2) {
+          if (up(j) || (isLast(ws[j]) && !isOrdinaryWord(bare(ws[j])))) k = j + 2;
+          else if (!CONNECT.has(ws[j]) && !/^(?:del|della|dos|du|bin|ibn|al|el)$/.test(ws[j])) break;
+        }
+        v = ws.slice(0, k - 1).join('');
+        b = a + v.length;
+      }
+      if (re === after[2] && (!isLast(v) || STARTER.has(bare(v)))) continue; // the "said" rule needs a known surname, and He is no one
+      if (re === after[1] && !namesOne(v)) continue; // Dear Investors, Dear Valued Customer
+      const by = re === after[5] ? (isLabel.test(m.groups.k) ? 'PERSON' : namedBy(m.groups.k)) : null;
+      if (re === after[5] && (!by || STARTER.has(bare(v)) || (isOrdinaryWord(bare(v)) && /^,[ \t]+\p{Ll}/u.test(f.folded.slice(b, b + 4)))
+        || !maybePerson(v) || !/\p{L}{2}/u.test(v))) continue; // a chat's "Doctor: Okay", "Party: B"
+      if (re === after[0] && (isAnswer(v) || (STARTER.has(bare(v)) && /^,?[ \t]+\p{Ll}/u.test(f.folded.slice(b, b + 4))))) continue; // a chat's "Customer: Yes", "Customer: Once it is"
       const last = bare(v.split(/\s+/).pop());
-      const type = ORG_SUFFIX.has(last) ? 'ORG' : 'PERSON';
+      const type = by === 'ORG' || ORG_SUFFIX.has(last) ? 'ORG' : 'PERSON';
       if ((type === 'ORG' && !on.orgs) || (type === 'PERSON' && !on.names)) continue;
       const [start, end] = spanOf(f, a, b);
       out.push({ start, end, type, category: type === 'ORG' ? 'orgs' : 'names', source: 'label' });
@@ -298,7 +489,7 @@ export function detectNames(f, on, spanOf) {
     const NAME = String.raw`\p{Lu}[\p{Ll}'’-]*`;
     const lists = [
       new RegExp(String.raw`^[ \t]*(?:(?:hi|hey|hello|dear)[ \t]+)?(?<v>${NAME}(?:(?:,[ \t]*|,?[ \t]+and[ \t]+)${NAME}){0,4})[ \t]*(?:,[ \t]*(?=\n)|[—–][ \t])`, 'dgiu'),
-      new RegExp(String.raw`\n[ \t]*\n[ \t]*[—–-]?[ \t]*(?<v>${NAME}(?:[ \t]+${NAME})?)[ \t]*$`, 'dgu'),
+      new RegExp(String.raw`\n[ \t]*\n[ \t]*(?:[—–-][ \t]*)?(?<v>${NAME}(?:[ \t]+${NAME})?)[ \t]*$`, 'dgu'),
     ];
     for (const re of lists) {
       const m = re.exec(f.folded);
@@ -317,26 +508,63 @@ export function detectNames(f, on, spanOf) {
   if (on.orgs) {
     for (const m of f.folded.matchAll(/(?<![\p{L}\p{N}@._\/-])\p{Lu}\p{Ll}+(?:\p{Lu}\p{Ll}*)+(?![\p{L}\p{N}@_\/-]|\.[a-z])/gu)) {
       const w = m[0].toLowerCase();
-      if (PRODUCTS.has(w) || LISTS.last.has(w) || /^(?:your|my|our)\p{Lu}/u.test(m[0]) || /tech$/.test(w)) continue;
+      if (PRODUCTS.has(w) || LISTS.last.has(w) || /^(?:Your|My|Our)\p{Lu}/u.test(m[0]) || /tech$/.test(w)) continue;
       // a field name, not a value: <TradeDate>, </TradeDate>, "TradeDate": ..., TradeDate = ..., TradeDate: ...
       if (f.folded[m.index - 1] === '<' || f.folded[m.index - 1] === '/' || /^"?\s*[:=>]/.test(f.folded.slice(m.index + m[0].length, m.index + m[0].length + 3))) continue;
       const [start, end] = spanOf(f, m.index, m.index + m[0].length);
       out.push({ start, end, type: 'ORG', category: 'orgs', source: 'camel' });
     }
+    // Dorsey, Hale & Baker LLP: a firm named after its partners. Not "Maria Thibodeaux, Hale & Baker LLP", a person and a firm
+    for (const m of f.folded.matchAll(PARTNERS)) {
+      const w = m[1].split(/,/)[0];
+      if (NOT_FIRST.has(bare(w)) || (isOrdinaryWord(bare(w)) && !isLast(w))) continue;
+      const [start, end] = spanOf(f, m.index, m.index + m[0].length);
+      out.push({ start, end, type: 'ORG', category: 'orgs', source: 'org-suffix', firm: true, whole: true });
+    }
+    // Dorsey & Hale, without a legal form: two surnames, or one and a word that is none. Not Research & Development or German
+    // & English. Two first names are two people, Maria & Paul, unless their letters follow: Kelly & Logan (K&L)
+    for (const m of f.folded.matchAll(PAIR)) {
+      const ws = [m[1], m[2]].map(bare), odd = (w) => !isOrdinaryWord(w) && !AMBIGUOUS.has(w), end = m.index + m[0].length;
+      if (!ws.every((w) => !NOT_FIRST.has(w) && !PLACE_WORD.has(w) && !NOT_PARTNER.has(w) && (isFirst(w) || isLast(w) || !isOrdinaryWord(w))) || !ws.some(odd)) continue;
+      const people = ws.every(isFirst) && !/^[ \t]*\(["“]?\p{Lu}[ \t]?&[ \t]?\p{Lu}["”]?\)/u.test(f.folded.slice(end, end + 12));
+      if (people && on.names) for (const [a, b] of [[m.index, m.index + m[1].length], [end - m[2].length, end]]) {
+        const [start, end] = spanOf(f, a, b);
+        out.push({ start, end, type: 'PERSON', category: 'names', source: 'first-name' });
+      } else if (!people && ws.some(isLast)) {
+        const [a, b] = spanOf(f, m.index, end);
+        out.push({ start: a, end: b, type: 'ORG', category: 'orgs', source: 'org-suffix', firm: true, whole: true });
+      }
+    }
     for (const [a, b] of knownCompanies(f.folded)) {
       const [start, end] = spanOf(f, a, b);
-      out.push({ start, end, type: 'ORG', category: 'orgs', source: 'company' });
+      out.push({ start, end, type: 'ORG', category: 'orgs', source: 'company', firm: /\s/.test(f.folded.slice(a, b)) && !SOMEONE.test(f.folded.slice(a, b)) }); // Charles Schwab, whatever it reads like
     }
   }
   return out;
 }
+
+const PARTNERS = /(?<![\p{L}'’-])(?<!\p{Lu}[\p{L}'’.-]{0,30}[ \t]{1,3})(\p{Lu}[\p{L}'’-]{1,30}(?:,[ \t]+\p{Lu}[\p{L}'’-]{1,30}){1,6}),?[ \t]+(?:&|and)[ \t]+\p{Lu}[\p{L}'’-]{1,30},?[ \t]+(?:L\.?L\.?L?\.?P|P\.?L\.?L\.?C|P\.?C|P\.A)(?![\p{L}])/gu;
+
+const PAIR = /(?<![\p{L}\p{N}'’&-])(?<!(?:\p{Lu}[\p{L}'’.-]{0,30}|&)[ \t]{1,3})(\p{Lu}\p{Ll}[\p{L}'’-]{1,30})[ \t]*&[ \t]*(\p{Lu}\p{Ll}[\p{L}'’-]{1,30})(?![\p{L}\p{N}'’-]|[ \t]+\p{Lu}|[ \t]*&)/gu;
+// languages, peoples and places that are surnames too
+const NOT_PARTNER = words(`english french german spanish italian dutch irish scottish scots welsh british american canadian mexican chinese japanese
+  korean indian russian polish portuguese latin greek roman norman danish swedish finnish turkish holland england france ireland scotland
+  wales israel jordan dallas houston austin denver orlando cleveland lincoln jackson madison raleigh richmond arlington washington columbus
+  lafayette charleston savannah augusta christian jewish catholic lent easter christmas`);
+
+/** Whether a text is exactly a well-known company's name. */
+let COMPANY_SET = null;
+export const isCompany = (v) => (COMPANY_SET ??= new Set([...COMPANIES.toLowerCase().split('\n'), ...PEOPLE_LIKE.map((x) => x.toLowerCase())])).has(v.toLowerCase());
+// companies that read like people, which the list leaves out, and those of the list that are more often a person
+const PEOPLE_LIKE = ['John Deere', 'Raymond James'];
+const SOMEONE = /^(?:brian hart|carl walther|gedeon richter|george weston|harvey norman|hugo freund|james hardie|jer[oó]nimo martins|john wood|robert bosch|stanley gibbons|thomas cook|travis perkins|william hill)$/i;
 
 // Well-known companies (companies.js) by their first word, longest name first, so each place in a text is one lookup
 let KNOWN_COS = null;
 function companyIndex() {
   const index = new Map();
   const ordinary = (w) => w.length < 3 || isOrdinaryWord(w) || LISTS.first.has(w) || LISTS.last.has(w);
-  for (const line of COMPANIES.split('\n')) for (const name of new Set([line, line.normalize('NFKD').replace(/\p{M}/gu, '')])) {
+  for (const line of [...COMPANIES.split('\n'), ...PEOPLE_LIKE]) for (const name of new Set([line, line.normalize('NFKD').replace(/\p{M}/gu, '')])) {
     const lower = name.toLowerCase(), first = /^[\p{L}\p{N}]+/u.exec(lower)[0];
     if (PRODUCTS.has(lower)) continue;
     // written in lower case in chat (deere, coca-cola): only a name that can't be ordinary words
@@ -365,7 +593,7 @@ function* knownCompanies(text) {
 // Strict mode's allow-list: ordinary English words (SCOWL, src/common-words.js) and the words the rules above know
 let WORDS = null;
 const wordSets = () => WORDS ??= {
-  known: new Set([...NOT_FIRST, ...HONORIFIC, ...PLACE_WORD, ...ORG_SUFFIX, ...PRODUCTS]),
+  known: new Set([...NOT_FIRST, ...HONORIFIC, ...PLACE_WORD, ...ORG_SUFFIX, ...PRODUCTS, ...words(NEW_WORDS)]),
   core: new Set(CORE_WORDS.split(' ')),
   common: new Set(COMMON_WORDS.split(' ')),
 };
@@ -396,9 +624,9 @@ export function detectStrict(f, on, spanOf) {
   }); };
   const toks = tokens(f);
   const hide = toks.map((x) => hidden(x.t));
-  const gap = (i) => f.folded.slice(toks[i].b, toks[i + 1].a);
-  // the next word is on the same line, after spaces only, and this one does not end a sentence or own the next
-  const next = (i) => i + 1 < toks.length && /^[ \t]+$/.test(gap(i)) && (!/\.$/.test(toks[i].t) || initial(toks[i].t)) && !/['’]s$/i.test(toks[i].t);
+  const gap = (i) => f.folded.slice(toks[i].b, toks[i + 1].a), gaps = columnGaps(f);
+  // the next word is on the same line, after spaces only and in the same column, and this one does not end a sentence or own the next
+  const next = (i) => i + 1 < toks.length && /^[ \t]+$/.test(gap(i)) && !gaps.has(toks[i].b) && (!/\.$/.test(toks[i].t) || initial(toks[i].t)) && !/['’]s$/i.test(toks[i].t);
   const firstName = (t) => LISTS.first.has(bare(t)) && !known.has(bare(t));
   const alone = (x) => /(?:^|\n)[ \t>*_#-]*$/.test(f.folded.slice(Math.max(0, x.a - 40), x.a)) && /^[,.!]?[ \t]*(?:\r?\n|$)/.test(f.folded.slice(x.b, x.b + 4));
   for (let i = 0; i < toks.length; i++) {
@@ -418,7 +646,7 @@ export function detectStrict(f, on, spanOf) {
   for (let i = 0; i < toks.length; i++) {
     if (!hide[i]) continue;
     let j = i;
-    while (next(j) && hide[j + 1]) j++;
+    while (next(j) && hide[j + 1] && j - i < 7) j++; // no name is longer than eight words, and one of thousands takes minutes
     const [start, end] = spanOf(f, toks[i].a, toks[j].b - (initial(toks[j].t) ? 0 : tail(toks[j].t)));
     out.push({ start, end, type: 'NAME', category: 'names', source: 'strict' });
     i = j;
@@ -438,6 +666,8 @@ export function detectHandles(f, on, spanOf) {
   // separated: a name (or an initial) then a separator then 3 or more letters
   for (const m of f.folded.matchAll(/(?<![\p{L}\p{N}@._-])([a-z]{1,20})[._-]([a-z]{3,20})\d{0,4}(?![\p{L}\p{N}@_-]|\.[a-z])/gu)) {
     const [a, b] = [m[1], m[2]];
+    // real-time, prior-auth: two words, unless they may be a person's
+    if (m[0][a.length] === '-' && isOrdinaryWord(a) && !(isOrdinaryWord(b) ? LISTS.first.has(a) && LISTS.last.has(b) : LISTS.first.has(a) || known(b))) continue;
     if (((a.length === 1 && known(b)) || (known(a) && !AMBIGUOUS.has(a) && a.length >= 3)) && (known(b) || b.length >= 4)) push(m.index, m.index + m[0].length);
   }
   // glued: a first name then a surname, both known
@@ -457,7 +687,25 @@ export function detectHandles(f, on, spanOf) {
 /** The significant words of a person's or organization's name, for finding it again alone ("Smith", "Teche"). A year
  *  is not one: CLM-2026-0788 would make every 2026 in the document part of that code, and dates come back wrong. */
 export function nameParts(value) {
-  return value.split(/[^\p{L}\p{N}'’]+/u).map(bare).filter((w) => w.length >= 3 && !/^(?:19|20)\d\d$/.test(w) && !ORG_SUFFIX.has(w) && !CONNECT.has(w) && !HONORIFIC.has(w) && !NOT_FIRST.has(w));
+  return value.split(/[^\p{L}\p{N}'’]+/u).map(bare).filter((w, i, ws) => w.length >= 3 && !/^(?:19|20)\d\d$/.test(w) && !isKind(w, i, ws) && !CONNECT.has(w) && !HONORIFIC.has(w) && !NOT_FIRST.has(w));
+}
+const isKind = (w, i, ws) => ORG_SUFFIX.has(w) || (w === 'law' && i > 0 && ORG_SUFFIX.has(ws[i + 1])); // Thibodeaux Law Firm
+
+/** The words of a name that say which kind of company it is: shipping, llc. They tell Heron Shipping from Heron Quay
+ *  Holdings, and Baker Consulting from Paul Baker. */
+export const companyWords = (value) => value.split(/[^\p{L}\p{N}'’]+/u).map(bare).filter(isKind);
+
+/** What a company's name may be cut to: its first words, up to where only words company names end in follow. For Heron
+ *  Quay Holdings, Inc: Heron Quay Holdings, Heron Quay. Never a place alone (Lake Charles Memorial Hospital). */
+export function shortNames(value) {
+  const ws = [...value.matchAll(/[\p{L}\p{N}'’.&-]+/gu)].map((m) => ({ w: bare(m[0]) || m[0], end: m.index + m[0].length }));
+  const out = [];
+  for (let n = ws.length - 1; n >= 2 && ORG_SUFFIX.has(ws[n].w); n--) {
+    const last = ws[n - 1].w, short = value.slice(0, ws[n - 1].end).replace(/\.$/, '');
+    if (last === '&' || CONNECT.has(last) || PLACE_WORD.has(last) || (n === 2 && NOT_FIRST.has(ws[0].w) && !ORG_SUFFIX.has(last)) || !nameParts(short).length) continue;
+    out.push(short);
+  }
+  return out;
 }
 
 /** Whether a name part found at text[end] is the first word of a place: Morgan City, Lafayette Parish. */
@@ -469,7 +717,14 @@ export const beforePlace = (text, end) => {
 /** The loaded name lists as arrays (for surrogate values). */
 export const nameLists = () => (LISTS ? { first: [...LISTS.first], last: [...LISTS.last] } : null);
 
+export const isFirstName = (w) => LISTS.first.has(w);
 export const isNamePart = (w) => LISTS && (LISTS.first.has(w) || LISTS.last.has(w));
+
+/** Whether a word names a job: Vice President, Sales Lead. */
+export const isJobWord = (w) => TITLE.has(bare(w)) || JOB.test(bare(w)) || /^(?:president|partner|executive|intern|agent|broker)$/.test(bare(w));
+
+/** Whether a lower-case word of a longer name says nothing about whose it is: the Client of GestureTrade Client Services. */
+export const isGenericWord = (w) => GENERIC.has(w) || isHeadingWord(w) || isRole(w);
 
 /** Whether a lower-case word is an ordinary English word (or one the rules know as a word): may, grace, hunter, holdings. */
 export const isOrdinaryWord = (w) => { const { known, core, common } = wordSets(); return known.has(w) || core.has(w) || common.has(w); };

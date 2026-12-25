@@ -42,3 +42,37 @@ test("the user's own words are hidden in a coarsened column too, where nothing e
   assert.match(out, /\[ORG\],Terrebonne/); assert.match(out, /Cypress Point,Terrebonne/);
   assert.ok(report.achievedK >= 3);
 });
+
+test('a name from a dropped column is hidden in the notes too, whole or in part', () => {
+  const t = 'Name,Account,Notes\nCarl Boudreaux,A-1-X,left word for Boudreaux\nQuy Bao,B-2-Y,saw Quy at the office about B-2-Y\nLe Thi Ngoc,C-3-Z,Ngoc paid in cash';
+  const { csv: out, report } = anonymizeTable(t, { k: 1 });
+  assert.equal(out, 'Notes\nleft word for [PERSON]\nsaw [PERSON] at the office about [ID]\n[PERSON] paid in cash\n');
+  assert.deepEqual(report.scrubbedColumns, ['Notes']);
+});
+
+test('a quote inside a cell is a character, and a row of another width is refused, not read under the wrong headings', () => {
+  const pipes = 'Name,Account,Item,Price\nxiomara quy,A-1-X,5" pipe,10\nle thi ngoc,B-2-Y,elbow,12\nquy bao,C-3-Z,6" pipe,9\n';
+  assert.equal(anonymizeTable(pipes, { k: 1 }).csv, 'Item,Price\n"5"" pipe",10\nelbow,12\n"6"" pipe",9\n');
+  assert.throws(() => anonymizeTable('Name,Account,Item\nLe Minh,D-4-W,pipe\nQuy, Bao,A-1-X,elbow\n', { k: 1 }), /^Error: row 3 has 4 cells and the row of headings has 3/);
+  assert.equal(anonymizeTable('Name,Item\nLe Minh,pipe,\n', { k: 1 }).csv, 'Item\npipe\n'); // an empty cell too many is no harm
+});
+
+test('a table without headings, or with a title above them, shows nobody', () => {
+  const bare = anonymizeTable('Maria Thibodeaux,504-555-0142,34\nCarl Hebert,504-555-0143,35\nAnna Naquin,504-555-0144,36\n', { k: 1, keepIds: true });
+  assert.ok(!/Maria|Thibodeaux|555/.test(bare.csv + JSON.stringify(bare.report)), bare.csv);
+  const titled = anonymizeTable('Patients of Maria Thibodeaux,,\nAge,ZIP,Charge\n31,70360,1\n31,70360,2\n', { k: 2 });
+  assert.equal(titled.csv, 'Age,ZIP,Charge\n31,70360,1\n31,70360,2\n');
+});
+
+test('a heading that only may stand over people (Owner, Case) drops its column when the values bear it out', () => {
+  const t = (owners) => 'Owner,Claim,Hours\n' + owners.map((o, i) => `${o},${900 + i}.50,${i}`).join('\n');
+  assert.equal(anonymizeTable(t(['Maria Thibodeaux', 'Remy Guidry', 'Stone']), { k: 1 }).csv, 'Claim,Hours\n900.50,0\n901.50,1\n902.50,2\n');
+  assert.match(anonymizeTable(t(['internal', 'internal', 'Stone', 'shared']), { k: 1 }).csv, /^Owner,Claim,Hours\ninternal,900\.50,0\ninternal,901\.50,1\n\[PERSON\],902\.50,2\nshared,/);
+});
+
+test('a k that says nothing is said to say nothing', () => {
+  const dob = 'Name,Date of Birth (mm/dd/yyyy),Charge\nMaria Thibodeaux,02/03/1980,1\nCarl Hebert,05/06/1991,2\n';
+  assert.equal(anonymizeTable(dob, { k: 2 }).csv, 'Date of Birth (mm/dd/yyyy),Charge\n*,1\n*,2\n');
+  assert.match(anonymizeTable('Name,Charge\nMaria Thibodeaux,1\nCarl Hebert,2\n', { k: 2 }).report.warning, /k says nothing here/);
+  assert.doesNotMatch(anonymizeTable(dob, { k: 2 }).report.warning, /k says nothing/);
+});

@@ -88,6 +88,10 @@ test('in the extension: off until turned on, own site only, counted on the butto
     ['https://legal.parent.example/privacy', 'shop.example', false, []], ['https://shop.example/terms', 'shop.example', true, ['no-refunds']]]);
   assert.ok(!JSON.stringify([...b.local]).includes('handle personal information'), 'the text itself is stored');
 
+  // a link seen on another site doesn't count as read: its own site asks for it, and doesn't learn that it was seen
+  const parent = b.from({ url: 'https://legal.parent.example/', tab: { id: 7 }, frameId: 0 });
+  assert.equal((await parent({ type: 'policy-links', links: ['privacy', 'terms'].map((n) => ({ title: n, url: `https://legal.parent.example/${n}` })) })).due.length, 2);
+
   assert.equal((await site({ ...policy, url: 'https://bank.example/terms' })).error, 'refused', 'a page speaks for another site');
   for (const s of [{ tab: { id: 9, incognito: true }, frameId: 0 }, { tab: { id: 9 }, frameId: 3 }]) assert.equal((await b.from({ url: 'https://shop.example/', ...s })(policy)).error, 'refused');
   await b.panel({ type: 'policies-seen' });

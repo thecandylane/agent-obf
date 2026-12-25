@@ -13,7 +13,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { decodeText } from './docs.js';
+import { decodeText } from './fold.js';
 import { namesFile, parseTermList } from './terms.js';
 
 export const CONFIG = '.agent-obf.json';
@@ -38,7 +38,14 @@ export function wrongKind(config, types = TYPES) {
 // macOS and Windows open a file under any letter case (and "ſ" is an "s" to them), so names are compared folded. On a
 // system that tells them apart, two names count as one, which only protects more.
 const fold = (s) => s.normalize('NFKC').toUpperCase().toLowerCase().replace(/\p{Default_Ignorable_Code_Point}/gu, '');
-export const under = (path, dir) => `${fold(path)}/`.startsWith(`${fold(dir).replace(/\/$/, '')}/`);
+const id = (p) => { try { const s = statSync(p); return `${s.dev}:${s.ino}`; } catch { return ''; } };
+/** Whether path is dir or below it, by name or because a folder above it is that folder (on a Mac /System/Volumes/Data/... is a second name for every path). */
+export const under = (path, dir) => {
+  if (`${fold(path)}/`.startsWith(`${fold(dir).replace(/\/$/, '')}/`)) return true;
+  const want = id(dir);
+  for (let p = path; want; p = dirname(p)) { if (id(p) === want) return true; if (p === dirname(p)) return false; }
+  return false;
+};
 export const isConfig = (path) => fold(basename(path)) === CONFIG;
 export const names = (text, name) => fold(text).includes(fold(name));
 /** The real path: links resolved, each name in the case it is stored in. What is not there yet follows its nearest folder that is. */

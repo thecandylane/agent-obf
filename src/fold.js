@@ -33,7 +33,7 @@ export const LOOKS_LIKE_DIGIT = new Map(DIGIT_LIKE.split(' ').map((e) => [parseI
 const IGNORABLE = /^[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}]$/u;
 // blanks that are not spaces to Unicode but render as one: Braille blank, the Hangul fillers
 const BLANK = new Set([0x2800, 0x3164, 0xffa0, 0x115f, 0x1160]);
-const DASH = /^[‐-―−﹘﹣－⁃]$/u;
+const DASH = /^[‐-―⸺⸻−﹘﹣－⁃]$/u;
 const SPACE = /^[\p{Zs}\t]$/u;
 
 // Every decimal digit in Unicode sits in a run of ten that starts at its zero, so a digit's value is its distance
@@ -114,6 +114,18 @@ function markup(text, i) {
   return m ? [m[1] ? '' : ' ', m[0].length] : null;
 }
 
+/**
+ * Whether the dash at text[at..end) parts two words though no space stands beside it: an em dash ("The firm—Egret Energy
+ * LLC—pays"), or an en dash next to a word in lower case ("the buyer–Teche Marine"). It then reads as one with spaces.
+ * Smith–Jones stays one name, and 225—555—0142 one number.
+ */
+function parting(text, at, end, ch) {
+  if (!'–—―⸺⸻'.includes(ch)) return false;
+  const before = text.slice(Math.max(0, at - 40), at), after = text.slice(end, end + 2);
+  if (!/\S$/.test(before) || !/^[^\s\p{Nd}]/u.test(after)) return false;
+  return ch !== '–' || (/\p{L}$/u.test(before) && /^\p{Ll}/u.test(after)) || (/(?<![\p{L}\p{N}'’-])\p{Ll}[\p{L}'’]*$/u.test(before) && /^\p{L}/u.test(after));
+}
+
 export function fold(text, { markup: tags = false } = {}) {
   const parts = [];
   const from = [];
@@ -122,7 +134,7 @@ export function fold(text, { markup: tags = false } = {}) {
     const esc = (tags && markup(text, at)) || unescape(text, at);
     const ch = esc ? esc[0] : String.fromCodePoint(text.codePointAt(at));
     const len = esc ? esc[1] : ch.length;
-    const f = esc && esc[0] === '' ? '' : foldChar(ch);
+    const f = esc && esc[0] === '' ? '' : parting(text, at, at + len, ch) ? ' - ' : foldChar(ch);
     for (let k = 0; k < f.length; k++) { from.push(at); to.push(at + len); }
     parts.push(f);
     at += len;
@@ -136,6 +148,41 @@ export function span(f, a, b) {
   if (f.to) return [f.from[a], f.to[b - 1]];
   const last = f.from[b - 1];
   return [f.from[a], last + (f.text.codePointAt(last) > 0xffff ? 2 : 1)];
+}
+
+/** The folded text with its tabs, which fold() writes as spaces: they part the columns of a table pasted from a sheet. */
+export const withTabs = (f) => (f.text.includes('\t') ? f.folded.replace(/ /g, (c, i) => (f.text[f.from[i]] === '\t' ? '\t' : c)) : f.folded);
+
+/**
+ * Where the columns of a table part, in the folded text: Map(start of the blank => its end). A tab parts two columns. So
+ * do two spaces or more right above or below others, one of the two blanks three wide or more, as in the text of a PDF,
+ * or with three lines that go on at the same place; spaces alone do not, since a justified line may hold "Teche   Marine LLC".
+ */
+export function columnGaps(f) {
+  if (f.gaps) return f.gaps;
+  f.gaps = new Map();
+  const text = withTabs(f);
+  if (!/\t| {2}/.test(text)) return f.gaps;
+  const all = [];
+  let above = [], at = 0, empty = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) { if (++empty > 1) above = []; }
+    else {
+      const own = [...line.matchAll(/(?<=\S)(?:[ \t]{2,}|\t)(?=\S)/g)].map((m) => ({ a: m.index, b: m.index + m[0].length, at, parts: m[0].includes('\t') }));
+      for (let i = 0, j = 0; i < above.length && j < own.length;) {
+        const x = above[i], y = own[j];
+        if (Math.min(x.b, y.b) - Math.max(x.a, y.a) >= 2 && Math.max(x.b - x.a, y.b - y.a) >= 3) x.parts = y.parts = true;
+        if (x.b === y.b) { y.up = x; if (x.up) y.parts = x.parts = x.up.parts = true; }
+        if (x.b < y.b) i++; else j++;
+      }
+      for (const g of own) all.push(g);
+      above = own;
+      empty = 0;
+    }
+    at += line.length + 1;
+  }
+  for (const g of all) if (g.parts) f.gaps.set(g.at + g.a, g.at + g.b);
+  return f.gaps;
 }
 
 /**
@@ -199,4 +246,32 @@ export function digitFold(f) {
   copy(last, f.folded.length);
   from.push(f.text.length);
   return { ...f, folded, from, to };
+}
+
+/**
+ * A text file's bytes as text: { text, note }. A byte-order mark says UTF-8 or UTF-16; UTF-16 without one shows in
+ * its NUL bytes (every other byte, for Latin text); bytes that are not UTF-8 are Windows-1252, which is what Windows
+ * tools write. Anything but UTF-8 is noted, so a misread is never silent; NULs left after that (UTF-32, a binary
+ * file) refuse the file, since values split by NULs match nothing and would pass unscrubbed.
+ */
+export function decodeText(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const dec = (enc, fatal = false) => new TextDecoder(enc, { fatal }).decode(b);
+  let text, note;
+  if (b[0] === 0xff && b[1] === 0xfe) text = dec('utf-16le');
+  else if (b[0] === 0xfe && b[1] === 0xff) text = dec('utf-16be');
+  else if (!(b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf)) {
+    let even = 0, odd = 0;
+    const n = Math.min(b.length, 65536) & ~1;
+    for (let i = 0; i < n; i += 2) { if (!b[i]) even++; if (!b[i + 1]) odd++; }
+    if (odd > n / 8 && even < odd / 8) text = dec('utf-16le');
+    else if (even > n / 8 && odd < even / 8) text = dec('utf-16be');
+  }
+  if (text != null) note = 'the file is UTF-16; it was read as such';
+  else try { text = dec('utf-8', true); } catch {
+    text = dec('windows-1252');
+    note = 'the file is not UTF-8; it was read as Windows-1252, so check its accented letters';
+  }
+  if (text.includes('\0')) throw new Error('the file holds NUL bytes (binary, or an encoding such as UTF-32 that agent-obf does not read), so it was not read');
+  return { text, note };
 }

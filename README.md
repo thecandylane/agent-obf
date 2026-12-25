@@ -6,8 +6,8 @@ them back in the answer. The model works on `[PERSON_1]` and `[ORG_2]`; the key 
 ```text
 To: John Smith, CFO, Egret Energy Partners LLC            To: [PERSON_1], CFO, [ORG_1]
 John, wire the retainer to routing 065000090,       →     [PERSON_1], wire the retainer to routing [ROUTING_1],
-acct 1234567890. Smith asked whether TCG can              acct [ACCOUNT_1]. [PERSON_1] asked whether [ORG_2] can
-model Egret's Q3 revenue ($4.2M, up 3.1%).                model [ORG_1] Q3 revenue ($4.2M, up 3.1%).
+acct 1234567890. Smith asked whether we can               acct [ACCOUNT_1]. [PERSON_1] asked whether we can
+model Egret's Q3 revenue ($4.2M, up 3.1%).                model [ORG_1]'s Q3 revenue ($4.2M, up 3.1%).
 ```
 
 **A person has to read the result before it is sent.** agent-obf does most of the work and shows what it is unsure of,
@@ -54,8 +54,8 @@ read in full afterwards**. Lower is better.
 
 | | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents | Ordinary text hidden by mistake |
 |---|---|---|---|---|---|---|
-| **agent-obf**, rules + both models | 1.5% | 7.0% | 3.8% | 0.0% | 53.3% | 7.8% |
-| agent-obf, rules only | 11.5% | 19.0% | 30.0% | 0.0% | 73.3% | 5.1% |
+| **agent-obf**, rules + both models | 2.0% | 6.0% | 3.8% | 0.0% | 50.0% | 6.8% |
+| agent-obf, rules only | 12.0% | 18.0% | 29.0% | 0.0% | 73.3% | 3.9% |
 | OpenAI privacy-filter, alone | 62.0% | 58.0% | 43.3% | 96.7% | 100.0% | 1.1% |
 | GLiNER-PII base, alone | 75.0% | 40.0% | 6.7% | 83.3% | 100.0% | 4.4% |
 | DeTars-PII 3.1.1 | 44.0% | 20.0% | 15.2% | 53.3% | 100.0% | 5.4% |
@@ -137,7 +137,8 @@ a chart plots stay as they are. It accepts tracked changes, so deleted text goes
 company. Names Word keeps out of sight go too: your own style names, bookmarks, picture names, mail merge settings,
 document variables, macros and links to templates or data files. The copy says what the scrubbed text says, line by
 line. Before it is written it is read back, every part of it, and it is refused if it holds a value the scrubbed text
-does not. The review page's Download button makes the same copy.
+does not. A picture whose bytes happen to spell a hidden name, which happens with a very short one such as Wu, is left
+empty. The review page's Download button makes the same copy.
 
 - **Files:** .txt, .md, .csv, .json, .eml and .html; .docx, .xlsx and .pptx, including their author, company,
   comments, tracked deletions, headers, footers, notes and link targets; .pdf through `pdftotext` (poppler).
@@ -149,8 +150,8 @@ does not. The review page's Download button makes the same copy.
   check ("still looks identifying"). `agent-obf review` lets you hide them with a click.
 - **Restoring:** `restore` reads a text, Word, Excel, PowerPoint or PDF answer and writes text. It says which
   placeholders it left as they are: those inside links, and those that are not in the key.
-- **Nothing is ignored in silence:** a misspelled option, one the command does not use, or a key that is already there
-  stops the command. `--force` replaces a key.
+- **Nothing is ignored in silence:** a misspelled option, one the command does not use, an empty word list, an output
+  path that is the original or its key, or a key that is already there stops the command. `--force` replaces a key.
 - **Categories:** `--on dates`, `--off ids` and so on; `agent-obf --help` lists them. Dates and ages are off by
   default, because the analysis usually needs them.
 
@@ -184,31 +185,35 @@ agent-obf scrub memo.txt --strict              # strict mode: every word that ma
   it is a common word, and a word in lower case when it is a known first name or surname. A first name that is also
   a word (Ray, Will) is hidden inside a sentence or alone on a line; a nickname in quotes or brackets next to a name,
   and initials in front of one, go with it. Words side by side are one value, so "Maria Thibodeaux" stays one
-  placeholder. The ordinary words come from SCOWL's common-word lists (`scripts/build-common-words.mjs`). Turn it on
+  placeholder. The ordinary words come from SCOWL's common-word lists (`scripts/build-common-words.mjs`)
+  and a short list of newer ones, such as online and login (`src/phrases.js`). Turn it on
   with `--strict`, `scrub(text, { strict: true })`, `"strict": true` in `.agent-obf.json` or the gateway's config,
-  or the Strict box in the extension and the Word add-in. On the dev split it leaks a value in full in about
-  half as many forms and finance documents, and replaces about 60% more ordinary text:
+  or the Strict box in the extension and the Word add-in. On the dev split it leaks a value in full in little
+  more than half as many forms and finance documents, and replaces about twice as much ordinary text:
 
   | set | leak rate, rules only, default → strict | ordinary text replaced, default → strict |
   |---|---|---|
-  | Gretel finance | 17.3% → 9.0% | 7.4% → 11.7% |
-  | Nemotron-PII | 8.8% → 4.7% | 2.9% → 4.6% |
-  | PrivacyBench | 26.5% → 18.6% | 4.4% → 7.2% |
-  | TAB | 5.5% → 4.7% | 2.2% → 3.0% |
+  | Gretel finance | 19.0% → 10.3% | 5.4% → 9.1% |
+  | Nemotron-PII | 7.7% → 4.3% | 0.9% → 2.4% |
+  | PrivacyBench | 26.4% → 18.4% | 2.8% → 5.2% |
+  | TAB | 6.3% → 5.5% | 1.3% → 2.3% |
 
   Most of Gretel's remaining misses are template blanks labelled as names ("[Client Name]"). Strict mode still
   misses surnames in lower case that are on no list (okonkwo), first names that are common words written in lower
   case (ray), and surnames that are common words (Doe, Porter-Black).
 
 - **Table mode** is for microdata. Direct identifier columns (name, email, account, address) are dropped, or turned
-  into a stable `R0001` id with `--keep-ids`. Quasi-identifiers (age, birth date, ZIP, sex, occupation, county) are
+  into a stable `R0001` id with `--keep-ids`, and the names that stood in them are hidden in the columns that stay,
+  such as notes. Quasi-identifiers (age, birth date, ZIP, sex, occupation, county) are
   coarsened step by step until every row shares those values with at least k − 1 others. Rows that still stand out
   are suppressed, up to 5%. The analysis columns stay exactly as they were, and the report gives the k reached and
-  what changed. k-anonymity does not stop inference when everyone in a group shares a sensitive value.
+  what changed. When no column was read as a quasi-identifier, k means nothing and the report says so: name such
+  columns with `--quasi`. Columns are split at commas, semicolons or tabs. A row with more or fewer cells than the
+  headings stops the run, since its values may stand under the wrong heading. k-anonymity does not stop inference
+  when everyone in a group shares a sensitive value.
 - **Surrogates** keep first and last names separately, so a model that shortens "Claire Hebert" to "Claire" still
   restores. A stand-in never repeats a word of any real value in the document. Stand-in first names are not matched
   to gender.
-  Columns are split at commas, semicolons or tabs.
 - **A folder** (`scrub-dir`): file and folder names are scrubbed too, and the key lists which copy came from which file.
   A name met only in the last file is hidden in the first one as well. Files it could not read, or could not copy
   safely, are listed with the reason, and the rest are still written.
@@ -305,13 +310,15 @@ out.
   text is restored on the way back, streamed or not. Only `/v1/chat/completions`, `/v1/messages` and
   `/v1/messages/count_tokens` are sent on.
 - A tool call in an answer keeps its placeholders, because a tool can send what it is given anywhere.
-  `"restoreToolCalls": true` puts the real values back there too, but never inside a link.
+  `"restoreToolCalls": true` puts the real values back there too, but never inside a web address.
 - An image, a PDF or a content type it does not know stops the request, since it cannot be scrubbed. Set
-  `"allowAttachments": true` to send images and files as they are.
+  `"allowAttachments": true` to send images and files as they are; the title, file name and text beside one are
+  still scrubbed.
 - It stores no keys. Chat APIs resend the whole conversation each turn, so each request is scrubbed in order and
   gets the same placeholders as the turn before. The key lives in memory for one request.
 - The audit log holds counts, outcome, timing and a hash of the policy, never values.
-- A policy or a config field it does not know, or a value of the wrong kind (`"strict": "false"`), stops the start.
+- A policy or a config field it does not know, a value of the wrong kind (`"strict": "false"`) or out of range, an
+  empty word list, or an audit file it cannot open stops the start.
 - Under the flag policy, the default, a guess is hidden like any other value and counted in the audit log.
 - Under the block policy, a request with a guess in it is refused with HTTP 422, and nothing is sent. The firm's word
   list settles it: `Name = PERSON` hides the value, `Name = KEEP` leaves it in.
@@ -325,7 +332,8 @@ out.
   believed only with the shared secret the proxy injects as `X-Agent-Obf-Proxy-Secret`), or with a shared token
   for a small firm. Without either, it only listens on the machine itself.
 - `"strict": true` in the config turns on strict mode for every request (see More modes).
-- A last check refuses to send a request that still contains any value it replaced.
+- A last check refuses to send a request that still contains any value it replaced. It can also refuse a harmless one,
+  when a hidden name turns up inside another word.
 
 ```sh
 docker build -t agent-obf-gateway .                     # rules only, 241 MB; --build-arg MODELS=1 for model detectors
@@ -422,14 +430,17 @@ the table above. `gliner-pii-large` was run on 162 of the 300 Gretel documents o
 Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detectors`, a `terms` file,
 `categories` and `"strict": true`). Then:
 
-- **Claude Code hook.** When an agent reads a file in a protected folder, it reads a scrubbed copy, and the original
-  never reaches the model. A search inside the folder, or from a folder above it, is refused, and a shell command
-  that names a protected file asks you first. In `.claude/settings.json` (`"*"` sends every tool through the hook;
-  one with no path in its input passes at once):
+- **Claude Code hook** (macOS and Linux). When an agent reads a file in a protected folder, it reads a scrubbed copy,
+  and the original never reaches the model. A search inside the folder, or from a folder above it, is refused, and a
+  shell command that names a protected file asks you first. In `.claude/settings.json` (`"*"` sends every tool through
+  the hook; one with no path in its input passes at once):
 
   ```json
-  { "hooks": { "PreToolUse": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "agent-obf-hook" } ] } ] } }
+  { "hooks": { "PreToolUse": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "agent-obf-hook", "onFailure": "block" } ] } ] } }
   ```
+
+  `onFailure` needs Claude Code 2.1.295 or later. Without it, a hook that is missing, crashes or runs out of time lets
+  the call through. A large file takes a while: a 1 MB CSV of names about 7 seconds.
 
   The same person keeps the same placeholder in every file of the session. Restore an answer with `agent-obf
   restore answer.md --key ~/.cache/agent-obf/sessions/<session id>/key.json`.
@@ -440,12 +451,23 @@ Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detecto
   ```
 
   Its tools are `scrub_file`, `scrub_text`, `restore_to_file` and `session_key_path`. `restore_to_file` writes the
-  real values to a new file in the session's `restored/` folder and never returns them to the model.
+  real values to a new file in the session's `restored/` folder and never returns them to the model. A folder's config
+  can add a category here, but not turn one off, since a cloned repository may bring its own.
 
-Read is scrubbed. Grep inside a protected folder or above one is refused; a shell command (Bash, PowerShell, Monitor)
-that names a protected file, runs inside a protected folder, or searches recursively (`grep -r`, `rg`, `find`) from
-above one asks first. Any other tool whose input names a protected file or a folder holding one (NotebookEdit, Edit,
-LSP, a `file://` WebFetch, an MCP file tool) is refused; writing a new file there is allowed. Glob is allowed: it
+Commit the `.agent-obf.json`. A new git work tree or `git stash -u` leaves an uncommitted one behind, and the folder is
+open without it. Three things reach the model without passing the hook, because Claude Code sends them itself:
+
+- a file you attach with `@client/memo.txt` in the prompt;
+- a `CLAUDE.md` inside a protected folder;
+- a file the agent wrote and you changed afterwards. Put the real names into a new file, never into the agent's draft.
+
+Read is scrubbed; a file outside the project asks first, as it does without the hook. Grep inside a protected folder or
+above one is refused; a shell command (Bash, PowerShell, Monitor) that names a protected file, runs inside a protected
+folder, or reads a whole tree from above one (`grep -r`, `rg`, `find`, `tar`, `git diff`, `git show`) asks first. Any
+other tool whose input names a protected file or a folder holding one (NotebookEdit, Edit, LSP, a `file://` WebFetch, an
+MCP file tool) is refused; writing a new file there is allowed. A lone word in a field that is no path, such as a
+search for "client", asks when a protected file or folder has that name. The hook reads one path a field: several paths
+in one string, or a shell line in a tool it does not know, are not understood. Glob is allowed: it
 lists file names, not contents, and those names are not scrubbed. Looking below a folder stops after 20,000 entries; a
 search the hook could not finish checking asks or is refused. agent-obf's own folder (the keys) and `.agent-obf.json`
 are never read, and no tool may write one (a shell command naming one asks). A `.agent-obf.json` with a field it does
@@ -461,12 +483,14 @@ agent-obf's own folder. A `terms` file must be a regular file of at most 4 MB in
 resolved); otherwise reads in that folder are refused. An agent can still reach files other ways, such as a script it
 writes and runs. For a hard boundary, also deny the folder in your agent's permission settings.
 
-Credential files are covered everywhere, with no `.agent-obf.json` needed. These are `.env` files, `.npmrc`,
-`.netrc`, `.git-credentials`, `*.pem`, `*.key`, `id_rsa`, `kubeconfig`, `*.tfvars`, `*.tfstate` and `secrets.yaml`.
+Credential files are covered everywhere, with no `.agent-obf.json` needed. These are `.env` files, `.envrc`,
+`.dev.vars`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.netrc`, `.pgpass`, `.htpasswd`, `.git-credentials`, `credentials`,
+SSH keys (`id_rsa`, `id_ed25519` and so on), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `kubeconfig`, `.kube/config`,
+`.docker/config.json`, `*.tfvars`, `*.tfstate` and `secrets` in YAML, JSON or TOML.
 The agent reads them with every key, token, password and internal host name hidden, so it can still work on the
-config around them. A shell command that names one asks first, and so does a Grep whose `glob` picks them. A Grep in one,
-or another tool that would read one, is refused; writing one is allowed. A Grep over a whole folder can still show a line
-from a credential file in it.
+config around them. A shell command that names one asks first, and so does a Grep whose `glob` names their kind
+(`*.pem`, `*.{pem,key}`). A Grep in one, or another tool that would read one, is refused; writing one is allowed. A Grep
+over a whole folder can still show a line from a credential file in it.
 
 Secrets agent-obf recognises include:
 - cloud and AI provider keys: AWS, Azure, GCP, OpenAI, Anthropic, OpenRouter, Hugging Face;
@@ -479,8 +503,9 @@ Secrets agent-obf recognises include:
 
 1. **Shapes:** emails, phones, SSNs and tax IDs, card numbers (checksum or card-shaped), IBANs (mod-97), routing
    numbers (ABA checksum), IP and MAC addresses, street addresses, and credentials, using ref-radar's secret rules.
-2. **Labels:** anything after a label that says what it is: `Name:`, `**Client:**`, `| DOB | … |`, a table or CSV
-   column headed `Customer ID`, a JSON key, an XML tag, or a sentence like "the PIN is 4421".
+2. **Labels:** anything after a label that says what it is: `Name:`, `**Client:**`, `| DOB | … |`, a column headed
+   `Customer ID` (CSV, tabs, Markdown, HTML, and tables in Word, PowerPoint, Excel and PDF files), a JSON key, an XML
+   tag, or a sentence like "the PIN is 4421".
 3. **Names:** titles, US first names and surnames (SSA and Census public data) and given names from elsewhere
    (Wikidata), greetings and sign-offs, a message that opens or closes with a name, `LAST, FIRST`, nicknames
    (`Camille "Cam" Dubois`, `Rajesh Patel (Raj)`) as the same person, organization suffixes (Inc, LLC, Group,
@@ -527,9 +552,10 @@ intervals. On the holdout, last run on 2026-12-23 at commit 3a64129:
 **A part of an identifier can be left where the whole is not**: the suite and postcode of an address whose street is
 hidden, or "Insights" after a hidden "SocioSpark". The third column of rates counts those too. Until 2026-12-23 the scorer
 took them for removed, so older runs in the log show more removed than this one does. On dev, with both models, a whole
-identifier or any word of one is left in 8.7% of Gretel documents (5.0% in full), 1.3% of Nemotron-PII (0.5%), 9.9% of
-PrivacyBench (7.4%) and 5.5% of TAB (4.7%). Every other leak rate in this README is the "in full" one unless it says
-otherwise.
+identifier or any word of one is left in 10.7% of Gretel documents (6.7% in full), 1.2% of Nemotron-PII (0.5%), 10.5% of
+PrivacyBench (7.8%) and 7.1% of TAB (5.5%). The sets count some things agent-obf leaves on purpose: template words such as
+"[Your Company Address]" in Gretel, and the 's of "Mrs Bowman's" in TAB. Every other leak rate in this README is the "in
+full" one unless it says otherwise.
 
 The run before this one, on 2026-12-22, had 1.3%, 6.3%, 3.8%, 35.8% and 4.7% in full with both models, and 3.9%, 8.8%,
 2.9%, 6.5% and 7.6% of ordinary text replaced, in the order of the table. The changes since are small.
@@ -550,7 +576,7 @@ LLC. GLiNER's score cut-off (0.3) was chosen on the dev split, where lowering it
 few more words replaced by mistake. The holdout has been run on the two models five times: at 0.5, and four times at
 0.3, the last for the table above. Its misses were looked at once, on the messages, with the first version's
 rules and before any of this work; no rule was tuned on them. The two models take about half a second per document on a
-laptop CPU (median), where the rules alone take 2 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
+laptop CPU (median), where the rules alone take 3 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
 ### The comparison in full
 
@@ -559,23 +585,24 @@ finance documents, 210 PrivacyBench emails and Slack messages, 30 TAB court case
 (22,000 characters each on average). None is in dev or the holdout. They come from the same public datasets as dev, and the
 PrivacyBench ones are about the same fifteen invented people and firms, so agent-obf has some home advantage. Its rules
 were settled on dev alone before the full run. Ten of the 570 had been run before that, to try the script; what agent-obf
-missed in any of them was not looked at. The rules changed once more on 2026-12-23: the
-[answer test](#are-the-answers-as-good) read 82 of these documents and found bugs, which were fixed and checked on dev. So
-part of the gain may be special to these documents. Before the fixes agent-obf's row was 2.0%, 9.0%, 3.8%, 0.0%, 53.3% and
-8.8%.
+missed in any of them was not looked at. The rules changed twice since. On 2026-12-23 the
+[answer test](#are-the-answers-as-good) read 82 of these documents and found bugs, which were fixed and checked on dev, so
+part of that gain may be special to these documents. On 2026-12-24 a review of the whole tool, on made-up texts and dev,
+led to more fixes. agent-obf's row was 2.0%, 9.0%, 3.8%, 0.0%, 53.3% and 8.8% before the first change, and 1.5%, 7.0%,
+3.8%, 0.0%, 53.3% and 7.8% before the second.
 
 **The tools** run as their makers ship them, at the versions named, in containers with no network
 ([Dockerfile](eval/compare/Dockerfile), [tools.py](eval/compare/tools.py)). Presidio and LLM Guard do not look for
 companies unless told to, so each has a second row with that turned on. LLM Guard ran out of memory on long texts, so over
 4,000 characters its own text splitter was switched on. The two models agent-obf uses are listed alone too: the
-difference is what the rules add. They ran on 2026-12-23.
+difference is what the rules add. They ran on 2026-12-23, and agent-obf again on 2026-12-24.
 
 Share of documents that leak: an identifier can still be read in full [95% range] · even one word of one is left:
 
 | | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents |
 |---|---|---|---|---|---|
-| **agent-obf**, rules + both models | 1.5% [1–4] · 3.0% | 7.0% [3–14] · 8.0% | 3.8% [2–7] · 5.2% | 0.0% [0–11] · 0.0% | 53.3% [36–70] · 80.0% |
-| agent-obf, rules only | 11.5% [8–17] · 16.5% | 19.0% [13–28] · 28.0% | 30.0% [24–37] · 30.0% | 0.0% [0–11] · 0.0% | 73.3% [56–86] · 90.0% |
+| **agent-obf**, rules + both models | 2.0% [1–5] · 3.5% | 6.0% [3–12] · 8.0% | 3.8% [2–7] · 5.2% | 0.0% [0–11] · 0.0% | 50.0% [33–67] · 76.7% |
+| agent-obf, rules only | 12.0% [8–17] · 16.0% | 18.0% [12–27] · 27.0% | 29.0% [23–36] · 29.0% | 0.0% [0–11] · 0.0% | 73.3% [56–86] · 90.0% |
 | OpenAI privacy-filter, alone | 62.0% [55–68] · 65.5% | 58.0% [48–67] · 63.0% | 43.3% [37–50] · 44.8% | 96.7% [83–99] · 96.7% | 100.0% [89–100] · 100.0% |
 | GLiNER-PII base, alone | 75.0% [69–80] · 80.0% | 40.0% [31–50] · 44.0% | 6.7% [4–11] · 16.2% | 83.3% [66–93] · 86.7% | 100.0% [89–100] · 100.0% |
 | DeTars-PII 3.1.1 | 44.0% [37–51] · 44.5% | 20.0% [13–29] · 25.0% | 15.2% [11–21] · 15.7% | 53.3% [36–70] · 53.3% | 100.0% [89–100] · 100.0% |
@@ -589,8 +616,8 @@ Cloakroom does not aim to hide company names, and a reader may not mind them. Th
 
 | | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents |
 |---|---|---|---|---|---|
-| **agent-obf**, rules + both models | 1.5% · 3.0% | 4.0% · 5.0% | 0.0% · 0.0% | 0.0% · 0.0% | 6.7% · 16.7% |
-| agent-obf, rules only | 11.5% · 14.0% | 14.0% · 18.0% | 14.3% · 14.3% | 0.0% · 0.0% | 40.0% · 50.0% |
+| **agent-obf**, rules + both models | 2.0% · 3.5% | 4.0% · 5.0% | 0.0% · 0.0% | 0.0% · 0.0% | 3.3% · 13.3% |
+| agent-obf, rules only | 11.5% · 14.0% | 13.0% · 17.0% | 13.3% · 13.3% | 0.0% · 0.0% | 36.7% · 46.7% |
 | OpenAI privacy-filter, alone | 56.0% · 60.0% | 38.0% · 45.0% | 24.8% · 26.2% | 96.7% · 96.7% | 96.7% · 96.7% |
 | GLiNER-PII base, alone | 75.0% · 80.0% | 34.0% · 36.0% | 2.9% · 11.4% | 83.3% · 86.7% | 100.0% · 100.0% |
 | DeTars-PII 3.1.1 | 44.0% · 44.5% | 16.0% · 19.0% | 9.5% · 9.5% | 53.3% · 53.3% | 96.7% · 96.7% |
@@ -604,8 +631,8 @@ Ordinary text hidden by mistake, as a share of its letters and digits:
 
 | | Forms, letters, records | Finance documents | Email and Slack | Court cases | Long documents |
 |---|---|---|---|---|---|
-| **agent-obf**, rules + both models | 4.0% | 10.0% | 3.1% | 9.3% | 8.3% |
-| agent-obf, rules only | 3.3% | 8.1% | 0.6% | 3.1% | 5.8% |
+| **agent-obf**, rules + both models | 2.2% | 8.7% | 2.8% | 8.5% | 7.3% |
+| agent-obf, rules only | 1.5% | 6.6% | 0.3% | 2.3% | 4.6% |
 | OpenAI privacy-filter, alone | 0.2% | 2.3% | 0.2% | 0.3% | 1.4% |
 | GLiNER-PII base, alone | 0.8% | 3.0% | 2.6% | 7.4% | 4.9% |
 | DeTars-PII 3.1.1 | 0.7% | 5.4% | 3.8% | 7.5% | 6.2% |
@@ -705,5 +732,5 @@ nickname list (github.com/carltonnorthern/nicknames, Apache-2.0), `src/companies
 table (Unicode License v3). `THIRD_PARTY_LICENSES.txt` holds their license texts and those of the libraries the browser
 extension bundles, and every build carries it. The benchmark documents are not in this repo; `eval/fetch.py`
 downloads them under their own licenses: Nemotron-PII (NVIDIA, CC-BY-4.0), Gretel synthetic PII finance (Apache-2.0),
-TAB (Norwegian Computing Center and University of Oslo, MIT) and PrivacyBench (Tonic AI, CC-BY-4.0). The firms and people in the tests and examples are
-made up.
+TAB (Norwegian Computing Center and University of Oslo, MIT) and PrivacyBench (Tonic AI, CC-BY-4.0). The firms and
+people in the tests and examples are made up, apart from some well-known companies that check the built-in list.

@@ -4,7 +4,10 @@
 // comes out, labelled, so it is scrubbed with the rest; the original file is never changed, and the scrubbed result is
 // plain text, so no metadata travels with it.
 
-import { ENTITY } from './fold.js';
+import { decodeText, ENTITY } from './fold.js';
+import { tableReader } from './structure.js';
+
+export { decodeText };
 
 const MAX_TOTAL = 200 * 1024 * 1024; // uncompressed bytes read from one file: a zip bomb stops here
 const MAX_ENTRIES = 5000;
@@ -78,9 +81,15 @@ export function xmlPart(b) {
   let s;
   try { s = new TextDecoder(enc, { fatal: true }).decode(b); } catch { throw new Error('a part of the file is in an encoding agent-obf cannot read, so it was not read'); }
   if (s.includes('\0')) throw new Error('a part of the file holds NUL bytes (UTF-32 or binary), so it was not read');
-  return s;
+  // as an XML reader sees it: one kind of line end, and CDATA is text written another way
+  const [first, ...rest] = s.replace(/\r\n?/g, '\n').split('<![CDATA[');
+  return first + rest.map((t) => {
+    const end = t.indexOf(']]>');
+    return end < 0 ? `<![CDATA[${t}` : t.slice(0, end).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + t.slice(end + 3);
+  }).join('');
 }
 const part = async (entries, n) => xmlPart(await entries.get(n)());
+const strip = (s) => xmlText(s.replace(/<[^<>]+>/g, ''));
 
 // The patterns here stay linear on any part, however it is built. A tag holds no '<', so its attributes are [^<>]*;
 // an element's body stops at the next tag of the same name ((?:(?!<\/?name\b)[\s\S])*), which on well-formed XML
@@ -91,15 +100,72 @@ const part = async (entries, n) => xmlPart(await entries.get(n)());
 export const MARK = { 'w:tab': '\t', 'w:ptab': '\t', 'a:tab': '\t', 'w:br': '\n', 'w:cr': '\n', 'a:br': '\n', 'w:noBreakHyphen': '-' };
 const MARKS = new RegExp(`<(${Object.keys(MARK).join('|')})\\b[^<>]*>`, 'g');
 
-/** A WordprocessingML or DrawingML part as text: paragraphs on their own lines, tabs and breaks kept, deleted text marked. */
+// what Word keeps as an element's text and nobody reads as words: where a picture stands, a link's kind, a form field's data
+const UNSEEN = /<(wp:(?:posOffset|align)|wp14:\w+|cdr:[xy]|o:(?:LinkType|LockedField|FieldCodes)|w:fldData)\b[^<>]*>[^<>]*<\/\1>/g;
+const PARA = /<\/[wa]:p>|<w:txbxContent\b[^<>]*>/; // a text box stands inside the paragraph it is tied to
+/** What `end` closes in s; what is left after the last one, only if it holds words. */
+const parts = (s, end) => { const list = s.split(end); if (!strip(list.at(-1)).trim()) list.pop(); return list; };
+
+/**
+ * A table as lines, a row a line: "| Client | Date of birth |", so the scrub reads each cell by its heading. `rows` are
+ * rows of cells of lines. A heading's lines are joined; a further line of any other cell gets a row of its own, in the
+ * same column. A table with neither headings nor labels is often there for its layout, a letterhead, and so is a form's
+ * row that holds a whole address: those stay a line each.
+ */
+function tableLines(rows) {
+  const full = rows.map((r) => r.map((c) => c.map((l) => l.trim().replace(/\|/g, '\\|')).filter(Boolean)));
+  const kinds = tableReader().kinds(full.map((r) => r.map((c) => ({ text: c.join(' ') }))));
+  const deep = (r) => r.reduce((n, c) => Math.max(n, c.length), 0), wide = full.reduce((n, r) => Math.max(n, r.length), 0);
+  const named = kinds.filter(Boolean).length;
+  if (wide < 2 ? named !== 1 : !named && (rows.length < 2 || full.some((r) => deep(r) > 1))) return rows.flat(2);
+  let head = false;
+  return ['', ...full.flatMap((r, k) => {
+    head ||= kinds[k] === 'head' || kinds[k] === 'both';
+    if (kinds[k] && !head && deep(r) > 1) return rows[k].flat();
+    const cells = kinds[k] === 'head' ? r.map((c) => [c.join(' ')]) : r;
+    return Array.from({ length: deep(cells) }, (_, i) => `| ${Array.from({ length: wide }, (_, j) => cells[j]?.[i] ?? '').join(' | ')} |`);
+  }), ''];
+}
+
+/**
+ * A paragraph's lines, then what tracked changes deleted from it, each with the label it stood after: between a label and
+ * its value, deleted text and a field's code would hide the value ("Date of birth: FORMTEXT 3/14/1985"). The codes go to `codes`.
+ */
+function paragraph(p, codes) {
+  const gone = [];
+  let code = -1;
+  const text = p.replace(/<\/w:delText>(?:<(?!\/?w:delText\b)[^<>]*>)*<w:delText\b[^<>]*>/g, '')
+    .replace(/<w:(delText|delInstrText|instrText)\b[^<>]*>((?:(?!<\/?w:\1\b)[\s\S])*)<\/w:\1>|<w:fldChar\b[^<>]*>/g, (m, tag, t, at, all) => {
+      if (!tag) code = -1; // one field ends, or another starts
+      else if (tag === 'instrText') { if (code < 0) code = codes.push('') - 1; codes[code] += t; }
+      else gone.push(`[deleted: ${strip(all.slice(Math.max(0, at - 2000), at)).slice(-60).match(/([\p{L}#][\p{L} .'/#-]{1,40}:)\s*$/u)?.[1] ?? ''} ${strip(t)}]`.replace(/ {2,}/g, ' '));
+      return '';
+    });
+  return [...strip(text).split('\n'), ...gone];
+}
+
+// as Word shows a field's code: "MERGEFIELD Client" is no label for the code on the next line
+const asCode = (c) => `{${strip(c)}}`;
+
+/** A WordprocessingML or DrawingML part as text: a paragraph a line, a table a row a line, tabs and breaks kept, deleted text marked. */
 function ooxmlText(xml) {
-  return xmlText(xml
+  const isOpen = (tag) => /^<[wa]:tbl/.test(tag ?? '');
+  const count = (s, tag) => Math.min(63, +(s.match(new RegExp(`<w:${tag}\\b[^<>]*\\bw:val="(\\d+)"`))?.[1] ?? 0));
+  return xml.replace(/(?<!<(?:[wa]:t|w:(?:del|instr)Text)(?:\s[^<>]*)?)>(\s+)(?=<)/g, (m, s) => (s.includes('\n') ? '>' : m)) // indented XML
+    .replace(UNSEEN, '')
     .replace(MARKS, (m, tag) => MARK[tag])
-    .replace(/<\/w:p>|<\/a:p>/g, '\n')
-    .replace(/<w:delText\b[^<>]*>((?:(?!<\/?w:delText\b)[\s\S])*)<\/w:delText>/g, ' [deleted: $1] ')
-    .replace(/<w:instrText\b[^<>]*>((?:(?!<\/?w:instrText\b)[\s\S])*)<\/w:instrText>/g, ' $1 ')
-    .replace(/<[^<>]+>/g, '')) // OOXML keeps text only inside elements, so what is left between tags is the text
-    .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    .split(/(<\/?[wa]:tbl(?:\s[^<>]*)?>)/)
+    .flatMap((s, i, all) => {
+      if (i % 2) return [];
+      // a table that holds another is there for the layout: its paragraphs a line each
+      if (!isOpen(all[i - 1]) || isOpen(all[i + 1])) return s.split(PARA).flatMap((p) => { const codes = []; return [...paragraph(p, codes), ...codes.map(asCode)]; });
+      const codes = [], cell = (c) => parts(c, PARA).flatMap((p) => paragraph(p, codes));
+      return [...tableLines(parts(s, /<\/[wa]:tr>/).map((r) => [
+        ...Array.from({ length: count(r, 'gridBefore') }, () => []),
+        ...parts(r, /<\/[wa]:tc>/).flatMap((c) => [cell(c), ...Array.from({ length: Math.max(1, count(c, 'gridSpan')) - 1 }, () => [])]),
+      ])), ...codes.map(asCode)];
+    }).join('\n')
+    .replace(/(?<![ \t])[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // Text Word and PowerPoint show from an attribute, not an element: a picture's alt text and title, a link's screen
@@ -108,37 +174,35 @@ function ooxmlText(xml) {
 // and the words of a numbering level ("Article %1").
 const SHOWN = /^(?:descr|title|tooltip|w:tooltip|alt|o:title|w:instr|w:displayText|w:value|w:lastValue|string|href|o:href)$/;
 const SHOWN_VAL = /^w:(?:alias|tag|default|listEntry|statusText|helpText|docVar|tblCaption|tblDescription|lvlText)$/; // these hold it in w:val; a document variable is not shown, and travels with the file
+export const shown = (tag, name) => SHOWN.test(name) || (name === 'w:val' && SHOWN_VAL.test(tag.match(/^<([\w:.-]+)/)?.[1] ?? ''));
 function shownText(xml) {
   const out = [];
   // a tag on its own (a quoted value may hold '>'), then its attributes, either quote
   for (const [, tag, attrs] of xml.matchAll(/<([\w:.-]+)((?:[^<>"']|"[^<"]*"|'[^<']*')*)>/g))
     for (const [, name, dq, sq] of attrs.matchAll(/\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g))
-      if (SHOWN.test(name) || (name === 'w:val' && SHOWN_VAL.test(tag) && (tag !== 'w:lvlText' || /\p{L}{3}/u.test(dq ?? sq)))) out.push(xmlText(dq ?? sq));
+      if (SHOWN.test(name) || (name === 'w:val' && SHOWN_VAL.test(tag) && (tag !== 'w:lvlText' || /\p{L}{3}/u.test(dq ?? sq)))) out.push(name === 'w:instr' ? asCode(dq ?? sq) : xmlText(dq ?? sq));
   return out.filter((t) => t.trim());
 }
 /** A part as text: its elements' text, then the text its attributes show. */
-const shownPart = (xml) => [ooxmlText(xml), ...shownText(xml)].filter(Boolean).join('\n');
+export const shownPart = (xml) => [ooxmlText(xml), ...shownText(xml)].filter(Boolean).join('\n');
 
 /** Authors named in comments and tracked changes: w:author="…" and <p:cmAuthor name="…">. */
-const authors = (xml) => [...xml.matchAll(/\b(?:w:author|w15:author|name|initials)="([^"]{1,100})"/g)].map((m) => xmlText(m[1]));
+const authors = (xml) => [...xml.matchAll(/\b(?:w:author|w15:author|initials)="([^"]{1,100})"|<p:cmAuthor\b[^<>]*?\sname="([^"]{1,100})"/g)].map((m) => xmlText(m[1] ?? m[2]));
 
 /** The file's properties: author, last editor, company, manager, title, subject, keywords, description, custom fields. */
 async function properties(entries) {
   const out = [];
   const read = async (n) => (entries.has(n) ? part(entries, n) : '');
-  const core = await read('docProps/core.xml');
-  for (const [tag, label] of [['dc:creator', 'Author'], ['cp:lastModifiedBy', 'Last modified by'], ['dc:title', 'Title'], ['dc:subject', 'Subject'], ['cp:keywords', 'Keywords'], ['dc:description', 'Description'], ['cp:category', 'Category']]) {
-    const m = core.match(new RegExp(`<${tag}[^<>]*>((?:(?!<\\/?${tag}\\b)[\\s\\S])*)</${tag}>`));
-    if (m && m[1].trim()) out.push(`${label}: ${xmlText(m[1].trim())}`);
-  }
-  const app = await read('docProps/app.xml');
-  for (const [tag, label] of [['Company', 'Company'], ['Manager', 'Manager'], ['HyperlinkBase', 'Link base']]) {
-    const m = app.match(new RegExp(`<${tag}>((?:(?!<\\/?${tag}\\b)[\\s\\S])*)</${tag}>`));
-    if (m && m[1].trim()) out.push(`${label}: ${xmlText(m[1].trim())}`);
-  }
-  const custom = await read('docProps/custom.xml');
-  for (const m of custom.matchAll(/<property\b([^<>]*)>(?:(?!<\/?property\b)[\s\S])*?<vt:\w+>((?:(?!<\/?vt:)[\s\S])*)<\/vt:\w+>/g))
-    out.push(`${xmlText(m[1].match(/\bname="([^"]*)"/)?.[1] ?? '')}: ${xmlText(m[2])}`);
+  const labelled = (xml, labels) => {
+    for (const [tag, label] of labels) { // in whatever namespace the file gives it
+      const words = xml.match(new RegExp(`<((?:[\\w.-]+:)?${tag})(?:\\s[^<>]*)?>((?:(?!<\\/?\\1\\b)[\\s\\S])*)</\\1>`))?.[2].trim();
+      if (words) out.push(`${label}: ${xmlText(words)}`);
+    }
+  };
+  labelled(await read('docProps/core.xml'), [['creator', 'Author'], ['lastModifiedBy', 'Last modified by'], ['title', 'Title'], ['subject', 'Subject'], ['keywords', 'Keywords'], ['description', 'Description'], ['category', 'Category']]);
+  labelled(await read('docProps/app.xml'), [['Company', 'Company'], ['Manager', 'Manager'], ['HyperlinkBase', 'Link base']]);
+  for (const [, tag, inner] of (await read('docProps/custom.xml')).matchAll(/<(?:[\w.-]+:)?property\b([^<>]*)>((?:(?!<\/?(?:[\w.-]+:)?property\b)[\s\S])*)/g))
+    out.push(`${xmlText(tag.match(/\bname="([^"]*)"/)?.[1] ?? '')}: ${xmlText(inner.replace(/<[^<>]+>/g, ' ')).trim()}`);
   return out;
 }
 
@@ -175,7 +239,7 @@ async function otherParts(entries, re) {
   return [...found].filter(([, lines]) => lines.size).map(([label, lines]) => `--- ${label} ---\n${[...lines].join('\n')}`);
 }
 
-const byNumber = (a, b) => (+(a.match(/(\d+)\.xml$/)?.[1] ?? 0)) - (+(b.match(/(\d+)\.xml$/)?.[1] ?? 0));
+export const byNumber = (a, b) => (+(a.match(/(\d+)\.xml$/)?.[1] ?? 0)) - (+(b.match(/(\d+)\.xml$/)?.[1] ?? 0));
 
 async function docx(entries) {
   const dec = (n) => part(entries, n);
@@ -285,34 +349,6 @@ export const csvField = (v) => {
   return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 };
 
-/**
- * A text file's bytes as text: { text, note }. A byte-order mark says UTF-8 or UTF-16; UTF-16 without one shows in
- * its NUL bytes (every other byte, for Latin text); bytes that are not UTF-8 are Windows-1252, which is what Windows
- * tools write. Anything but UTF-8 is noted, so a misread is never silent; NULs left after that (UTF-32, a binary
- * file) refuse the file, since values split by NULs match nothing and would pass unscrubbed.
- */
-export function decodeText(bytes) {
-  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  const dec = (enc, fatal = false) => new TextDecoder(enc, { fatal }).decode(b);
-  let text, note;
-  if (b[0] === 0xff && b[1] === 0xfe) text = dec('utf-16le');
-  else if (b[0] === 0xfe && b[1] === 0xff) text = dec('utf-16be');
-  else if (!(b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf)) {
-    let even = 0, odd = 0;
-    const n = Math.min(b.length, 65536) & ~1;
-    for (let i = 0; i < n; i += 2) { if (!b[i]) even++; if (!b[i + 1]) odd++; }
-    if (odd > n / 8 && even < odd / 8) text = dec('utf-16le');
-    else if (even > n / 8 && odd < even / 8) text = dec('utf-16be');
-  }
-  if (text != null) note = 'the file is UTF-16; it was read as such';
-  else try { text = dec('utf-8', true); } catch {
-    text = dec('windows-1252');
-    note = 'the file is not UTF-8; it was read as Windows-1252, so check its accented letters';
-  }
-  if (text.includes('\0')) throw new Error('the file holds NUL bytes (binary, or an encoding such as UTF-32 that agent-obf does not read), so it was not read');
-  return { text, note };
-}
-
 // Quoted-printable, as mail clients write any line with an accent in it: =C3=A9 is one letter in two bytes and "=" at a
 // line end joins the next line. Left encoded, Mar=C3=ADa is not a name. Decoded in each part whose header says so, from
 // the blank line after that header to the next boundary line ("--…") or the end; bytes that are not UTF-8 are Windows-1252.
@@ -323,6 +359,35 @@ const qpBytes = (run) => {
 };
 const unQuotedPrintable = (text) => text.replace(QP_PART, (part, body) =>
   part.slice(0, part.length - body.length) + body.replace(/=[ \t]*\r?\n/g, '').replace(/(?:=[0-9A-Fa-f]{2})+/g, qpBytes));
+
+// where a browser breaks a line
+const BREAK = / ?<br\b[^<>]*> ?|(?: ?<\/?(?:p|div|li|[ou]l|d[ldt]|tr|t[dh]|h\d|table|caption|pre|title|option|address|blockquote|section|article|header|footer|hr)\b[^<>]*> ?)+/gi;
+/** An HTML page as a browser shows it: its lines, and its tables a row a line. */
+function htmlText(html) {
+  const lines = (s) => strip(s.replace(BREAK, '\n')).split('\n');
+  const count = (cell, name) => Math.min(63, +cell.match(new RegExp(`^<[^<>]*\\b${name}\\s*=\\s*["']?(\\d+)`, 'i'))?.[1] || 1);
+  const table = (s) => {
+    const before = [], rows = [], down = []; // down: how many more rows the cell above reaches into, by column
+    for (const r of s.split(/<tr\b[^<>]*>/i)) {
+      const row = [], pass = () => { while (down[row.length] > 0) { down[row.length]--; row.push([]); } };
+      for (const c of r.split(/(?=<t[dh]\b)/i)) {
+        if (!/^<t[dh]\b/i.test(c)) { before.push(...lines(c)); continue; } // a caption
+        pass();
+        for (let n = count(c, 'colspan'), words = lines(c); n; n--, words = []) { down[row.length] = count(c, 'rowspan') - 1; row.push(words); }
+      }
+      pass();
+      if (row.length) rows.push(row);
+    }
+    return [...before, ...tableLines(rows)];
+  };
+  let pre = false;
+  const isOpen = (tag) => /^<table/i.test(tag ?? '');
+  return html.replace(/<(script|style)\b(?:(?!<\/?\1\b)[\s\S])*<\/\1>/gi, '')
+    // a line break in the source is a blank, but in <pre>
+    .split(/(<\/?pre\b[^<>]*>)/i).map((s, i) => { if (i % 2) pre = s[1] !== '/'; return pre ? s : s.replace(/[ \t\r\n\f]+/g, ' '); }).join('')
+    .split(/(<\/?table\b[^<>]*>)/i).flatMap((s, i, all) => (i % 2 ? [] : isOpen(all[i - 1]) && !isOpen(all[i + 1]) ? table(s) : lines(s))).join('\n')
+    .replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+}
 
 /**
  * A document's text, ready to scrub: { text, kind, notes }. `bytes` is the file's content; `name` picks the reader.
@@ -355,8 +420,7 @@ export async function extract(bytes, name = '') {
   const notes = note ? [note] : [];
   if (ext === 'eml') text = unQuotedPrintable(text);
   if (ext === 'html' || ext === 'htm' || /^\s*<(?:!doctype html|html)/i.test(text)) {
-    text = xmlText(text.replace(/<(script|style)\b(?:(?!<\/?\1\b)[\s\S])*<\/\1>/gi, '').replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h\d)>/gi, '\n').replace(/<[^<>]+>/g, ''));
-    return { text, kind: 'html', notes };
+    return { text: htmlText(text), kind: 'html', notes };
   }
   return { text, kind: ext || 'text', notes };
 }

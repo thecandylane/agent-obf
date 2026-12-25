@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zip } from '../src/docx-write.js';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, linkSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -93,6 +93,40 @@ test('an option a command would ignore is refused, and so is a second file, a mi
   assert.ok(!existsSync(`${memo}.key.json`)); assert.match(readFileSync(memo, 'utf8'), /Thibodeaux/);
   // --off and --keep count in a folder and a scan too
   assert.equal(run(['scan', memo, '--keep', 'Maria Thibodeaux']).status, 0);
+});
+
+test('no output writes over the original, the key or another output, and no key goes into the folder that is sent', () => {
+  const d = mkdtempSync(join(t, 'over-')), at = (n) => join(d, n);
+  const memo = 'Dr. Maria Thibodeaux called.\n', csv = 'Name,Score\nMaria Thibodeaux,1\nCarl Hebert,2\n';
+  const no = (args, why) => { const r = run(args); assert.equal(r.status, 1, args.join(' ')); assert.match(r.stderr, why); };
+  writeFileSync(at('memo.txt'), memo); linkSync(at('memo.txt'), at('second name.txt')); writeFileSync(at('d.csv'), csv);
+  mkdirSync(at('src')); writeFileSync(at('src/a.txt'), memo); mkdirSync(at('safe'));
+  no(['scrub', at('memo.txt'), '--redact', '--out', at('second name.txt')], /itself/);
+  no(['scrub', at('memo.txt'), '--out', at('x.txt'), '--key', at('x.txt')], /itself/);
+  no(['scan', at('d.csv'), at('memo.txt'), '--sarif', at('memo.txt')], /itself/);
+  no(['table', at('d.csv'), '--k', '1', '--out', at('d.out.csv'), '--report', at('d.csv')], /itself/);
+  no(['scrub-dir', at('src'), '--out', at('safe'), '--jsonl', at('src/a.txt')], /--jsonl must be outside/);
+  no(['scrub-dir', at('src'), '--out', at('safe'), '--key', at('safe/key.json')], /--key must be outside --out/);
+  assert.equal(run(['scrub', at('memo.txt'), '--out', at('m.safe.txt'), '--key', at('k.json')]).status, 0);
+  no(['restore', at('m.safe.txt'), '--key', at('k.json'), '--out', at('k.json')], /itself/);
+  assert.equal(readFileSync(at('memo.txt'), 'utf8') + readFileSync(at('src/a.txt'), 'utf8') + readFileSync(at('d.csv'), 'utf8'), memo + memo + csv);
+  assert.equal(run(['restore', at('m.safe.txt'), '--key', at('k.json')]).stdout, memo);
+});
+
+test('a word list is never left out in silence: an empty value and an option given twice are errors', () => {
+  const memo = join(t, 'words.txt'); writeFileSync(memo, 'Quorvex signed.\n');
+  for (const [args, why] of [[['--terms', ''], /--terms needs a value/], [['--terms', 'a.list', '--terms', 'b.list'], /--terms is given twice/]]) {
+    const r = run(['scrub', memo, ...args]); assert.equal(r.status, 1); assert.match(r.stderr, why); assert.equal(r.stdout, '');
+  }
+});
+
+test('scrub --surrogates writes stand-ins, and its key brings the real values back', () => {
+  const memo = 'Dr. Maria Thibodeaux of Egret Energy LLC called. Maria Thibodeaux will call again.\n';
+  writeFileSync(join(t, 'sg.txt'), memo);
+  const r = run(['scrub', join(t, 'sg.txt'), '--surrogates', '--out', join(t, 'sg.safe.txt'), '--key', join(t, 'sg.json')]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!/Thibodeaux|Egret|\[/.test(readFileSync(join(t, 'sg.safe.txt'), 'utf8')));
+  assert.equal(run(['restore', join(t, 'sg.safe.txt'), '--key', join(t, 'sg.json')]).stdout, memo);
 });
 
 test('a key that is there is not replaced without --force', () => {
@@ -186,5 +220,5 @@ test('table: an unknown column, one column or a k that is no number stops it; se
   assert.match(run(['table', csv, '--quasi', 'Agge']).stderr, /no column is named "Agge"; the table has: Name, Age, Occupation, Site/);
   assert.match(run(['table', csv, '--k', 'five']).stderr, /whole number/);
   writeFileSync(join(t, 'one.csv'), 'Name|Age\nA|1\n'); assert.match(run(['table', join(t, 'one.csv')]).stderr, /one column only/);
-  writeFileSync(join(t, 'kept.csv'), 'Age,Wage\n30,9\n30,8\n'); assert.match(run(['table', join(t, 'kept.csv'), '--k', '2']).stderr, /left as written, look them over: Wage/);
+  writeFileSync(join(t, 'kept.csv'), 'Age,Wage\n30,9\n30,8\n'); assert.match(run(['table', join(t, 'kept.csv'), '--k', '2']).stderr, /left as written or only scrubbed, look them over: Wage/);
 });

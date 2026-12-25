@@ -149,9 +149,9 @@ test('names that change in the copy change everywhere: styles, bookmarks and the
     [['word/styles.xml', enc.encode(`<w:styles ${W}><w:style w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:styleId="berschrift1"><w:name w:val="heading 1"/></w:style><w:style w:styleId="HeronLetter"><w:name w:val="Heron letter"/><w:basedOn w:val="Normal"/><w:next w:val="HeronLetter"/></w:style></w:styles>`)]]);
   const parts = unzip(await scrubDocx(bytes, { entities: [] })), xml = async (n) => new TextDecoder().decode(await parts.get(n)());
   const body = await xml('word/document.xml'), styles = await xml('word/styles.xml');
-  assert.match(body, /<w:pStyle w:val="Style1"\/>/);
-  assert.match(body, /w:name="Mark1".* PAGEREF Mark1 \\h .*w:anchor="Mark1".*w:name="_Toc42".* PAGEREF _Toc42 /);
-  assert.match(styles, /w:styleId="Style1"><w:name w:val="Style 1"\/><w:basedOn w:val="Normal"\/><w:next w:val="Style1"\/>/);
+  assert.match(body, /<w:pStyle w:val="Sty1"\/>/);
+  assert.match(body, /w:name="Bm1".* PAGEREF Bm1 \\h .*w:anchor="Bm1".*w:name="_Toc42".* PAGEREF _Toc42 /);
+  assert.match(styles, /w:styleId="Sty1"><w:name w:val="Sty 1"\/><w:basedOn w:val="Normal"\/><w:next w:val="Sty1"\/>/);
   assert.match(styles, /w:styleId="berschrift1"><w:name w:val="heading 1"/);
 });
 
@@ -168,7 +168,7 @@ test('breaks, tabs and fixed hyphens inside a paragraph: the copy says what the 
   const r = scrub(given, { found });
   const back = await textOf(await scrubDocx(bytes, r));
   assert.equal(back.trim(), r.text.replace(/\n*--- File properties ---[\s\S]*$/, '').trim());
-  assert.match(back, /^From: \[PERSON_1\]\nDate: 3 May\tRef-7/);
+  assert.match(back, /^From: \[PERSON_1\], \[ORG_1\]\nDate: 3 May\tRef-7/);
   assert.match(back, /\[PERSON_2\], second floor/);
   assert.match(back, /is a baker\./); // left in the text, so not a reason to refuse the copy
 });
@@ -192,10 +192,10 @@ test('what Word itself writes in every file is neither changed nor taken for a v
 });
 
 test('edits are the places replaced, the leak gate\'s too', () => {
-  const t = 'Maria Thibodeaux (Egret Energy LLC) called 504-555-0142.\nNote: maria-thibodeaux.docx, page 12\nP&G Confidential. Procter & Gamble (P&G) agreed.';
+  const t = 'Maria Thibodeaux (Egret Energy LLC) called 504-555-0142.\nNote: maria-thibodeaux.docx, page 12\nD&H Confidential. Dorsey & Hale LLP (D&H) agreed.';
   const r = scrub(t);
   let out = '', at = 0;
   for (const e of r.edits) { out += t.slice(at, e.start) + `[${e.id}]`; at = e.end; }
   assert.equal(out + t.slice(at), r.text);
-  assert.ok(!/P&G|thibodeaux/i.test(r.text), r.text);
+  assert.ok(!/D&H|thibodeaux/i.test(r.text), r.text);
 });
