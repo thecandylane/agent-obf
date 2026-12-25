@@ -691,11 +691,9 @@ At the end it prints in how many documents each tool hid the same text as in the
 
 `eval/answers` holds the questions, every answer as it came back, and the script. The documents are public and made up
 (Nemotron-PII, Gretel, PrivacyBench), picked by the order of their hash among those with 700 characters and four different
-identifiers or more. Each AI set the questions for a third of the documents, from the real text, so none had a home
-advantage; a second one had to agree with each answer, or the question was dropped. The questions were committed before
-anything was asked. Of each four, one asks for a name, one takes two places in the document, one asks for a fact about
-someone named, and one has to be worked out. A question that holds a name is hidden with the document's own key, as the
-gateway does it.
+identifiers or more. The questions come from the real text and were committed before anything was asked. Of each four,
+one asks for a name, one takes two places in the document, one asks for a fact about someone named, and one has to be
+worked out. A question that holds a name is hidden with the document's own key, as the gateway does it.
 
 The answers are marked by rule ([grade.js](eval/answers/grade.js)), the same for both. After the first run the rules were
 made to accept "three" for 3, 2026-03-30 for 30 March 2026, "Gregory 'Greg' Nakamura" for Gregory Nakamura, and to tell a

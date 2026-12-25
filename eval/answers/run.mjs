@@ -13,7 +13,7 @@
 // Asking needs the documents (eval/fetch.py) and the two models agent-obf runs.
 // Every AI gets every document, both ways, with the same words around it and no hint about placeholders. It has no
 // tools and runs in an empty folder, so the document is all it sees. The questions were written from the real text
-// before anything was asked, a third by each AI, and each was checked by another; rules, not an AI, mark the answers.
+// before anything was asked; rules mark the answers.
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
