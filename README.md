@@ -539,15 +539,15 @@ records the hash of every file so a later run is known to test the same document
 
 The headline is the **leak rate**: the share of documents where at least one direct identifier (a name, company, contact
 detail, account or ID number, address or credential) can still be read in full after scrubbing. Brackets are 95% Wilson
-intervals. On the holdout, last run on 2026-12-23 at commit 3a64129:
+intervals. On the holdout, last run on 2026-12-24 at commit e9b7a48:
 
 | Holdout | Documents | Leak rate, rules only | Leak rate, rules + both local models | Any word of one left (with models) | Direct identifiers removed (with models) | Ordinary text replaced by mistake (with models) |
 |---|---|---|---|---|---|---|
-| Nemotron-PII forms, letters, records | 600 | 11.0% [8.7–13.8] | 1.2% [0.6–2.4] | 2.2% | 99.6% | 3.6% |
-| Gretel synthetic finance | 300 | 15.0% [11.4–19.5] | 5.7% [3.6–8.9] | 7.7% | 95.6% | 8.3% |
-| PrivacyBench email and Slack (human labels) | 600 | 28.0% [24.6–31.7] | 3.7% [2.4–5.5] | 4.3% | 97.2% | 2.9% |
-| PrivacyBench document pages (human labels) | 656 | 67.2% [63.5–70.7] | 33.7% [30.2–37.4] | 47.1% | 95.3% | 6.2% |
-| TAB court cases | 127 | 5.5% [2.7–10.9] | 4.7% [2.2–9.9] | 5.5% | 97.8% | 7.0% |
+| Nemotron-PII forms, letters, records | 600 | 10.2% [8.0–12.8] | 1.0% [0.5–2.2] | 1.8% | 99.7% | 1.8% |
+| Gretel synthetic finance | 300 | 17.0% [13.2–21.7] | 7.3% [4.9–10.9] | 8.7% | 94.7% | 7.1% |
+| PrivacyBench email and Slack (human labels) | 600 | 27.5% [24.1–31.2] | 3.8% [2.6–5.7] | 4.3% | 97.4% | 2.3% |
+| PrivacyBench document pages (human labels) | 656 | 66.6% [62.9–70.1] | 32.8% [29.3–36.5] | 47.7% | 95.1% | 4.8% |
+| TAB court cases | 127 | 6.3% [3.2–11.9] | 5.5% [2.7–10.9] | 7.1% | 97.3% | 6.2% |
 
 **A part of an identifier can be left where the whole is not**: the suite and postcode of an address whose street is
 hidden, or "Insights" after a hidden "SocioSpark". The third column of rates counts those too. Until 2026-12-23 the scorer
@@ -557,13 +557,15 @@ PrivacyBench (7.8%) and 7.1% of TAB (5.5%). The sets count some things agent-obf
 "[Your Company Address]" in Gretel, and the 's of "Mrs Bowman's" in TAB. Every other leak rate in this README is the "in
 full" one unless it says otherwise.
 
-The run before this one, on 2026-12-22, had 1.3%, 6.3%, 3.8%, 35.8% and 4.7% in full with both models, and 3.9%, 8.8%,
-2.9%, 6.5% and 7.6% of ordinary text replaced, in the order of the table. The changes since are small.
+The run before this one, on 2026-12-23, had 1.2%, 5.7%, 3.7%, 33.7% and 4.7% in full with both models, and 3.6%, 8.3%,
+2.9%, 6.2% and 7.0% of ordinary text replaced, in the order of the table. So less ordinary text is hidden now, and finance
+documents and court cases leak a little more. On dev that rise came from template words, a general team, a heading and
+words that used to be hidden by accident. The holdout's own misses were not looked at.
 
 **Long document pages are the weak spot: a third still leak something in full, and almost half leave some word.** One page
 holds dozens of identifiers, so a single miss counts as a leak. On dev, what is left is nearly all company-side words: brands
 (Simple Truth), teams (737 Supply Chain) and short codes, not people or numbers. The benchmark also counts departments
-any firm has, such as Legal, as identifiers; without those, 47.0% of pages leave some word instead of 47.1%.
+any firm has, such as Legal, as identifiers; without those, 47.6% of pages leave some word instead of 47.7%.
 
 On dev, listing what GLiNER half suspects tells the person about some of what was missed: a miss with no note was left
 in 27% of long pages instead of 53%, for about 8 notes per document. About one note in eight was a real identifier. Going
@@ -573,9 +575,9 @@ holdout.
 
 The two local models find what the rules can't: lowercase names and nicknames in chat, and companies with no Inc or
 LLC. GLiNER's score cut-off (0.3) was chosen on the dev split, where lowering it from 0.5 roughly halved leaks for a
-few more words replaced by mistake. The holdout has been run on the two models five times: at 0.5, and four times at
+few more words replaced by mistake. The holdout has been run on the two models six times: at 0.5, and five times at
 0.3, the last for the table above. Its misses were looked at once, on the messages, with the first version's
-rules and before any of this work; no rule was tuned on them. The two models take about half a second per document on a
+rules and before any of this work; no rule was tuned on them. The two models take about 0.3 seconds per document on a
 laptop CPU (median), where the rules alone take 3 ms. `eval/holdout-log.jsonl` lists every holdout run and why it was made.
 
 ### The comparison in full
