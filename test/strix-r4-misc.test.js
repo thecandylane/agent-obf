@@ -104,7 +104,7 @@ test('#8: a key is never written through a planted link', () => {
   assert.ok(!readdirSync(join(t, 'k8')).some((f) => f.endsWith('.tmp')));
 });
 
-test('#11: a Grep of a hard link to a protected file asks, as Read does', () => {
+test('#11: a Grep of a hard link to a protected file asks, as Read does', { skip: process.platform === 'win32' && 'the folder guard does not run on Windows' }, () => {
   const dir = join(t, 'g11/client');
   mkdirSync(dir, { recursive: true });
   mkdirSync(join(t, 'g11/open'));

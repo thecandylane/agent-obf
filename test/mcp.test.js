@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,8 @@ function start() {
 
 test('the MCP server hides, restores to a file it does not read back, and lets no folder weaken it', async (t) => {
   const { child, call } = start();
-  t.after(() => { child.kill(); rmSync(root, { recursive: true, force: true }); });
+  // Windows removes no folder a running process stands in
+  t.after(async () => { const gone = once(child, 'exit'); child.kill(); await gone; rmSync(root, { recursive: true, force: true }); });
 
   const plain = await call('scrub_file', { path: file('plain/memo.txt', MEMO) });
   assert.match(plain.text, /^Dr\. \[PERSON_1\], \[EMAIL_1\], SSN \[SSN_1\], works on Zephyrine\./);
