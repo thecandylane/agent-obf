@@ -108,7 +108,9 @@ node eval/answers/run.mjs --run       # ask again, with your own accounts
 
 ## Install
 
-It needs Node 20 or later, and `pdftotext` (poppler) to read PDFs. It is not on npm yet, so install it from this repo:
+It runs on macOS, Linux and Windows and needs Node 20 or later. To read PDFs it needs `pdftotext`
+(`brew install poppler`, `apt install poppler-utils`, or `scoop install poppler` on Windows). It is not on npm yet, so
+install it from this repo:
 
 ```sh
 git clone https://github.com/thecandylane/agent-obf.git && cd agent-obf
@@ -188,7 +190,7 @@ agent-obf table survey.csv --k 5 --out survey-safe.csv --report report.json
 agent-obf scan . --sarif agent-obf.sarif       # personal data in a repository; exit 1 if any, 2 if a file could not be read (pre-commit hook included)
 agent-obf scrub meeting.m4a --language en      # a recording, transcribed here with whisper-base, then scrubbed
 agent-obf scrub contract.pdf --redact --out redacted.pdf   # PDF redaction for good: images only, no text left
-agent-obf daemon                               # keep the model detectors loaded between runs
+agent-obf daemon                               # keep the model detectors loaded between runs (not on Windows)
 agent-obf scrub memo.txt --strict              # strict mode: every word that may be a name, at the cost of more over-hiding
 ```
 
@@ -443,9 +445,10 @@ the table above. `gliner-pii-large` was run on 162 of the 300 Gretel documents o
 Put a `.agent-obf.json` in a client folder (`{}` is enough; it can name `detectors`, a `terms` file,
 `categories` and `"strict": true`). Then:
 
-- **Claude Code hook** (macOS and Linux). When an agent reads a file in a protected folder, it reads a scrubbed copy,
-  and the original never reaches the model. A search inside the folder, or from a folder above it, is refused, and a
-  shell command that names a protected file asks you first. In `.claude/settings.json` (`"*"` sends every tool through
+- **Claude Code hook** (macOS and Linux, WSL included; on Windows itself it refuses every call, so nothing slips
+  past it). When an agent reads a file in a protected folder, it reads a scrubbed copy, and the original never reaches
+  the model. A search inside the folder, or from a folder above it, is refused, and a shell command that names a
+  protected file asks you first. In `.claude/settings.json` (`"*"` sends every tool through
   the hook; one with no path in its input passes at once):
 
   ```json
