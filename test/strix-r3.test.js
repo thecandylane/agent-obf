@@ -54,7 +54,7 @@ test('#0: the CLI reads a UTF-16 table and word list', () => {
   assert.ok(!r.includes('Bayou Teche'), r);
 });
 
-test('#1: a hard link outside a protected folder to a file inside one asks first, without naming the path', () => {
+test('#1: a hard link outside a protected folder to a file inside one asks first, without naming the path', { skip: process.platform === 'win32' && 'the folder guard does not run on Windows' }, () => {
   const dir = join(t, 'clients', 'Cocodrie');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, '.agent-obf.json'), '{}');

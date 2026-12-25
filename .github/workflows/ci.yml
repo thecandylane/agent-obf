@@ -29,7 +29,15 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci --ignore-scripts
       # the folder guard and the model daemon refuse to run on Windows (test/windows.test.js), so their own tests stay out
-      - run: node --test --test-timeout=120000 $(ls test/*.test.js | grep -vE '/(guard|hook-[a-z]+|daemon|strix-r5-hook)\.test')
+      - run: node --test --test-timeout=120000 --test-force-exit $(ls test/*.test.js | grep -vE '/(guard|hook-[a-z]+|daemon|strix-r5-hook)\.test')
+        shell: bash
+      - run: npm run build:web && npm run build:extension && npm run build:firefox && npm run build:office
+        shell: bash
+      - run: |
+          node bin/agent-obf.js models pull gliner-pii
+          printf 'Dr. Maria Thibodeaux at Egret Energy LLC called Remy Guidry about Heron Quay.\n' > memo.txt
+          node bin/agent-obf.js scrub memo.txt --out memo.safe.txt --detectors gliner-pii
+          cat memo.safe.txt && node bin/agent-obf.js restore memo.safe.txt --key memo.txt.key.json | diff --strip-trailing-cr memo.txt -
         shell: bash
   eval:
     # the rules must not get worse on the dev split (the benchmark data is fetched at pinned revisions)

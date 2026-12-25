@@ -16,7 +16,7 @@ import { MODELS, loadDetector } from '../src/detect/models.js';
 
 const t = mkdtempSync(join(tmpdir(), 'agent-obf-r2-'));
 
-test('#15: no part of the original path reaches the hook\'s output or the copy\'s name', () => {
+test('#15: no part of the original path reaches the hook\'s output or the copy\'s name', { skip: process.platform === 'win32' && 'the folder guard does not run on Windows' }, () => {
   const dir = join(t, 'clients', 'Cocodrie Holdings');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, '.agent-obf.json'), '{}');

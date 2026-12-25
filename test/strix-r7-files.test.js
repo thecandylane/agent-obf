@@ -21,7 +21,7 @@ test('r7 #3 restore --out writes the real values readable only by their owner', 
   const r = run(['restore', join(t, 's.txt'), '--key', join(t, 'k.json'), '--out', join(t, 'restored.txt')]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(readFileSync(join(t, 'restored.txt'), 'utf8'), /Maria Thibodeaux/);
-  assert.equal(statSync(join(t, 'restored.txt')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(statSync(join(t, 'restored.txt')).mode & 0o777, 0o600);
 });
 
 const enc = new TextEncoder();

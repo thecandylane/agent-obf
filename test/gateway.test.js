@@ -129,7 +129,7 @@ test('review policy: held with an id, decided on the review page, then the resen
   assert.match(held[0].items[0].context, /Ask \[PERSON_1\] about/);
   assert.equal((await fetch(`${ad}/api/held/${error.review_id}`, { method: 'POST', headers: h, body: '{"values":{}}' })).status, 400, 'every value needs a decision');
   assert.equal((await fetch(`${ad}/api/held/${error.review_id}`, { method: 'POST', headers: h, body: JSON.stringify({ values: { PERSON_1: 'hide' } }) })).status, 200);
-  assert.equal(statSync(`${dir}/decisions.json`).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(statSync(`${dir}/decisions.json`).mode & 0o777, 0o600);
   assert.equal(JSON.parse(readFileSync(`${dir}/decisions.json`, 'utf8')).hide[0].value, 'Maria');
   // resent: now on the firm's list, so it goes, scrubbed
   const second = await send();

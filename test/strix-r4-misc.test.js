@@ -55,7 +55,7 @@ test('#6: a clean document with an image and a font is written, both unchanged',
   assert.match((await extract(bytes, 'c.docx')).text, /\[PERSON_1\]/);
 });
 
-test('#7: a config that is a pipe or a link out of its folder is refused, never read or waited on', () => {
+test('#7: a config that is a pipe or a link out of its folder is refused, never read or waited on', { skip: process.platform === 'win32' && 'the folder guard does not run on Windows' }, () => {
   const pipe = join(t, 'pipe');
   mkdirSync(pipe);
   execFileSync('mkfifo', [join(pipe, '.agent-obf.json')]);
@@ -100,7 +100,7 @@ test('#8: a key is never written through a planted link', () => {
   const c = run(['scrub', join(src, 'memo.txt'), '--out', join(t, 'k8/memo.out'), '--key', join(t, 'k8/real.key')]);
   assert.equal(c.status, 0, c.stderr.toString());
   assert.match(readFileSync(join(t, 'k8/real.key'), 'utf8'), /Thibodeaux/);
-  assert.equal(lstatSync(join(t, 'k8/real.key')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(lstatSync(join(t, 'k8/real.key')).mode & 0o777, 0o600);
   assert.ok(!readdirSync(join(t, 'k8')).some((f) => f.endsWith('.tmp')));
 });
 

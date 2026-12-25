@@ -72,7 +72,7 @@ const hook = (ev) => {
   return out ? JSON.parse(out).hookSpecificOutput : null;
 };
 
-test('hook: the key store and the config are never read; a link into a protected folder reads the copy', () => {
+test('hook: the key store and the config are never read; a link into a protected folder reads the copy', { skip: process.platform === 'win32' && 'the folder guard does not run on Windows' }, () => {
   assert.equal(hook({ tool_name: 'Read', tool_input: { file_path: 'client/memo.txt' } }).permissionDecision, 'allow');
   assert.equal(hook({ tool_name: 'Read', tool_input: { file_path: join(t, 'home/sessions/s/key.json') } }).permissionDecision, 'deny');
   assert.equal(hook({ tool_name: 'Read', tool_input: { file_path: 'client/.agent-obf.json' } }).permissionDecision, 'deny');

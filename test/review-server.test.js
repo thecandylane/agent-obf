@@ -58,12 +58,12 @@ test('words join the list, come out again, and leave everyone else\'s lines alon
   assert.deepEqual(save([{ word: 'Group #4', type: 'ORG' }]), ['Group #4']);
   assert.equal(now(), '# Kroger\nTeche Consulting = ORG\nAdded Meanwhile = ORG\n');
   assert.ok(lstatSync(link).isSymbolicLink());
-  assert.equal(statSync(file).mode & 0o777, 0o640);
+  if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o640);
   const fresh = join(dir, 'new/list.txt'), s = wordSaver(fresh);
   s([]); assert.throws(() => statSync(fresh), 'nothing to save, no file');
   s([{ word: 'Simple Truth', type: 'ORG' }]);
   assert.equal(readFileSync(fresh, 'utf8'), 'Simple Truth = ORG\n');
-  assert.equal(statSync(fresh).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(statSync(fresh).mode & 0o777, 0o600);
   s([]); assert.equal(readFileSync(fresh, 'utf8'), '');
 });
 

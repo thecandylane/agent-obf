@@ -18,7 +18,7 @@ test('scrub-dir: one key across a folder; surrogates restore', () => {
   writeFileSync(join(t, 'in/sub/b.md'), 'Maria wants the Egret numbers.\n');
   assert.equal(run(['scrub-dir', join(t, 'in'), '--out', join(t, 'out')]).status, 0);
   assert.equal(readFileSync(join(t, 'out/sub/b.md.txt'), 'utf8'), '[PERSON_1] wants the [ORG_1] numbers.\n');
-  assert.equal(statSync(join(t, 'out.key.json')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(statSync(join(t, 'out.key.json')).mode & 0o777, 0o600);
   assert.equal(run(['scrub-dir', join(t, 'in'), '--out', join(t, 'in/x')]).status, 1, 'refuses to write inside the source');
   assert.equal(run(['scrub-dir', join(t, 'in'), '--out', join(t, 's'), '--surrogates', '--key', join(t, 's.key.json')]).status, 0);
   const fake = readFileSync(join(t, 's/a.txt.txt'), 'utf8');
@@ -153,12 +153,12 @@ test('scrub-dir: file names are scrubbed, a name met late is hidden early, and n
   for (const said of [/kinds of file it does not read\): .*scan\.png/, /keys: .*old\.key\.json/, /could not be read: .*bad\.docx/, /folders\): .*node_modules/]) assert.match(r.stderr, said);
   assert.match(readFileSync(join(t, 'client-safe/a.txt.txt'), 'utf8'), /^\[ORG_\d\] is late again/);
   const { files, map } = JSON.parse(readFileSync(join(t, 'client-safe.key.json'), 'utf8'));
-  const made = Object.keys(files);
+  const made = Object.keys(files), slash = (p) => p.replaceAll('\\', '/');
   assert.equal(made.length, 4);
   assert.ok(!/Thibodeaux|Maria/.test(made.join() + readFileSync(join(t, 'c.jsonl'), 'utf8')), made.join());
   for (const f of made) assert.ok(existsSync(join(t, 'client-safe', f)), f);
   // the two W2 files come to one name: both are kept
-  assert.deepEqual(made.filter((f) => f.startsWith('vendor/')).map((f) => files[f]).sort(), ['vendor/Maria Thibodeaux/W2 Maria Thibodeaux.txt', 'vendor/Maria Thibodeaux/W2 Thibodeaux.txt']);
+  assert.deepEqual(made.filter((f) => slash(f).startsWith('vendor/')).map((f) => slash(files[f])).sort(), ['vendor/Maria Thibodeaux/W2 Maria Thibodeaux.txt', 'vendor/Maria Thibodeaux/W2 Thibodeaux.txt']);
   assert.ok(Object.values(map).includes('Maria Thibodeaux'));
 });
 
