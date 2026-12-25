@@ -31,7 +31,7 @@ jobs:
       - run: | # pdftotext and pdftoppm for the PDF tests; the checksum is the one in Scoop's poppler manifest
           curl -sSfLo poppler.zip https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip
           echo "7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0  poppler.zip" | sha256sum -c
-          unzip -q poppler.zip -d "$RUNNER_TEMP" && cygpath -w "$RUNNER_TEMP/poppler-26.09.0/Library/bin" >> "$GITHUB_PATH"
+          7z x poppler.zip -o"$RUNNER_TEMP" > /dev/null && cygpath -w "$RUNNER_TEMP/poppler-26.09.0/Library/bin" >> "$GITHUB_PATH"
         shell: bash
       # the folder guard and the model daemon refuse to run on Windows (test/windows.test.js), so their own tests stay out
       - run: node --test --test-timeout=120000 --test-force-exit $(ls test/*.test.js | grep -vE '/(guard|hook-[a-z]+|daemon|strix-r5-hook)\.test')
